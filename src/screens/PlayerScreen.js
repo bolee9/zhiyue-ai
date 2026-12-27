@@ -77,6 +77,20 @@ export default function PlayerScreen({
             ))}
           </View>
 
+          <View style={styles.sleepWrap}>
+            <Text style={styles.sleepLabel}>定时关闭</Text>
+            <View style={styles.speedRow}>
+              {[{ v: 'off', l: '关闭' }, { v: '15', l: '15分钟' }, { v: '30', l: '30分钟' },
+                { v: '60', l: '60分钟' }, { v: 'chapter', l: '播完本章' }].map(o => (
+                <TouchableOpacity key={o.v}
+                  onPress={() => onSettingsChange({ ...settings, sleepTimer: o.v })}
+                  style={[styles.speedChip, settings.sleepTimer === o.v && styles.speedChipOn]}>
+                  <Text style={[styles.speedText, settings.sleepTimer === o.v && styles.speedTextOn]}>{o.l}</Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+          </View>
+
           <TouchableOpacity style={styles.voiceRow} onPress={onOpenSettings}>
             <Text style={styles.voiceLabel}>音色</Text>
             <Text style={styles.voiceValue}>{voiceName} ›</Text>
@@ -132,4 +146,6 @@ const styles = StyleSheet.create({
   voiceLabel: { fontSize: 15, color: COLORS.ink },
   voiceValue: { fontSize: 15, color: COLORS.sub },
   hint: { fontSize: 12, color: COLORS.faint, marginTop: 16, textAlign: 'center' },
+  sleepWrap: { alignSelf: 'stretch', alignItems: 'center', marginTop: 26 },
+  sleepLabel: { fontSize: 14, color: COLORS.sub, marginBottom: 4 },
 });

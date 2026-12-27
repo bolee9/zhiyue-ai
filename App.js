@@ -1,27 +1,46 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
-import { View, Text, TouchableOpacity, StyleSheet, Alert } from 'react-native';
+import { View, Text, TouchableOpacity, StyleSheet, Alert, AppState } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import BookshelfScreen from './src/screens/BookshelfScreen';
 import ReaderScreen from './src/screens/ReaderScreen';
 import SettingsScreen from './src/screens/SettingsScreen';
 import DiscoverScreen from './src/screens/DiscoverScreen';
+import ContinueScreen from './src/screens/ContinueScreen';
+import AiScreen from './src/screens/AiScreen';
+import MineScreen from './src/screens/MineScreen';
+import StatsScreen from './src/screens/StatsScreen';
+import NotesScreen from './src/screens/NotesScreen';
 import PlayerScreen from './src/screens/PlayerScreen';
 import MiniPlayer from './src/components/MiniPlayer';
-import { loadSettings, saveSettings, DEFAULT_SETTINGS, loadBookContent } from './src/core/store';
+import {
+  loadSettings, saveSettings, DEFAULT_SETTINGS, loadBookContent, recordReadingSeconds,
+} from './src/core/store';
 import { Player } from './src/core/player';
 import { COLORS } from './src/theme';
 
+const TABS = [
+  { key: 'shelf', label: '书架', icon: 'shelf' },
+  { key: 'discover', label: '发现', icon: 'search' },
+  { key: 'reading', label: '阅读', icon: 'book' },
+  { key: 'ai', label: 'AI助手', icon: 'ai' },
+  { key: 'mine', label: '我的', icon: 'mine' },
+];
+
 export default function App() {
-  const [tab, setTab] = useState('shelf'); // shelf | settings
+  const [tab, setTab] = useState('shelf');
+  const [minePage, setMinePage] = useState(null); // null | stats | notes | settings
   const [readerBookId, setReaderBookId] = useState(null);
   const [settings, setSettings] = useState(DEFAULT_SETTINGS);
   const [session, setSession] = useState(null); // {book, content}
   const [position, setPosition] = useState({ chapter: 0, paragraph: 0 });
   const [playing, setPlaying] = useState(false);
   const [showPlayer, setShowPlayer] = useState(false);
+  const [pendingExplain, setPendingExplain] = useState('');
+  const [refreshKey, setRefreshKey] = useState(0);
   const playerRef = useRef(null);
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
+  const sleepTimerRef = useRef(null);
 
   useEffect(() => { loadSettings().then(setSettings); }, []);
 
@@ -31,8 +50,32 @@ export default function App() {
     if (playerRef.current) playerRef.current.settings = s;
   }, []);
 
+  /** 定时关闭朗读：15/30/60 分钟计时，或播完本章 */
+  useEffect(() => {
+    if (sleepTimerRef.current) { clearTimeout(sleepTimerRef.current); sleepTimerRef.current = null; }
+    const mode = settings.sleepTimer;
+    if (playerRef.current) playerRef.current.sleepAtChapterEnd = mode === 'chapter' && playing;
+    if (playing && ['15', '30', '60'].includes(mode)) {
+      sleepTimerRef.current = setTimeout(async () => {
+        if (playerRef.current) await playerRef.current.pause();
+        Alert.alert('定时关闭', '已按设定暂停朗读');
+      }, Number(mode) * 60 * 1000);
+    }
+    return () => { if (sleepTimerRef.current) clearTimeout(sleepTimerRef.current); };
+  }, [settings.sleepTimer, playing]);
+
+  /** 阅读时长统计：阅读页前台或朗读中，每 10 秒记账 */
+  const inReader = !!readerBookId && session && session.book.id === readerBookId;
+  useEffect(() => {
+    if (!inReader && !playing) return;
+    const timer = setInterval(() => {
+      if (AppState.currentState === 'active') recordReadingSeconds(10).catch(() => {});
+    }, 10000);
+    return () => clearInterval(timer);
+  }, [inReader, playing]);
+
   /** 打开一本书：加载正文并建立/复用播放会话（阅读与听书共用进度） */
-  const openBook = useCallback(async (book, { listen = false } = {}) => {
+  const openBook = useCallback(async (book, { listen = false, jumpTo = null } = {}) => {
     try {
       if (!session || session.book.id !== book.id) {
         if (playerRef.current) await playerRef.current.stop();
@@ -44,6 +87,7 @@ export default function App() {
             setPlaying(state === 'playing');
             if (state === 'error') Alert.alert('朗读出错', String(err?.message || err));
             if (state === 'finished') Alert.alert('已读完', '全书朗读完成');
+            if (state === 'sleep') Alert.alert('定时关闭', '本章已播完，朗读已暂停');
           },
         });
         playerRef.current = player;
@@ -53,6 +97,7 @@ export default function App() {
       } else {
         setSession(s => ({ ...s, book }));
       }
+      if (jumpTo) await playerRef.current?.jump(jumpTo.chapter, jumpTo.paragraph);
       setReaderBookId(book.id);
       if (listen) {
         setShowPlayer(true);
@@ -77,9 +122,73 @@ export default function App() {
     setSession(null);
     setPlaying(false);
     setShowPlayer(false);
+    setRefreshKey(k => k + 1);
   }, []);
 
-  const inReader = !!readerBookId && session && session.book.id === readerBookId;
+  const goTab = key => {
+    setTab(key);
+    if (key !== 'mine') setMinePage(null);
+    setRefreshKey(k => k + 1);
+  };
+
+  const openSettings = () => { setTab('mine'); setMinePage('settings'); };
+
+  const renderTab = () => {
+    if (tab === 'shelf') {
+      return (
+        <BookshelfScreen settings={settings} onSettingsChange={changeSettings}
+          refreshKey={refreshKey}
+          onOpen={book => openBook(book)} onListen={book => openBook(book, { listen: true })} />
+      );
+    }
+    if (tab === 'discover') {
+      return (
+        <DiscoverScreen settings={settings} onSettingsChange={changeSettings}
+          onImported={() => goTab('shelf')} />
+      );
+    }
+    if (tab === 'reading') {
+      return (
+        <ContinueScreen settings={settings} refreshKey={refreshKey}
+          onOpen={book => openBook(book)} onListen={book => openBook(book, { listen: true })}
+          onGoShelf={() => goTab('shelf')} onGoDiscover={() => goTab('discover')} />
+      );
+    }
+    if (tab === 'ai') {
+      return (
+        <AiScreen settings={settings}
+          book={session?.book || null} content={session?.content || null} position={position}
+          pendingExplain={pendingExplain} onOpenSettings={openSettings} />
+      );
+    }
+    // 我的
+    if (minePage === 'stats') {
+      return (
+        <StatsScreen settings={settings} onSettingsChange={changeSettings}
+          refreshKey={refreshKey} onBack={() => setMinePage(null)} />
+      );
+    }
+    if (minePage === 'notes') {
+      return (
+        <NotesScreen refreshKey={refreshKey} onBack={() => setMinePage(null)}
+          onOpenNote={(book, note) => openBook(book, { jumpTo: note })} />
+      );
+    }
+    if (minePage === 'settings') {
+      return (
+        <SettingsScreen settings={settings} onChange={changeSettings}
+          onBack={() => setMinePage(null)}
+          onDataRestored={() => { loadSettings().then(setSettings); setRefreshKey(k => k + 1); }} />
+      );
+    }
+    return (
+      <MineScreen settings={settings} refreshKey={refreshKey}
+        onOpenStats={() => setMinePage('stats')}
+        onOpenNotes={() => setMinePage('notes')}
+        onOpenWishlist={() => goTab('discover')}
+        onOpenSettings={() => setMinePage('settings')} />
+    );
+  };
 
   return (
     <View style={styles.root}>
@@ -93,20 +202,18 @@ export default function App() {
             position={position}
             playing={playing}
             playerRef={playerRef}
-            onBack={() => setReaderBookId(null)}
+            onBack={() => { setReaderBookId(null); setRefreshKey(k => k + 1); }}
             onListen={() => { setShowPlayer(true); if (!playing) playerRef.current?.play(); }}
             onTogglePlay={togglePlay}
             onSettingsChange={changeSettings}
             onBookChange={book => setSession(s => (s ? { ...s, book } : s))}
+            onAiExplain={text => {
+              setPendingExplain(text);
+              setReaderBookId(null);
+              goTab('ai');
+            }}
           />
-        ) : tab === 'shelf' ? (
-          <BookshelfScreen onOpen={book => openBook(book)} onListen={book => openBook(book, { listen: true })} />
-        ) : tab === 'discover' ? (
-          <DiscoverScreen settings={settings} onSettingsChange={changeSettings}
-            onImported={() => setTab('shelf')} />
-        ) : (
-          <SettingsScreen settings={settings} onChange={changeSettings} />
-        )}
+        ) : renderTab()}
       </View>
 
       {session && !showPlayer && !inReader && (
@@ -122,9 +229,10 @@ export default function App() {
 
       {!inReader && (
         <View style={styles.tabBar}>
-          <TabButton label="书架" active={tab === 'shelf'} onPress={() => setTab('shelf')} icon="shelf" />
-          <TabButton label="找书" active={tab === 'discover'} onPress={() => setTab('discover')} icon="search" />
-          <TabButton label="设置" active={tab === 'settings'} onPress={() => setTab('settings')} icon="gear" />
+          {TABS.map(t => (
+            <TabButton key={t.key} label={t.label} icon={t.icon}
+              active={tab === t.key} onPress={() => goTab(t.key)} />
+          ))}
         </View>
       )}
 
@@ -141,7 +249,7 @@ export default function App() {
           onPrev={() => playerRef.current?.prev()}
           onNext={() => playerRef.current?.next()}
           onSettingsChange={changeSettings}
-          onOpenSettings={() => { setShowPlayer(false); setReaderBookId(null); setTab('settings'); }}
+          onOpenSettings={() => { setShowPlayer(false); setReaderBookId(null); openSettings(); }}
         />
       )}
     </View>
@@ -163,9 +271,18 @@ function TabButton({ label, active, onPress, icon }) {
           <View style={[styles.searchCircle, { borderColor: color }]} />
           <View style={[styles.searchHandle, { backgroundColor: color }]} />
         </View>
+      ) : icon === 'book' ? (
+        <View style={[styles.bookIcon, { borderColor: color }]}>
+          <View style={[styles.bookSpine, { backgroundColor: color }]} />
+        </View>
+      ) : icon === 'ai' ? (
+        <View style={[styles.aiIcon, { borderColor: color }]}>
+          <Text style={[styles.aiIconText, { color }]}>AI</Text>
+        </View>
       ) : (
-        <View style={[styles.gearIcon, { borderColor: color }]}>
-          <View style={[styles.gearDot, { backgroundColor: color }]} />
+        <View style={styles.mineIconWrap}>
+          <View style={[styles.mineHead, { borderColor: color }]} />
+          <View style={[styles.mineBody, { borderColor: color }]} />
         </View>
       )}
       <Text style={[styles.tabLabel, { color, fontWeight: active ? '700' : '400' }]}>{label}</Text>
@@ -184,11 +301,17 @@ const styles = StyleSheet.create({
   tabLabel: { fontSize: 12, marginTop: 4 },
   shelfIcon: { flexDirection: 'row', alignItems: 'flex-end', height: 20 },
   shelfBar: { width: 4, borderRadius: 1, marginHorizontal: 1.5 },
-  gearIcon: { width: 19, height: 19, borderRadius: 10, borderWidth: 2,
-              alignItems: 'center', justifyContent: 'center', marginTop: 1 },
-  gearDot: { width: 5, height: 5, borderRadius: 3 },
   searchIconWrap: { width: 20, height: 20 },
   searchCircle: { width: 14, height: 14, borderRadius: 7, borderWidth: 2 },
   searchHandle: { position: 'absolute', right: 0, bottom: 1, width: 8, height: 2.5,
                   borderRadius: 2, transform: [{ rotate: '45deg' }] },
+  bookIcon: { width: 17, height: 20, borderWidth: 2, borderRadius: 2 },
+  bookSpine: { position: 'absolute', left: 3, top: 0, bottom: 0, width: 1.5 },
+  aiIcon: { width: 22, height: 20, borderWidth: 2, borderRadius: 6,
+            alignItems: 'center', justifyContent: 'center' },
+  aiIconText: { fontSize: 9, fontWeight: '800' },
+  mineIconWrap: { width: 20, height: 20, alignItems: 'center' },
+  mineHead: { width: 9, height: 9, borderRadius: 5, borderWidth: 2 },
+  mineBody: { width: 16, height: 8, borderTopLeftRadius: 8, borderTopRightRadius: 8,
+              borderWidth: 2, borderBottomWidth: 0, marginTop: 2 },
 });

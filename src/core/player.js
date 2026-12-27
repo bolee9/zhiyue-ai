@@ -31,6 +31,7 @@ export class Player {
     this.pausedOnce = false;
     this.stopCurrent = null;
     this.chunkQueue = [];
+    this.sleepAtChapterEnd = false; // 定时关闭：播完本章暂停
   }
 
   position() { return { chapter: this.chapter, paragraph: this.paragraph }; }
@@ -47,6 +48,12 @@ export class Player {
     const ch = this.content.chapters[this.chapter];
     if (!ch) { this.finish(); return; }
     if (this.paragraph >= ch.paragraphs.length) {
+      if (this.sleepAtChapterEnd) {
+        this.sleepAtChapterEnd = false;
+        this.pause();
+        this.onState('sleep');
+        return;
+      }
       if (this.chapter + 1 < this.content.chapters.length) {
         this.chapter++; this.paragraph = 0;
         this.emitPosition();

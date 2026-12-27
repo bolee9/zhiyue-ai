@@ -1,14 +1,27 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as FileSystem from 'expo-file-system';
 import { parseBook, bookStats } from './parsers';
+import { addSeconds } from './stats';
 
 const META_KEY = 'zhiyue.books.v1';
 const SETTINGS_KEY = 'zhiyue.settings.v1';
+const WISHLIST_KEY = 'zhiyue.wishlist.v1';
+const SEARCH_HISTORY_KEY = 'zhiyue.searchHistory.v1';
+const AI_CHATS_KEY = 'zhiyue.aiChats.v1';
+const STATS_KEY = 'zhiyue.stats.v1';
 const BOOK_DIR = FileSystem.documentDirectory + 'books/';
 
 async function ensureDir() {
   const info = await FileSystem.getInfoAsync(BOOK_DIR);
   if (!info.exists) await FileSystem.makeDirectoryAsync(BOOK_DIR, { intermediates: true });
+}
+
+async function getJson(key, fallback) {
+  const raw = await AsyncStorage.getItem(key);
+  return raw ? JSON.parse(raw) : fallback;
+}
+async function setJson(key, value) {
+  await AsyncStorage.setItem(key, JSON.stringify(value));
 }
 
 function hashContent(str) {
@@ -22,12 +35,11 @@ function hashContent(str) {
 }
 
 export async function listBooks() {
-  const raw = await AsyncStorage.getItem(META_KEY);
-  return raw ? JSON.parse(raw) : [];
+  return getJson(META_KEY, []);
 }
 
 async function saveMeta(books) {
-  await AsyncStorage.setItem(META_KEY, JSON.stringify(books));
+  await setJson(META_KEY, books);
 }
 
 /** 导入：读取文件 -> 解析 -> 去重 -> 落盘。返回 {book, duplicate} */
@@ -57,9 +69,10 @@ export async function importBook(uri, fileName) {
     chapters: stats.chapters, chars: stats.chars,
     chapterParas: parsed.chapters.map(c => c.paragraphs.length),
     totalParas: stats.paragraphs,
-    category: '未分类', addedAt: Date.now(),
+    category: '未分类', addedAt: Date.now(), lastReadAt: 0,
+    pinned: false, finished: false,
     progress: { chapter: 0, paragraph: 0, updatedAt: Date.now() },
-    bookmarks: [],
+    bookmarks: [], notes: [],
   };
   books.unshift(book);
   await saveMeta(books);
@@ -72,9 +85,16 @@ export async function loadBookContent(id) {
 }
 
 export async function deleteBook(id) {
-  const books = (await listBooks()).filter(b => b.id !== id);
+  return deleteBooks([id]);
+}
+
+export async function deleteBooks(ids) {
+  const set = new Set(ids);
+  const books = (await listBooks()).filter(b => !set.has(b.id));
   await saveMeta(books);
-  await FileSystem.deleteAsync(BOOK_DIR + id + '.json', { idempotent: true });
+  for (const id of ids) {
+    await FileSystem.deleteAsync(BOOK_DIR + id + '.json', { idempotent: true });
+  }
 }
 
 export async function updateBook(id, patch) {
@@ -86,21 +106,139 @@ export async function updateBook(id, patch) {
   return books[i];
 }
 
-export async function saveProgress(id, chapter, paragraph) {
-  return updateBook(id, { progress: { chapter, paragraph, updatedAt: Date.now() } });
+/** 批量更新（移动分类 / 标记已读完等） */
+export async function updateBooks(ids, patch) {
+  const set = new Set(ids);
+  const books = (await listBooks()).map(b => (set.has(b.id) ? { ...b, ...patch } : b));
+  await saveMeta(books);
+  return books;
 }
 
+export async function saveProgress(id, chapter, paragraph) {
+  return updateBook(id, {
+    progress: { chapter, paragraph, updatedAt: Date.now() },
+    lastReadAt: Date.now(),
+  });
+}
+
+/* ---------------- 笔记 / 划线（存书元数据 notes[]） ---------------- */
+/** note: {id, kind:'highlight'|'note'|'ai', chapter, paragraph, excerpt, text, at} */
+export async function addNote(bookId, note) {
+  const books = await listBooks();
+  const book = books.find(b => b.id === bookId);
+  if (!book) return null;
+  const notes = [...(book.notes || []),
+    { id: 'note_' + Date.now().toString(36), at: Date.now(), ...note }];
+  return updateBook(bookId, { notes });
+}
+
+export async function deleteNote(bookId, noteId) {
+  const books = await listBooks();
+  const book = books.find(b => b.id === bookId);
+  if (!book) return null;
+  return updateBook(bookId, { notes: (book.notes || []).filter(n => n.id !== noteId) });
+}
+
+/* ---------------- 想读收藏 / 搜索历史 / AI 对话 / 阅读统计 ---------------- */
+export const loadWishlist = () => getJson(WISHLIST_KEY, []);
+export const saveWishlist = list => setJson(WISHLIST_KEY, list);
+export const loadSearchHistory = () => getJson(SEARCH_HISTORY_KEY, []);
+export const saveSearchHistory = list => setJson(SEARCH_HISTORY_KEY, list);
+export const loadAiChats = () => getJson(AI_CHATS_KEY, {});
+export const saveAiChats = chats => setJson(AI_CHATS_KEY, chats);
+export const loadStats = () => getJson(STATS_KEY, { days: {} });
+export const saveStats = stats => setJson(STATS_KEY, stats);
+
+export async function recordReadingSeconds(seconds) {
+  const stats = addSeconds(await loadStats(), seconds, Date.now());
+  await saveStats(stats);
+  return stats;
+}
+
+/* ---------------- 设置 ---------------- */
 export const DEFAULT_SETTINGS = {
   fontSize: 19, lineHeight: 1.9, theme: 'paper', // paper | night | eye
+  fontFamily: 'default', // default | serif | sans
+  paraSpacing: 16, marginH: 24, fontWeight: '400', bgCustom: '',
   ttsEngine: 'system', // system | cloud
   ttsProxyUrl: '', opdsUrl: '', ttsVoice: 'zh-CN-XiaoxiaoNeural', ttsSpeed: 1.0,
+  sleepTimer: 'off', // off | 15 | 30 | 60 | chapter
+  aiBaseUrl: '', aiApiKey: '', aiModel: '',
+  sourcesEnabled: { gutenberg: true, openlibrary: true, opds: true },
+  dailyGoalMin: 30,
+  shelfView: 'grid', shelfSort: 'recentRead',
 };
 
 export async function loadSettings() {
-  const raw = await AsyncStorage.getItem(SETTINGS_KEY);
-  return { ...DEFAULT_SETTINGS, ...(raw ? JSON.parse(raw) : {}) };
+  const saved = await getJson(SETTINGS_KEY, {});
+  return {
+    ...DEFAULT_SETTINGS, ...saved,
+    sourcesEnabled: { ...DEFAULT_SETTINGS.sourcesEnabled, ...(saved.sourcesEnabled || {}) },
+  };
 }
 
 export async function saveSettings(settings) {
-  await AsyncStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+  await setJson(SETTINGS_KEY, settings);
+}
+
+/* ---------------- 备份 / 恢复 / 缓存 ---------------- */
+/** 导出完整备份（含书籍正文），返回 JSON 字符串 */
+export async function exportBackup() {
+  const books = await listBooks();
+  const contents = {};
+  for (const b of books) {
+    try { contents[b.id] = await loadBookContent(b.id); } catch (e) { /* 正文缺失则跳过 */ }
+  }
+  return JSON.stringify({
+    app: 'zhiyue-ai', version: 3, exportedAt: new Date().toISOString(),
+    books, contents,
+    settings: await loadSettings(),
+    wishlist: await loadWishlist(),
+    searchHistory: await loadSearchHistory(),
+    aiChats: await loadAiChats(),
+    stats: await loadStats(),
+  });
+}
+
+/** 从备份 JSON 恢复（覆盖现有数据）。返回恢复的书籍数 */
+export async function importBackup(jsonText) {
+  let data;
+  try { data = JSON.parse(jsonText); } catch (e) { throw new Error('备份文件不是有效的 JSON'); }
+  if (!data || data.app !== 'zhiyue-ai' || !Array.isArray(data.books)) {
+    throw new Error('不是知阅 AI 的备份文件');
+  }
+  await ensureDir();
+  for (const b of data.books) {
+    const content = data.contents && data.contents[b.id];
+    if (content) {
+      await FileSystem.writeAsStringAsync(BOOK_DIR + b.id + '.json', JSON.stringify(content));
+    }
+  }
+  await saveMeta(data.books);
+  if (data.settings) await saveSettings({ ...DEFAULT_SETTINGS, ...data.settings });
+  if (data.wishlist) await saveWishlist(data.wishlist);
+  if (data.searchHistory) await saveSearchHistory(data.searchHistory);
+  if (data.aiChats) await saveAiChats(data.aiChats);
+  if (data.stats) await saveStats(data.stats);
+  return data.books.length;
+}
+
+/** 缓存占用（字节）：cacheDirectory 下文件总大小 */
+export async function cacheSize() {
+  try {
+    const names = await FileSystem.readDirectoryAsync(FileSystem.cacheDirectory);
+    let total = 0;
+    for (const n of names) {
+      const info = await FileSystem.getInfoAsync(FileSystem.cacheDirectory + n);
+      if (info.exists && !info.isDirectory) total += info.size || 0;
+    }
+    return total;
+  } catch (e) { return 0; }
+}
+
+export async function clearCache() {
+  const names = await FileSystem.readDirectoryAsync(FileSystem.cacheDirectory);
+  for (const n of names) {
+    await FileSystem.deleteAsync(FileSystem.cacheDirectory + n, { idempotent: true });
+  }
 }

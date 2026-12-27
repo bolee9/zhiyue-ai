@@ -1,0 +1,164 @@
+import React, { useEffect, useState, useCallback } from 'react';
+import { View, Text, TouchableOpacity, StyleSheet, ScrollView } from 'react-native';
+import { listBooks, loadStats } from '../core/store';
+import { summarize, monthCalendar, formatDuration } from '../core/stats';
+import { bookStatus } from '../core/library';
+import { COLORS } from '../theme';
+
+const WEEKDAYS = ['一', '二', '三', '四', '五', '六', '日'];
+
+/** 阅读数据：日/周/月/年时长、阅读天数、连续天数、已读完、笔记数、日历、目标 */
+export default function StatsScreen({ settings, onSettingsChange, onBack, refreshKey }) {
+  const [stats, setStats] = useState({ days: {} });
+  const [books, setBooks] = useState([]);
+  const now = new Date();
+  const [calYear, setCalYear] = useState(now.getFullYear());
+  const [calMonth, setCalMonth] = useState(now.getMonth());
+
+  const refresh = useCallback(async () => {
+    setStats(await loadStats());
+    setBooks(await listBooks());
+  }, []);
+  useEffect(() => { refresh(); }, [refresh, refreshKey]);
+
+  const sum = summarize(stats);
+  const finishedCount = books.filter(b => bookStatus(b) === 'finished').length;
+  const notesCount = books.reduce((n, b) => n + (b.notes || []).length, 0);
+  const bookmarksCount = books.reduce((n, b) => n + (b.bookmarks || []).length, 0);
+  const cells = monthCalendar(stats, calYear, calMonth);
+  const goalSec = (settings.dailyGoalMin || 30) * 60;
+
+  const moveMonth = delta => {
+    const d = new Date(calYear, calMonth + delta, 1);
+    setCalYear(d.getFullYear()); setCalMonth(d.getMonth());
+  };
+
+  const Stat = ({ label, value }) => (
+    <View style={styles.statCell}>
+      <Text style={styles.statValue}>{value}</Text>
+      <Text style={styles.statLabel}>{label}</Text>
+    </View>
+  );
+
+  return (
+    <ScrollView style={styles.root} contentContainerStyle={{ paddingBottom: 50 }}>
+      <View style={styles.header}>
+        <TouchableOpacity onPress={onBack} hitSlop={10}>
+          <Text style={styles.back}>‹ 我的</Text>
+        </TouchableOpacity>
+        <Text style={styles.title}>阅读数据</Text>
+        <View style={{ width: 52 }} />
+      </View>
+
+      <View style={styles.card}>
+        <View style={styles.statRow}>
+          <Stat label="今日" value={formatDuration(sum.today)} />
+          <Stat label="本周" value={formatDuration(sum.week)} />
+          <Stat label="本月" value={formatDuration(sum.month)} />
+        </View>
+        <View style={[styles.statRow, { marginTop: 22 }]}>
+          <Stat label="今年" value={formatDuration(sum.year)} />
+          <Stat label="累计" value={formatDuration(sum.total)} />
+          <Stat label="阅读天数" value={sum.activeDays + ' 天'} />
+        </View>
+        <View style={[styles.statRow, { marginTop: 22 }]}>
+          <Stat label="连续阅读" value={sum.streak + ' 天'} />
+          <Stat label="已读完" value={finishedCount + ' 本'} />
+          <Stat label="笔记/划线" value={notesCount + ' 条'} />
+        </View>
+        <Text style={styles.cardHint}>
+          书架共 {books.length} 本 · 书签 {bookmarksCount} 个 · 时长按阅读页与听书前台时间统计
+        </Text>
+      </View>
+
+      <View style={styles.card}>
+        <Text style={styles.cardTitle}>每日阅读目标</Text>
+        <View style={styles.goalRow}>
+          {[15, 30, 45, 60, 90].map(m => (
+            <TouchableOpacity key={m}
+              onPress={() => onSettingsChange({ ...settings, dailyGoalMin: m })}
+              style={[styles.goalChip, settings.dailyGoalMin === m && styles.goalChipOn]}>
+              <Text style={[styles.goalText, settings.dailyGoalMin === m && styles.goalTextOn]}>{m} 分钟</Text>
+            </TouchableOpacity>
+          ))}
+        </View>
+        <Text style={styles.cardHint}>
+          今日 {formatDuration(sum.today)} / 目标 {settings.dailyGoalMin || 30} 分钟
+          {sum.today >= goalSec ? '，已达成 🎉' : '，还差 ' + formatDuration(goalSec - sum.today)}
+        </Text>
+      </View>
+
+      <View style={styles.card}>
+        <View style={styles.calHeader}>
+          <TouchableOpacity onPress={() => moveMonth(-1)} hitSlop={10}>
+            <Text style={styles.calNav}>‹</Text>
+          </TouchableOpacity>
+          <Text style={styles.cardTitle}>{calYear} 年 {calMonth + 1} 月</Text>
+          <TouchableOpacity onPress={() => moveMonth(1)} hitSlop={10}>
+            <Text style={styles.calNav}>›</Text>
+          </TouchableOpacity>
+        </View>
+        <View style={styles.calRow}>
+          {WEEKDAYS.map(d => <Text key={d} style={styles.calWeekday}>{d}</Text>)}
+        </View>
+        <View style={styles.calGrid}>
+          {cells.map(c => (
+            <View key={c.key} style={styles.calCell}>
+              <View style={[
+                styles.calDay,
+                c.seconds > 0 && styles.calDayRead,
+                c.seconds >= goalSec && styles.calDayGoal,
+                c.isToday && styles.calDayToday,
+              ]}>
+                <Text style={[
+                  styles.calDayText,
+                  !c.inMonth && styles.calDayDim,
+                  c.seconds > 0 && styles.calDayTextRead,
+                ]}>{c.day}</Text>
+              </View>
+              {c.seconds > 0 && c.inMonth && (
+                <Text style={styles.calMin}>{Math.round(c.seconds / 60)}分</Text>
+              )}
+            </View>
+          ))}
+        </View>
+        <Text style={styles.cardHint}>深绿表示达成每日目标，浅绿表示当天读过</Text>
+      </View>
+    </ScrollView>
+  );
+}
+
+const styles = StyleSheet.create({
+  root: { flex: 1, backgroundColor: COLORS.paper, paddingTop: 58 },
+  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+            paddingHorizontal: 22 },
+  back: { fontSize: 16, color: COLORS.accent, width: 52 },
+  title: { fontSize: 22, fontWeight: '700', color: COLORS.ink },
+  card: { marginHorizontal: 20, marginTop: 20, backgroundColor: '#FFFDF7', borderRadius: 18,
+          borderWidth: 0.5, borderColor: COLORS.line, padding: 22 },
+  cardTitle: { fontSize: 17, fontWeight: '700', color: COLORS.ink },
+  cardHint: { fontSize: 12, color: COLORS.faint, marginTop: 16, lineHeight: 18 },
+  statRow: { flexDirection: 'row' },
+  statCell: { flex: 1, alignItems: 'center' },
+  statValue: { fontSize: 19, fontWeight: '700', color: COLORS.accent },
+  statLabel: { fontSize: 12, color: COLORS.sub, marginTop: 5 },
+  goalRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginTop: 16 },
+  goalChip: { paddingHorizontal: 16, paddingVertical: 9, borderRadius: 18, backgroundColor: '#EFE9DA' },
+  goalChipOn: { backgroundColor: COLORS.accent },
+  goalText: { fontSize: 14, color: COLORS.sub },
+  goalTextOn: { color: '#fff', fontWeight: '700' },
+  calHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  calNav: { fontSize: 26, color: COLORS.accent, paddingHorizontal: 8 },
+  calRow: { flexDirection: 'row', marginTop: 16 },
+  calWeekday: { flex: 1, textAlign: 'center', fontSize: 12, color: COLORS.faint },
+  calGrid: { flexDirection: 'row', flexWrap: 'wrap', marginTop: 8 },
+  calCell: { width: '14.28%', alignItems: 'center', paddingVertical: 4, minHeight: 48 },
+  calDay: { width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center' },
+  calDayRead: { backgroundColor: COLORS.accentSoft },
+  calDayGoal: { backgroundColor: COLORS.accent },
+  calDayToday: { borderWidth: 1.5, borderColor: COLORS.gold },
+  calDayText: { fontSize: 14, color: COLORS.ink },
+  calDayDim: { color: COLORS.faint },
+  calDayTextRead: { fontWeight: '700', color: COLORS.accent },
+  calMin: { fontSize: 9, color: COLORS.sub, marginTop: 2 },
+});

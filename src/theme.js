@@ -52,3 +52,35 @@ export function formatChars(n) {
   if (!n) return '';
   return n >= 10000 ? (n / 10000).toFixed(1) + ' 万字' : n + ' 字';
 }
+
+/** 字体档位：系统字体名（iOS/Android 通用族名），不打包字体文件 */
+export const FONT_OPTIONS = [
+  { key: 'default', label: '默认', family: undefined },
+  { key: 'serif', label: '宋体风格', family: 'serif' },
+  { key: 'sans', label: '黑体风格', family: 'sans-serif' },
+];
+
+export function fontFamilyOf(settings) {
+  const opt = FONT_OPTIONS.find(o => o.key === (settings && settings.fontFamily));
+  return opt ? opt.family : undefined;
+}
+
+/** 自定义背景色板（预设）；夜间主题下不生效 */
+export const BG_PRESETS = [
+  { key: '', label: '跟随主题', bg: null },
+  { key: '#FFFFFF', label: '纯白', bg: '#FFFFFF' },
+  { key: '#F7F3EA', label: '米白', bg: '#F7F3EA' },
+  { key: '#F3E9D2', label: '羊皮纸', bg: '#F3E9D2' },
+  { key: '#E8EFE3', label: '浅绿', bg: '#E8EFE3' },
+  { key: '#E3EAF2', label: '浅蓝', bg: '#E3EAF2' },
+  { key: '#F2E3E3', label: '浅粉', bg: '#F2E3E3' },
+];
+
+/** 解析阅读主题：主题 + 自定义背景覆盖（夜间除外） */
+export function resolveTheme(settings) {
+  const base = THEMES[(settings && settings.theme)] || THEMES.paper;
+  if (settings && settings.bgCustom && base.key !== 'night') {
+    return { ...base, bg: settings.bgCustom, bar: settings.bgCustom };
+  }
+  return base;
+}

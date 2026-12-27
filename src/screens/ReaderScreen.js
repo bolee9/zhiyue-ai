@@ -3,23 +3,24 @@ import {
   View, Text, FlatList, TouchableOpacity, StyleSheet, Modal, ScrollView,
   Alert, TextInput, Dimensions,
 } from 'react-native';
-import { saveProgress, updateBook } from '../core/store';
-import { THEMES, formatChars } from '../theme';
+import { Clipboard } from 'react-native';
+import { saveProgress, updateBook, addNote, deleteNote } from '../core/store';
+import { THEMES, formatChars, resolveTheme, FONT_OPTIONS, BG_PRESETS, fontFamilyOf } from '../theme';
 
 const { width: SCREEN_W, height: SCREEN_H } = Dimensions.get('window');
 
 export default function ReaderScreen({
   book, content, settings, position, playing, playerRef,
-  onBack, onListen, onTogglePlay, onSettingsChange, onBookChange,
+  onBack, onListen, onTogglePlay, onSettingsChange, onBookChange, onAiExplain,
 }) {
   const { chapter, paragraph } = position;
   const [showBars, setShowBars] = useState(true);
-  const [panel, setPanel] = useState(null); // toc | settings | search | bookmarks
+  const [panel, setPanel] = useState(null); // toc | settings | search | bookmarks | notes
   const [query, setQuery] = useState('');
   const listRef = useRef(null);
   const offsetRef = useRef(0);
   const touchRef = useRef(null);
-  const theme = THEMES[settings.theme] || THEMES.paper;
+  const theme = resolveTheme(settings);
   const ch = content.chapters[chapter];
 
   const chapterChars = useMemo(
@@ -88,6 +89,36 @@ export default function ReaderScreen({
     if (updated) onBookChange(updated);
   };
 
+  const notes = book.notes || [];
+  const highlightedParas = useMemo(() => {
+    const set = new Set();
+    notes.forEach(n => { if (n.kind === 'highlight' && n.chapter === chapter) set.add(n.paragraph); });
+    return set;
+  }, [notes, chapter]);
+
+  const paragraphMenu = (index, text) => {
+    const existing = notes.find(n => n.kind === 'highlight' && n.chapter === chapter && n.paragraph === index);
+    Alert.alert('第 ' + (index + 1) + ' 段', text.slice(0, 80) + (text.length > 80 ? '…' : ''), [
+      existing
+        ? { text: '取消划线', onPress: async () => {
+            const u = await deleteNote(book.id, existing.id); if (u) onBookChange(u); } }
+        : { text: '划线标记', onPress: async () => {
+            const u = await addNote(book.id, { kind: 'highlight', chapter, paragraph: index,
+              excerpt: text.slice(0, 120), text: '' }); if (u) onBookChange(u); } },
+      { text: '写笔记', onPress: () => {
+          Alert.prompt('写笔记', text.slice(0, 60), async noteText => {
+            if (!noteText) return;
+            const u = await addNote(book.id, { kind: 'note', chapter, paragraph: index,
+              excerpt: text.slice(0, 120), text: noteText });
+            if (u) onBookChange(u);
+          }, 'plain-text');
+        } },
+      { text: '复制段落', onPress: () => { Clipboard.setString(text); Alert.alert('已复制', '段落文字已复制到剪贴板'); } },
+      { text: 'AI 解释', onPress: () => onAiExplain && onAiExplain(text) },
+      { text: '取消', style: 'cancel' },
+    ]);
+  };
+
   const searchResults = useMemo(() => {
     const q = query.trim();
     if (q.length < 2) return [];
@@ -111,7 +142,7 @@ export default function ReaderScreen({
           ref={listRef}
           data={ch.paragraphs}
           keyExtractor={(_, i) => chapter + '-' + i}
-          contentContainerStyle={styles.body}
+          contentContainerStyle={[styles.body, { paddingHorizontal: settings.marginH ?? 24 }]}
           onScroll={e => { offsetRef.current = e.nativeEvent.contentOffset.y; }}
           scrollEventThrottle={64}
           onScrollToIndexFailed={() => {}}
@@ -137,13 +168,17 @@ export default function ReaderScreen({
           }
           renderItem={({ item, index }) => (
             <Text
-              selectable
               onPress={() => jump(chapter, index)}
+              onLongPress={() => paragraphMenu(index, item)}
               style={[styles.para, {
                 color: theme.text,
                 fontSize: settings.fontSize,
                 lineHeight: settings.fontSize * settings.lineHeight,
-                backgroundColor: index === paragraph ? theme.highlight : 'transparent',
+                fontFamily: fontFamilyOf(settings),
+                fontWeight: settings.fontWeight || '400',
+                marginBottom: settings.paraSpacing ?? 16,
+                backgroundColor: index === paragraph ? theme.highlight
+                  : highlightedParas.has(index) ? 'rgba(196,154,76,0.35)' : 'transparent',
               }]}>
               {item}
             </Text>
@@ -189,6 +224,7 @@ export default function ReaderScreen({
             <View style={styles.actionRow}>
               <BarAction label="目录" theme={theme} onPress={() => setPanel('toc')} />
               <BarAction label="书签" theme={theme} onPress={() => setPanel('bookmarks')} />
+              <BarAction label="笔记" theme={theme} onPress={() => setPanel('notes')} />
               <BarAction label="设置" theme={theme} onPress={() => setPanel('settings')} />
               <TouchableOpacity style={[styles.listenBtn, { backgroundColor: theme.accent }]} onPress={onListen}>
                 <Text style={styles.listenText}>{playing ? '▶ 听书中' : '▶ 听书'}</Text>
@@ -278,6 +314,44 @@ export default function ReaderScreen({
         )}
       </Sheet>
 
+      {/* 笔记与划线 */}
+      <Sheet visible={panel === 'notes'} theme={theme} title="笔记与划线" onClose={() => setPanel(null)}>
+        {notes.length === 0 ? (
+          <Text style={[styles.emptyHint, { color: theme.sub }]}>
+            还没有笔记。长按任意段落即可划线、写笔记或让 AI 解释。
+          </Text>
+        ) : (
+          <FlatList
+            data={[...notes].reverse()}
+            keyExtractor={n => n.id}
+            renderItem={({ item }) => (
+              <View style={styles.resultItem}>
+                <TouchableOpacity style={{ flex: 1 }}
+                  onPress={() => { setPanel(null); jump(item.chapter, item.paragraph); }}>
+                  <Text style={{ color: theme.accent, fontSize: 13, fontWeight: '600' }}>
+                    {item.kind === 'highlight' ? '划线' : item.kind === 'ai' ? 'AI 笔记' : '笔记'}
+                    {' · '}{content.chapters[item.chapter]?.title || '第 ' + (item.chapter + 1) + ' 章'}
+                  </Text>
+                  {!!item.excerpt && (
+                    <Text style={{ color: theme.sub, fontSize: 13, lineHeight: 20, marginTop: 4 }}
+                      numberOfLines={2}>{item.excerpt}…</Text>
+                  )}
+                  {!!item.text && (
+                    <Text style={{ color: theme.text, fontSize: 14, lineHeight: 21, marginTop: 4 }}>
+                      {item.text}
+                    </Text>
+                  )}
+                </TouchableOpacity>
+                <TouchableOpacity hitSlop={8}
+                  onPress={async () => { const u = await deleteNote(book.id, item.id); if (u) onBookChange(u); }}>
+                  <Text style={{ color: '#B3402E', fontSize: 14, marginLeft: 12 }}>删除</Text>
+                </TouchableOpacity>
+              </View>
+            )}
+          />
+        )}
+      </Sheet>
+
       {/* 阅读设置面板 */}
       <Sheet visible={panel === 'settings'} theme={theme} title="阅读设置" onClose={() => setPanel(null)} compact>
         <View style={styles.settingRow}>
@@ -316,6 +390,72 @@ export default function ReaderScreen({
                 style={[styles.swatch, { backgroundColor: t.bg, borderColor: theme.line },
                   settings.theme === t.key && { borderColor: theme.accent, borderWidth: 2 }]}>
                 <Text style={{ color: t.text, fontSize: 13 }}>{t.name}</Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+        </View>
+        <View style={styles.settingRow}>
+          <Text style={[styles.settingLabel, { color: theme.text }]}>字体</Text>
+          <View style={styles.chips}>
+            {FONT_OPTIONS.map(o => (
+              <TouchableOpacity key={o.key}
+                onPress={() => onSettingsChange({ ...settings, fontFamily: o.key })}
+                style={[styles.chip, { borderColor: theme.line },
+                  settings.fontFamily === o.key && { backgroundColor: theme.accent, borderColor: theme.accent }]}>
+                <Text style={{ color: settings.fontFamily === o.key ? '#fff' : theme.text, fontSize: 14 }}>{o.label}</Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+        </View>
+        <View style={styles.settingRow}>
+          <Text style={[styles.settingLabel, { color: theme.text }]}>字重</Text>
+          <View style={styles.chips}>
+            {[{ v: '400', l: '常规' }, { v: '500', l: '中等' }, { v: '700', l: '加粗' }].map(o => (
+              <TouchableOpacity key={o.v}
+                onPress={() => onSettingsChange({ ...settings, fontWeight: o.v })}
+                style={[styles.chip, { borderColor: theme.line },
+                  settings.fontWeight === o.v && { backgroundColor: theme.accent, borderColor: theme.accent }]}>
+                <Text style={{ color: settings.fontWeight === o.v ? '#fff' : theme.text, fontSize: 14 }}>{o.l}</Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+        </View>
+        <View style={styles.settingRow}>
+          <Text style={[styles.settingLabel, { color: theme.text }]}>段落间距</Text>
+          <View style={styles.chips}>
+            {[{ v: 8, l: '紧凑' }, { v: 16, l: '标准' }, { v: 26, l: '宽松' }].map(o => (
+              <TouchableOpacity key={o.l}
+                onPress={() => onSettingsChange({ ...settings, paraSpacing: o.v })}
+                style={[styles.chip, { borderColor: theme.line },
+                  settings.paraSpacing === o.v && { backgroundColor: theme.accent, borderColor: theme.accent }]}>
+                <Text style={{ color: settings.paraSpacing === o.v ? '#fff' : theme.text, fontSize: 14 }}>{o.l}</Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+        </View>
+        <View style={styles.settingRow}>
+          <Text style={[styles.settingLabel, { color: theme.text }]}>页面边距</Text>
+          <View style={styles.chips}>
+            {[{ v: 16, l: '窄' }, { v: 24, l: '标准' }, { v: 36, l: '宽' }].map(o => (
+              <TouchableOpacity key={o.l}
+                onPress={() => onSettingsChange({ ...settings, marginH: o.v })}
+                style={[styles.chip, { borderColor: theme.line },
+                  settings.marginH === o.v && { backgroundColor: theme.accent, borderColor: theme.accent }]}>
+                <Text style={{ color: settings.marginH === o.v ? '#fff' : theme.text, fontSize: 14 }}>{o.l}</Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+        </View>
+        <View style={styles.settingRow}>
+          <Text style={[styles.settingLabel, { color: theme.text }]}>背景色</Text>
+          <View style={[styles.chips, { flexWrap: 'wrap', justifyContent: 'flex-end', maxWidth: 250 }]}>
+            {BG_PRESETS.map(o => (
+              <TouchableOpacity key={o.key || 'theme'}
+                onPress={() => onSettingsChange({ ...settings, bgCustom: o.key })}
+                style={[styles.swatch, { borderColor: theme.line,
+                    backgroundColor: o.bg || theme.bg },
+                  (settings.bgCustom || '') === o.key && { borderColor: theme.accent, borderWidth: 2 }]}>
+                <Text style={{ color: theme.text, fontSize: 11 }}>{o.label}</Text>
               </TouchableOpacity>
             ))}
           </View>

@@ -1,0 +1,93 @@
+import React, { useEffect, useState, useCallback } from 'react';
+import { View, Text, TouchableOpacity, StyleSheet, ScrollView } from 'react-native';
+import { listBooks, loadStats, loadWishlist } from '../core/store';
+import { summarize, formatDuration } from '../core/stats';
+import { bookStatus } from '../core/library';
+import { COLORS } from '../theme';
+
+/** 我的 Tab：阅读数据总览入口 / 笔记 / 想读 / 设置 / 版本 */
+export default function MineScreen({ settings, onOpenStats, onOpenNotes, onOpenWishlist, onOpenSettings, refreshKey }) {
+  const [sum, setSum] = useState(null);
+  const [books, setBooks] = useState([]);
+  const [wishCount, setWishCount] = useState(0);
+
+  const refresh = useCallback(async () => {
+    setSum(summarize(await loadStats()));
+    setBooks(await listBooks());
+    setWishCount((await loadWishlist()).length);
+  }, []);
+  useEffect(() => { refresh(); }, [refresh, refreshKey]);
+
+  const finishedCount = books.filter(b => bookStatus(b) === 'finished').length;
+  const notesCount = books.reduce((n, b) => n + (b.notes || []).length, 0);
+
+  const Entry = ({ label, value, onPress, last }) => (
+    <TouchableOpacity style={[styles.entry, !last && styles.entryBorder]} onPress={onPress}>
+      <Text style={styles.entryLabel}>{label}</Text>
+      <Text style={styles.entryValue}>{value} ›</Text>
+    </TouchableOpacity>
+  );
+
+  return (
+    <ScrollView style={styles.root} contentContainerStyle={{ paddingBottom: 50 }}>
+      <Text style={styles.title}>我的</Text>
+      <Text style={styles.subTitle}>个人本地阅读 · 无账号 · 数据只存本机</Text>
+
+      <TouchableOpacity style={styles.dataCard} onPress={onOpenStats} activeOpacity={0.9}>
+        <View style={styles.dataRow}>
+          <View style={styles.dataCell}>
+            <Text style={styles.dataValue}>{sum ? formatDuration(sum.today) : '—'}</Text>
+            <Text style={styles.dataLabel}>今日阅读</Text>
+          </View>
+          <View style={styles.dataCell}>
+            <Text style={styles.dataValue}>{sum ? sum.streak + ' 天' : '—'}</Text>
+            <Text style={styles.dataLabel}>连续阅读</Text>
+          </View>
+          <View style={styles.dataCell}>
+            <Text style={styles.dataValue}>{finishedCount} 本</Text>
+            <Text style={styles.dataLabel}>已读完</Text>
+          </View>
+        </View>
+        <Text style={styles.dataHint}>
+          每日目标 {settings.dailyGoalMin || 30} 分钟 · 点此查看周/月/年统计与阅读日历 ›
+        </Text>
+      </TouchableOpacity>
+
+      <View style={styles.card}>
+        <Entry label="阅读数据" value={sum ? '累计 ' + formatDuration(sum.total) : ''} onPress={onOpenStats} />
+        <Entry label="我的笔记与划线" value={notesCount + ' 条'} onPress={onOpenNotes} />
+        <Entry label="想读收藏" value={wishCount + ' 本'} onPress={onOpenWishlist} />
+        <Entry label="设置" value="" onPress={onOpenSettings} last />
+      </View>
+
+      <View style={styles.card}>
+        <Entry label="知阅 AI" value="v0.3.0" onPress={onOpenSettings} last />
+      </View>
+      <Text style={styles.hint}>
+        书籍、进度、笔记与阅读记录只保存在本地。云端朗读与 AI 助手仅在你配置后，
+        把当前文本发送给你自己的服务商。
+      </Text>
+    </ScrollView>
+  );
+}
+
+const styles = StyleSheet.create({
+  root: { flex: 1, backgroundColor: COLORS.paper, paddingTop: 58 },
+  title: { fontSize: 30, fontWeight: '700', color: COLORS.ink, letterSpacing: 1, paddingHorizontal: 22 },
+  subTitle: { fontSize: 12, color: COLORS.sub, marginTop: 4, paddingHorizontal: 22 },
+  dataCard: { marginHorizontal: 20, marginTop: 22, backgroundColor: COLORS.accent, borderRadius: 18,
+              padding: 22 },
+  dataRow: { flexDirection: 'row' },
+  dataCell: { flex: 1, alignItems: 'center' },
+  dataValue: { fontSize: 20, fontWeight: '700', color: '#fff' },
+  dataLabel: { fontSize: 12, color: 'rgba(255,255,255,0.75)', marginTop: 5 },
+  dataHint: { fontSize: 12, color: 'rgba(255,255,255,0.75)', marginTop: 18, textAlign: 'center' },
+  card: { marginHorizontal: 20, marginTop: 20, backgroundColor: '#FFFDF7', borderRadius: 16,
+          borderWidth: 0.5, borderColor: COLORS.line, overflow: 'hidden' },
+  entry: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',
+           paddingHorizontal: 18, paddingVertical: 17 },
+  entryBorder: { borderBottomWidth: 0.5, borderBottomColor: COLORS.line },
+  entryLabel: { fontSize: 16, color: COLORS.ink },
+  entryValue: { fontSize: 14, color: COLORS.sub },
+  hint: { fontSize: 13, lineHeight: 20, color: COLORS.sub, paddingHorizontal: 24, marginTop: 18 },
+});

@@ -1,0 +1,215 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  View, Text, FlatList, TouchableOpacity, StyleSheet, TextInput, Alert,
+  ActivityIndicator, ScrollView, KeyboardAvoidingView, Platform,
+} from 'react-native';
+import { loadAiChats, saveAiChats, addNote } from '../core/store';
+import { isAiConfigured, chapterContext, QUICK_ACTIONS, buildMessages, askAi } from '../core/ai';
+import { COLORS } from '../theme';
+
+/**
+ * AI 助手：结合当前书籍章节原文回答。
+ * props: settings, book, content, position（当前阅读会话，可为空）, pendingExplain（待解释文字）, onOpenSettings
+ */
+export default function AiScreen({ settings, book, content, position, pendingExplain, onOpenSettings }) {
+  const [messages, setMessages] = useState([]);
+  const [input, setInput] = useState('');
+  const [busy, setBusy] = useState(false);
+  const listRef = useRef(null);
+  const bookId = book ? book.id : 'general';
+  const chapter = position ? position.chapter : 0;
+  const paragraph = position ? position.paragraph : 0;
+  const chapterTitle = content?.chapters?.[chapter]?.title || '';
+  const configured = isAiConfigured(settings);
+
+  useEffect(() => {
+    loadAiChats().then(chats => setMessages(chats[bookId] || []));
+  }, [bookId]);
+
+  useEffect(() => {
+    if (pendingExplain) {
+      setInput('请解释下面这段文字的含义，包括生僻词语和背景：\n' + pendingExplain);
+    }
+  }, [pendingExplain]);
+
+  const persist = async next => {
+    const chats = await loadAiChats();
+    chats[bookId] = next.slice(-60);
+    saveAiChats(chats).catch(() => {});
+  };
+
+  const send = async text => {
+    const userText = String(text || '').trim();
+    if (!userText || busy) return;
+    if (!configured) {
+      Alert.alert('尚未配置 AI 服务',
+        '请到「我的 → 设置 → AI 服务」填写 API 地址、API Key 和模型名（OpenAI 兼容接口）。配置前不会生成任何回答。',
+        [{ text: '去配置', onPress: onOpenSettings }, { text: '取消', style: 'cancel' }]);
+      return;
+    }
+    const withUser = [...messages, { role: 'user', content: userText, at: Date.now() }];
+    setMessages(withUser);
+    setInput('');
+    setBusy(true);
+    try {
+      const contextText = content ? chapterContext(content, chapter, paragraph) : '';
+      const reply = await askAi(settings, buildMessages({
+        book, chapterTitle, contextText,
+        history: messages, userText,
+      }));
+      const next = [...withUser, { role: 'assistant', content: reply, at: Date.now() }];
+      setMessages(next);
+      persist(next);
+    } catch (e) {
+      const next = [...withUser,
+        { role: 'assistant', content: '⚠️ ' + e.message, at: Date.now(), error: true }];
+      setMessages(next);
+      persist(next);
+    } finally { setBusy(false); }
+  };
+
+  const saveToNotes = async msg => {
+    if (!book) { Alert.alert('无法保存', '先打开一本书，再把 AI 回答保存为该书笔记'); return; }
+    await addNote(book.id, {
+      kind: 'ai', chapter, paragraph,
+      excerpt: chapterTitle, text: msg.content,
+    });
+    Alert.alert('已保存', '已保存到《' + book.title + '》的笔记');
+  };
+
+  const clearChat = () => {
+    Alert.alert('清空对话？', '当前书籍的 AI 对话记录将被删除', [
+      { text: '清空', style: 'destructive', onPress: () => { setMessages([]); persist([]); } },
+      { text: '取消', style: 'cancel' },
+    ]);
+  };
+
+  return (
+    <KeyboardAvoidingView style={styles.root}
+      behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      <View style={styles.header}>
+        <View style={{ flex: 1 }}>
+          <Text style={styles.title}>AI 助手</Text>
+          <Text style={styles.subTitle} numberOfLines={1}>
+            {book ? '正在结合《' + book.title + '》' + (chapterTitle ? ' · ' + chapterTitle : '') + ' 回答'
+                  : '先在书架打开一本书，AI 会结合书中内容回答'}
+          </Text>
+        </View>
+        {messages.length > 0 && (
+          <TouchableOpacity onPress={clearChat} hitSlop={8}>
+            <Text style={styles.clearBtn}>清空</Text>
+          </TouchableOpacity>
+        )}
+      </View>
+
+      {!configured && (
+        <TouchableOpacity style={styles.configCard} onPress={onOpenSettings}>
+          <Text style={styles.configTitle}>尚未配置 AI 服务</Text>
+          <Text style={styles.configHint}>
+            点此到设置填写 API 地址、API Key 与模型名（OpenAI 兼容接口，如 DeepSeek、通义、OpenAI 等）。
+            Key 只保存在本地。配置前 AI 不会生成任何回答。
+          </Text>
+        </TouchableOpacity>
+      )}
+
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.quickRow}
+        contentContainerStyle={{ paddingHorizontal: 20 }}>
+        {QUICK_ACTIONS.map(a => (
+          <TouchableOpacity key={a.key} style={styles.quickChip} disabled={busy}
+            onPress={() => {
+              if (a.key === 'explain') {
+                const cur = content?.chapters?.[chapter]?.paragraphs?.[paragraph] || '';
+                if (!cur) { Alert.alert('没有选中文字', '先打开一本书，或在阅读页长按段落选择「AI 解释」'); return; }
+                send(a.prompt + cur);
+              } else if (!content) {
+                Alert.alert('先打开一本书', '快捷功能需要结合当前书籍章节内容');
+              } else send(a.prompt);
+            }}>
+            <Text style={styles.quickText}>{a.label}</Text>
+          </TouchableOpacity>
+        ))}
+      </ScrollView>
+
+      <FlatList
+        ref={listRef}
+        data={messages}
+        keyExtractor={(m, i) => String(m.at || i)}
+        contentContainerStyle={styles.list}
+        onContentSizeChange={() => listRef.current?.scrollToEnd({ animated: true })}
+        ListEmptyComponent={
+          <Text style={styles.emptyText}>
+            可以问我关于这本书的问题，或点上方快捷功能：总结本章、核心观点、人物关系、阅读提纲。
+          </Text>
+        }
+        renderItem={({ item }) => (
+          <View style={[styles.bubbleWrap, item.role === 'user' && styles.bubbleWrapUser]}>
+            <View style={[styles.bubble, item.role === 'user' ? styles.bubbleUser : styles.bubbleAi]}>
+              <Text style={[styles.bubbleText, item.role === 'user' && styles.bubbleTextUser]}>
+                {item.content}
+              </Text>
+            </View>
+            {item.role === 'assistant' && !item.error && (
+              <TouchableOpacity onPress={() => saveToNotes(item)} hitSlop={6}>
+                <Text style={styles.saveNoteBtn}>保存为笔记</Text>
+              </TouchableOpacity>
+            )}
+          </View>
+        )}
+      />
+
+      {busy && (
+        <View style={styles.busyRow}>
+          <ActivityIndicator size="small" color={COLORS.accent} />
+          <Text style={styles.busyText}>AI 正在结合原文思考…</Text>
+        </View>
+      )}
+
+      <View style={styles.inputRow}>
+        <TextInput style={styles.input} placeholder="问问这本书…"
+          placeholderTextColor={COLORS.faint} value={input} onChangeText={setInput}
+          multiline returnKeyType="send" onSubmitEditing={() => send(input)} />
+        <TouchableOpacity style={[styles.sendBtn, busy && styles.sendBtnOff]}
+          disabled={busy} onPress={() => send(input)}>
+          <Text style={styles.sendText}>发送</Text>
+        </TouchableOpacity>
+      </View>
+    </KeyboardAvoidingView>
+  );
+}
+
+const styles = StyleSheet.create({
+  root: { flex: 1, backgroundColor: COLORS.paper, paddingTop: 58 },
+  header: { flexDirection: 'row', alignItems: 'flex-end', paddingHorizontal: 22 },
+  title: { fontSize: 30, fontWeight: '700', color: COLORS.ink, letterSpacing: 1 },
+  subTitle: { fontSize: 12, color: COLORS.sub, marginTop: 4 },
+  clearBtn: { fontSize: 14, color: COLORS.sub, paddingBottom: 4 },
+  configCard: { marginHorizontal: 20, marginTop: 18, backgroundColor: '#FFF3E0', borderRadius: 14,
+                borderWidth: 0.5, borderColor: '#E8C87E', padding: 16 },
+  configTitle: { fontSize: 16, fontWeight: '700', color: '#8A683C' },
+  configHint: { fontSize: 13, lineHeight: 20, color: '#8A683C', marginTop: 6 },
+  quickRow: { marginTop: 16, maxHeight: 38 },
+  quickChip: { paddingHorizontal: 15, paddingVertical: 8, borderRadius: 17, marginRight: 8,
+               backgroundColor: COLORS.accentSoft },
+  quickText: { fontSize: 14, color: COLORS.accent, fontWeight: '600' },
+  list: { paddingHorizontal: 20, paddingTop: 16, paddingBottom: 20 },
+  emptyText: { fontSize: 14, lineHeight: 22, color: COLORS.faint, textAlign: 'center',
+               marginTop: 50, paddingHorizontal: 20 },
+  bubbleWrap: { alignItems: 'flex-start', marginBottom: 14 },
+  bubbleWrapUser: { alignItems: 'flex-end' },
+  bubble: { maxWidth: '86%', borderRadius: 16, paddingHorizontal: 16, paddingVertical: 12 },
+  bubbleAi: { backgroundColor: '#FFFDF7', borderWidth: 0.5, borderColor: COLORS.line },
+  bubbleUser: { backgroundColor: COLORS.accent },
+  bubbleText: { fontSize: 15, lineHeight: 24, color: COLORS.ink },
+  bubbleTextUser: { color: '#fff' },
+  saveNoteBtn: { fontSize: 12, color: COLORS.accent, marginTop: 6, marginLeft: 4 },
+  busyRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 24, paddingBottom: 8 },
+  busyText: { fontSize: 13, color: COLORS.sub },
+  inputRow: { flexDirection: 'row', alignItems: 'flex-end', gap: 10, paddingHorizontal: 16,
+              paddingVertical: 12, borderTopWidth: 0.5, borderTopColor: COLORS.line,
+              backgroundColor: '#FFFDF7' },
+  input: { flex: 1, backgroundColor: COLORS.paper, borderRadius: 14, paddingHorizontal: 14,
+           paddingVertical: 11, fontSize: 15, color: COLORS.ink, maxHeight: 110 },
+  sendBtn: { backgroundColor: COLORS.accent, borderRadius: 20, paddingHorizontal: 22, paddingVertical: 12 },
+  sendBtnOff: { backgroundColor: COLORS.faint },
+  sendText: { color: '#fff', fontSize: 15, fontWeight: '700' },
+});

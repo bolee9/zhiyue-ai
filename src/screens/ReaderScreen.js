@@ -20,6 +20,8 @@ export default function ReaderScreen({
   const [query, setQuery] = useState('');
   const listRef = useRef(null);
   const offsetRef = useRef(0);
+  const programmaticRef = useRef(0); // 程序化滚动屏蔽窗口（时间戳）
+  const prevPosRef = useRef({ chapter, paragraph });
   const touchRef = useRef(null);
   const theme = resolveTheme(settings);
   const ch = content.chapters[chapter];
@@ -61,12 +63,28 @@ export default function ReaderScreen({
     saveProgress(book.id, chapter, paragraph).catch(() => {});
   }, [book.id, chapter, paragraph]);
 
-  // 朗读/跳转时把当前段滚动到可视区
+  // 滚动定位：切章确定性重置（无动画），朗读跟随只在同章段落变化时平滑滚动。
+  // 旧逻辑切章后对新章做 animated scrollToIndex，从旧 offset 长距离向上滚，体验很差。
   useEffect(() => {
-    if (readMode === 'scroll' && (playing || panel)) {
+    const prev = prevPosRef.current;
+    const chapterChanged = prev.chapter !== chapter;
+    prevPosRef.current = { chapter, paragraph };
+    if (readMode !== 'scroll') return;
+    if (chapterChanged) {
+      programmaticRef.current = Date.now() + 400;
+      offsetRef.current = 0;
+      requestAnimationFrame(() => {
+        if (paragraph <= 0) {
+          listRef.current?.scrollToOffset({ offset: 0, animated: false });
+        } else {
+          listRef.current?.scrollToIndex({ index: paragraph, animated: false, viewPosition: 0.1 });
+        }
+      });
+    } else if (playing && prev.paragraph !== paragraph) {
+      programmaticRef.current = Date.now() + 400;
       listRef.current?.scrollToIndex({ index: paragraph, animated: true, viewPosition: 0.3 });
     }
-  }, [paragraph, chapter]);
+  }, [paragraph, chapter, playing, readMode]);
 
   const jump = (c, p) => playerRef.current?.jump(c, p);
   const prevChapter = () => chapter > 0 && jump(chapter - 1, 0);
@@ -241,13 +259,20 @@ export default function ReaderScreen({
       ) : (
       <View style={{ flex: 1 }} onTouchStart={onTouchStart} onTouchEnd={onTouchEnd}>
         <FlatList
+          key={'chapter-' + chapter}
           ref={listRef}
           data={ch.paragraphs}
           keyExtractor={(_, i) => chapter + '-' + i}
           contentContainerStyle={[styles.body, { paddingHorizontal: settings.marginH ?? 24 }]}
-          onScroll={e => { offsetRef.current = e.nativeEvent.contentOffset.y; }}
+          onScroll={e => { if (Date.now() > programmaticRef.current) offsetRef.current = e.nativeEvent.contentOffset.y; }}
           scrollEventThrottle={64}
-          onScrollToIndexFailed={() => {}}
+          onScrollToIndexFailed={info => {
+            // 未测量的段落先按估算高度跳近，再重试精确定位（无动画）
+            listRef.current?.scrollToOffset({
+              offset: Math.max(0, info.averageItemLength * info.index), animated: false });
+            setTimeout(() => listRef.current?.scrollToIndex({
+              index: info.index, animated: false, viewPosition: 0.1 }), 60);
+          }}
           ListHeaderComponent={
             <View style={styles.chapterHead}>
               <Text style={[styles.chapterTitle, { color: theme.text }]}>{ch.title}</Text>

@@ -56,7 +56,7 @@ function formatBytes(n) {
   return (n / 1024 / 1024).toFixed(1) + ' MB';
 }
 
-export default function SettingsScreen({ settings, onChange, onBack, onDataRestored }) {
+export default function SettingsScreen({ settings, onChange, onBack, onDataRestored, onOpenSources }) {
   const set = patch => onChange({ ...settings, ...patch });
   const [cacheBytes, setCacheBytes] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -195,6 +195,13 @@ export default function SettingsScreen({ settings, onChange, onBack, onDataResto
         AI 助手会把当前章节原文节选与你的问题发送给你配置的 AI 服务商。未配置时不会生成任何回答。
       </Text>
 
+      <Card title="书源中心">
+        <TouchableOpacity onPress={onOpenSources} style={{ paddingVertical: 6 }}>
+          <Text style={{ fontSize: 16, lineHeight: 22, color: COLORS.accent, fontWeight: '600' }}>
+            打开书源中心（检测 / 添加 / 排序 / 导入导出）›
+          </Text>
+        </TouchableOpacity>
+      </Card>
       <Card title="图书来源">
         {SOURCE_DEFS.map((s, i) => (
           <Row key={s.key} label={s.name} last={i === SOURCE_DEFS.length - 1 && s.key !== 'opds'}>

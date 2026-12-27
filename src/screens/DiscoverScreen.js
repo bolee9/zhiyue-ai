@@ -16,6 +16,7 @@ import {
   archiveSearchUrl, normalizeArchiveDoc,
   SOURCE_LABELS, availabilityOf, googleBooksUrl, normalizeGoogleBook,
   gutenbergOpdsSearchUrl, normalizeGutenbergOpdsEntry,
+  parseRestResults, restSearchUrl, sortByPriority,
 } from '../core/sources';
 
 const SOURCE_HINTS = {
@@ -118,7 +119,22 @@ export default function DiscoverScreen({ settings, onSettingsChange, onImported,
     const custom = (settings.customSources || []).find(c => c.id === key);
     if (custom) {
       if (pg > 1) return [];
-      const res = await fetch(custom.url);
+      const headers = custom.headerName && custom.headerValue
+        ? { [custom.headerName]: custom.headerValue } : undefined;
+      if (custom.kind === 'rest') {
+        const url = restSearchUrl(custom.url, q);
+        const res = await fetch(url, { headers });
+        if (!res.ok) throw new Error('服务返回 ' + res.status);
+        return parseRestResults(await res.json(), custom.mapping, key, custom.name);
+      }
+      if (custom.kind === 'web') {
+        // 网页导入地址：作为一条可导入条目，点击走网页正文解析
+        return [{ id: key + '-web', source: key, sourceName: custom.name,
+          title: custom.name, author: '', year: null, languages: [], coverUrl: '',
+          summary: custom.url, download: null, iaIds: [], pageUrl: custom.url,
+          downloadable: true, webImportUrl: custom.url, note: '网页正文导入' }];
+      }
+      const res = await fetch(custom.url, { headers });
       if (!res.ok) throw new Error('服务返回 ' + res.status);
       return parseOpds(await res.text(), custom.url).entries.map(e => ({
         ...normalizeOpdsEntry(e), id: key + '-' + e.id, source: key, sourceName: custom.name,
@@ -143,14 +159,12 @@ export default function DiscoverScreen({ settings, onSettingsChange, onImported,
       if (r.status === 'fulfilled') items.push(...r.value);
       else errs.push((SOURCE_LABELS[keys[i]] || keys[i]) + '：' + r.reason.message);
     });
-    // 可下载的排前面
-    items.sort((a, b) => (availabilityOf(a).kind === 'metadata' ? 1 : 0) -
-                          (availabilityOf(b).kind === 'metadata' ? 1 : 0));
+    const sorted = sortByPriority(items, settings);
     setSourceErrors(errs);
-    setResults(prev => append ? [...prev, ...items] : items);
-    setHasMore(items.length >= 10);
+    setResults(prev => append ? [...prev, ...sorted] : sorted);
+    setHasMore(sorted.length >= 10);
     setPage(pageNum);
-    if (!items.length && !append) {
+    if (!sorted.length && !append) {
       setError(q.trim() ? '所有书源都没有找到相关书籍，换个关键词试试'
         : '输入书名、作者或 ISBN，一次搜索全部书源');
     }
@@ -299,6 +313,7 @@ export default function DiscoverScreen({ settings, onSettingsChange, onImported,
   };
 
   const downloadAndImport = async item => {
+    if (item.webImportUrl) { setWebUrl(item.webImportUrl); setSegment('web'); return; }
     if (item.source === 'gutenbergOpds' && item.navUrl && !item.download) {
       setDownloadingId(item.id);
       try {

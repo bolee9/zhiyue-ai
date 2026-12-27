@@ -296,27 +296,75 @@ function normalizeGutenbergOpdsEntry(e) {
 
 /* ---------------- 书源管理状态（纯逻辑） ---------------- */
 
-/** 合并内置源与自定义 OPDS 源，附启用与测试状态 */
+/** 合并内置源与自定义源，附启用/测试状态，按用户优先级排序 */
 function buildSourceList(settings) {
   const enabled = settings.sourcesEnabled || {};
   const status = settings.sourceStatus || {};
   const builtin = SOURCE_DEFS.map(d => ({
-    ...d, builtin: true, enabled: enabled[d.key] !== false,
+    ...d, builtin: true, kind: 'builtin', enabled: enabled[d.key] !== false,
     status: status[d.key] || null,
   }));
   const custom = (settings.customSources || []).map(c => ({
-    key: c.id, name: c.name, type: '自定义 OPDS', formats: 'EPUB/TXT',
-    capability: '视目录而定', desc: c.url, url: c.url, builtin: false,
+    key: c.id, name: c.name, kind: c.kind || 'opds',
+    type: c.kind === 'rest' ? '自定义 REST API' : c.kind === 'web' ? '网页导入地址' : '自定义 OPDS',
+    formats: c.kind === 'web' ? 'HTML' : 'EPUB/TXT',
+    capability: c.kind === 'web' ? '网页正文导入' : '视源而定',
+    desc: c.url, url: c.url, builtin: false, raw: c,
     enabled: enabled[c.id] !== false, status: status[c.id] || null,
   }));
-  return [...builtin, ...custom];
+  const all = [...builtin, ...custom];
+  const order = settings.sourceOrder || [];
+  return all.sort((a, b) => {
+    const ia = order.indexOf(a.key), ib = order.indexOf(b.key);
+    if (ia >= 0 || ib >= 0) return (ia < 0 ? 999 : ia) - (ib < 0 ? 999 : ib);
+    return 0;
+  });
 }
 
-function addCustomSource(settings, name, url) {
+/** 移动优先级：dir=-1 上移，+1 下移，返回新 settings */
+function moveSource(settings, key, dir) {
+  const keys = buildSourceList(settings).map(x => x.key);
+  const i = keys.indexOf(key);
+  const j = i + dir;
+  if (i < 0 || j < 0 || j >= keys.length) return settings;
+  [keys[i], keys[j]] = [keys[j], keys[i]];
+  return { ...settings, sourceOrder: keys };
+}
+
+/** 统一搜索结果按书源优先级排序（同源内可下载优先） */
+function sortByPriority(items, settings) {
+  const order = buildSourceList(settings).map(x => x.key);
+  const rank = k => { const i = order.indexOf(k); return i < 0 ? 999 : i; };
+  return [...items].sort((a, b) =>
+    rank(a.source) - rank(b.source) ||
+    (availabilityOf(a).kind === 'metadata' ? 1 : 0) - (availabilityOf(b).kind === 'metadata' ? 1 : 0));
+}
+
+/** 失效判定：最近一次检测失败即失效；从未检测为未测试 */
+function sourceHealth(status) {
+  if (!status) return 'untested';
+  return status.ok ? 'ok' : 'failed';
+}
+
+function addCustomSource(settings, name, url, extra) {
   const list = settings.customSources || [];
-  if (list.some(c => c.url === url)) return settings;
-  const id = 'custom-' + Date.now();
-  return { ...settings, customSources: [...list, { id, name: name || '自定义书源', url }] };
+  if (list.some(c => c.url === url && (c.kind || 'opds') === ((extra && extra.kind) || 'opds'))) return settings;
+  const id = 'custom-' + Date.now() + '-' + Math.floor(Math.random() * 1000);
+  return { ...settings, customSources: [...list,
+    { id, name: name || '自定义书源', url, kind: 'opds', ...(extra || {}) }] };
+}
+
+function updateCustomSource(settings, id, patch) {
+  return { ...settings, customSources: (settings.customSources || [])
+    .map(c => (c.id === id ? { ...c, ...patch, id } : c)) };
+}
+
+function duplicateCustomSource(settings, id) {
+  const src = (settings.customSources || []).find(c => c.id === id);
+  if (!src) return settings;
+  const copy = { ...src, id: 'custom-' + Date.now() + '-' + Math.floor(Math.random() * 1000),
+                 name: src.name + ' 副本' };
+  return { ...settings, customSources: [...(settings.customSources || []), copy] };
 }
 
 function removeCustomSource(settings, id) {
@@ -355,6 +403,126 @@ function sourceTestUrl(key, settings) {
   }
 }
 
+/* ---------------- 自定义 REST API 通用适配 ---------------- */
+
+function getPath(obj, path) {
+  if (!path) return obj;
+  return String(path).split('.').reduce((o, k) => (o == null ? o : o[k]), obj);
+}
+
+const REST_FIELD_CANDIDATES = {
+  title: ['title', 'name', 'bookName', 'book_name'],
+  author: ['author', 'authors', 'creator', 'writer'],
+  cover: ['cover', 'coverUrl', 'cover_url', 'image', 'thumbnail', 'img'],
+  download: ['download', 'downloadUrl', 'download_url', 'epub', 'url', 'link', 'href'],
+  summary: ['summary', 'description', 'intro', 'desc'],
+};
+
+function pickField(item, mapped, candidates) {
+  if (mapped && item[mapped] != null) return item[mapped];
+  for (const c of candidates) if (item[c] != null && item[c] !== '') return item[c];
+  return '';
+}
+
+/**
+ * 按字段映射解析 REST 搜索结果 JSON。
+ * mapping: {listPath, titleField, authorField, coverField, downloadField}
+ * 缺省时尝试常见字段名与常见列表路径。
+ */
+function parseRestResults(json, mapping, sourceKey, sourceName) {
+  const m = mapping || {};
+  let list = m.listPath ? getPath(json, m.listPath) : null;
+  if (!Array.isArray(list)) {
+    for (const p of ['results', 'items', 'books', 'data', 'data.results', 'data.items', 'docs']) {
+      const v = getPath(json, p);
+      if (Array.isArray(v)) { list = v; break; }
+    }
+  }
+  if (!Array.isArray(list)) list = Array.isArray(json) ? json : [];
+  return list.map((item, i) => {
+    const title = String(pickField(item, m.titleField, REST_FIELD_CANDIDATES.title) || '未命名');
+    const authorRaw = pickField(item, m.authorField, REST_FIELD_CANDIDATES.author);
+    const dlRaw = pickField(item, m.downloadField, REST_FIELD_CANDIDATES.download);
+    const dlUrl = typeof dlRaw === 'string' ? dlRaw : (dlRaw && dlRaw.url) || '';
+    const ext = /\.epub(\?|$)/i.test(dlUrl) ? 'epub' : /\.txt(\?|$)/i.test(dlUrl) ? 'txt' : '';
+    return {
+      id: sourceKey + '-' + i + '-' + title, source: sourceKey, sourceName,
+      title, author: Array.isArray(authorRaw) ? authorRaw.join('、') : String(authorRaw || ''),
+      year: null, languages: [],
+      coverUrl: String(pickField(item, m.coverField, REST_FIELD_CANDIDATES.cover) || ''),
+      summary: String(pickField(item, null, REST_FIELD_CANDIDATES.summary) || '').slice(0, 120),
+      download: dlUrl && ext ? { url: dlUrl, ext } : null,
+      iaIds: [], pageUrl: dlUrl && !ext ? dlUrl : '',
+      downloadable: !!(dlUrl && ext),
+      note: dlUrl && ext ? '可直接下载' : '仅书目信息（无可导入下载链接）',
+    };
+  });
+}
+
+function restSearchUrl(template, query) {
+  return String(template || '').replace(/\{query\}/g, encodeURIComponent(query || ''));
+}
+
+/* ---------------- 书源配置导入 / 导出 ---------------- */
+
+function exportSourceConfig(settings) {
+  return JSON.stringify({
+    app: 'zhiyue-ai', kind: 'source-config', version: 1,
+    exportedAt: new Date().toISOString(),
+    sourcesEnabled: settings.sourcesEnabled || {},
+    sourceOrder: settings.sourceOrder || [],
+    customSources: settings.customSources || [],
+  }, null, 2);
+}
+
+/** 校验导入的书源配置，返回 {ok, error, config} */
+function validateSourceConfig(text) {
+  let data;
+  try { data = JSON.parse(text); } catch (e) { return { ok: false, error: '不是有效的 JSON 文件' }; }
+  if (!data || data.kind !== 'source-config') return { ok: false, error: '不是知阅 AI 书源配置文件' };
+  if (!Array.isArray(data.customSources)) return { ok: false, error: '缺少 customSources 列表' };
+  for (const c of data.customSources) {
+    if (!c || typeof c.name !== 'string' || !/^https?:\/\//i.test(c.url || '')) {
+      return { ok: false, error: '自定义书源条目不完整（需名称与 http(s) 地址）' };
+    }
+    if (c.kind && !['opds', 'rest', 'web'].includes(c.kind)) {
+      return { ok: false, error: '未知书源类型：' + c.kind };
+    }
+  }
+  return { ok: true, config: data };
+}
+
+function importSourceConfig(settings, text) {
+  const v = validateSourceConfig(text);
+  if (!v.ok) return { settings, error: v.error };
+  const existing = settings.customSources || [];
+  const merged = [...existing];
+  v.config.customSources.forEach(c => {
+    if (!merged.some(x => x.url === c.url && (x.kind || 'opds') === (c.kind || 'opds'))) {
+      merged.push({ ...c, id: 'custom-' + Date.now() + '-' + Math.floor(Math.random() * 100000) });
+    }
+  });
+  return {
+    error: null,
+    settings: { ...settings, customSources: merged,
+      sourcesEnabled: { ...(settings.sourcesEnabled || {}), ...(v.config.sourcesEnabled || {}) },
+      sourceOrder: Array.isArray(v.config.sourceOrder) && v.config.sourceOrder.length
+        ? v.config.sourceOrder : settings.sourceOrder },
+  };
+}
+
+/** 更新书源配置：重新合并内置源定义，保留用户启停/排序/自定义源，清理失效状态键 */
+function refreshBuiltinSources(settings) {
+  const validKeys = new Set([...SOURCE_DEFS.map(d => d.key),
+    ...(settings.customSources || []).map(c => c.id)]);
+  const status = {};
+  Object.entries(settings.sourceStatus || {}).forEach(([k, v]) => {
+    if (validKeys.has(k)) status[k] = v;
+  });
+  return { ...settings, sourceStatus: status,
+    sourceOrder: (settings.sourceOrder || []).filter(k => validKeys.has(k)) };
+}
+
 /* ---------------- 搜索历史 / 想读收藏（纯逻辑） ---------------- */
 
 function pushSearchHistory(history, query, max) {
@@ -382,6 +550,9 @@ module.exports = {
   googleBooksUrl, normalizeGoogleBook,
   gutenbergOpdsSearchUrl, normalizeGutenbergOpdsEntry,
   buildSourceList, addCustomSource, removeCustomSource, setSourceEnabled,
-  recordSourceStatus, sourceTestUrl,
+  recordSourceStatus, sourceTestUrl, updateCustomSource, duplicateCustomSource,
+  moveSource, sortByPriority, sourceHealth,
+  parseRestResults, restSearchUrl, getPath,
+  exportSourceConfig, validateSourceConfig, importSourceConfig, refreshBuiltinSources,
   pushSearchHistory, toggleWishlist,
 };

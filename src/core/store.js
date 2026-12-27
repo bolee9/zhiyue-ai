@@ -166,7 +166,7 @@ export const DEFAULT_SETTINGS = {
   aiBaseUrl: '', aiApiKey: '', aiModel: '',
   readMode: 'page', // page 滑动翻页 | scroll 上下滚动
   sourcesEnabled: { gutenberg: true, gutenbergOpds: true, wikisource: true, openlibrary: true, archive: true, googlebooks: true, opds: true },
-  customSources: [], sourceStatus: {},
+  customSources: [], sourceStatus: {}, sourceOrder: [],
   dailyGoalMin: 30,
   shelfView: 'grid', shelfSort: 'recentRead',
 };

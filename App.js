@@ -182,9 +182,16 @@ export default function App() {
           onOpenNote={(book, note) => openBook(book, { jumpTo: note })} />
       );
     }
+    if (minePage === 'sources') {
+      return (
+        <SourcesScreen settings={settings} onSettingsChange={changeSettings}
+          onBack={() => setMinePage('settings')} />
+      );
+    }
     if (minePage === 'settings') {
       return (
         <SettingsScreen settings={settings} onChange={changeSettings}
+          onOpenSources={() => setMinePage('sources')}
           onBack={() => setMinePage(null)}
           onDataRestored={() => { loadSettings().then(setSettings); setRefreshKey(k => k + 1); }} />
       );

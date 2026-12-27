@@ -1,86 +1,204 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   View, Text, FlatList, TouchableOpacity, StyleSheet, Alert, TextInput,
-  Switch, ActivityIndicator,
+  Switch, ActivityIndicator, Share, ScrollView,
 } from 'react-native';
+import * as DocumentPicker from 'expo-document-picker';
+import * as FileSystem from 'expo-file-system';
 import {
   buildSourceList, addCustomSource, removeCustomSource, setSourceEnabled,
-  recordSourceStatus, sourceTestUrl,
+  recordSourceStatus, sourceTestUrl, updateCustomSource, duplicateCustomSource,
+  moveSource, sourceHealth, exportSourceConfig, importSourceConfig,
+  refreshBuiltinSources, restSearchUrl,
 } from '../core/sources';
 import { COLORS } from '../theme';
 
+const KIND_OPTIONS = [
+  { key: 'opds', label: 'OPDS' },
+  { key: 'rest', label: 'REST API' },
+  { key: 'web', label: '网页导入' },
+];
+
 export default function SourcesScreen({ settings, onSettingsChange, onBack }) {
-  const [name, setName] = useState('');
-  const [url, setUrl] = useState('');
+  const [form, setForm] = useState({ name: '', kind: 'opds', url: '', headerName: '', headerValue: '',
+    listPath: '', titleField: '', authorField: '', coverField: '', downloadField: '' });
+  const [editingId, setEditingId] = useState(null);
   const [testing, setTesting] = useState(null);
+  const [autoTesting, setAutoTesting] = useState(false);
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
   const sources = buildSourceList(settings);
 
-  const testSource = async src => {
-    const target = sourceTestUrl(src.key, settings);
-    if (!target) { Alert.alert('无法测试', '该书源没有可测试的地址'); return; }
-    setTesting(src.key);
+  const apply = next => { settingsRef.current = next; onSettingsChange(next); };
+
+  const testOne = async (src, base) => {
+    const cur = base || settingsRef.current;
+    let target = sourceTestUrl(src.key, cur);
+    const raw = src.raw;
+    const headers = raw?.headerName && raw?.headerValue
+      ? { [raw.headerName]: raw.headerValue } : undefined;
+    if (raw?.kind === 'rest') target = restSearchUrl(raw.url, 'test');
+    if (!target) return cur;
     const t0 = Date.now();
     try {
-      const res = await fetch(target);
+      const res = await fetch(target, { headers });
       const ms = Date.now() - t0;
-      const ok = res.ok;
-      const msg = ok ? 'HTTP ' + res.status : 'HTTP ' + res.status +
-        (res.status === 429 ? '（配额用完）' : res.status === 401 ? '（需要登录）' : '');
-      onSettingsChange(recordSourceStatus(settings, src.key, ok, ms, msg));
-      Alert.alert(src.name, (ok ? '连接正常' : '连接失败') + ' · ' + msg + ' · ' + ms + 'ms');
+      const msg = 'HTTP ' + res.status +
+        (res.status === 429 ? '（配额用完）' : res.status === 401 ? '（需要登录/授权）' :
+         res.status === 403 ? '（被拦截）' : '');
+      return recordSourceStatus(cur, src.key, res.ok, ms, msg);
     } catch (e) {
-      const ms = Date.now() - t0;
-      onSettingsChange(recordSourceStatus(settings, src.key, false, ms, e.message));
-      Alert.alert(src.name, '连接失败 · ' + e.message + ' · ' + ms + 'ms');
-    } finally { setTesting(null); }
+      return recordSourceStatus(cur, src.key, false, Date.now() - t0, e.message);
+    }
   };
 
-  const addCustom = () => {
-    const u = url.trim();
+  // 进入书源中心自动逐个检测可用性
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      setAutoTesting(true);
+      let cur = settingsRef.current;
+      for (const src of buildSourceList(cur)) {
+        if (cancelled) break;
+        if (!src.enabled) continue;
+        cur = await testOne(src, cur);
+        if (!cancelled) apply(cur);
+      }
+      if (!cancelled) setAutoTesting(false);
+    })();
+    return () => { cancelled = true; };
+  }, []); // eslint-disable-line
+
+  const testSource = async src => {
+    setTesting(src.key);
+    const next = await testOne(src);
+    apply(next);
+    const st = next.sourceStatus?.[src.key];
+    setTesting(null);
+    if (st) Alert.alert(src.name, (st.ok ? '连接正常' : '连接失败') + ' · ' + st.msg + ' · ' + st.ms + 'ms');
+  };
+
+  const submitForm = () => {
+    const u = form.url.trim();
+    if (!form.name.trim()) { Alert.alert('请填名称', '给这个书源起个名字'); return; }
     if (!/^https?:\/\//i.test(u)) {
-      Alert.alert('地址不正确', '请输入以 http:// 或 https:// 开头的 OPDS 目录地址');
+      Alert.alert('地址不正确', '请输入以 http:// 或 https:// 开头的地址' +
+        (form.kind === 'rest' ? '，搜索模板用 {query} 占位' : ''));
       return;
     }
-    onSettingsChange(addCustomSource(settings, name.trim(), u));
-    setName(''); setUrl('');
-    Alert.alert('已添加', '自定义书源已加入统一搜索范围，可点「测试连接」验证');
+    const payload = {
+      name: form.name.trim(), kind: form.kind, url: u,
+      headerName: form.headerName.trim(), headerValue: form.headerValue,
+      mapping: { listPath: form.listPath.trim(), titleField: form.titleField.trim(),
+        authorField: form.authorField.trim(), coverField: form.coverField.trim(),
+        downloadField: form.downloadField.trim() },
+    };
+    if (editingId) {
+      apply(updateCustomSource(settingsRef.current, editingId, payload));
+      Alert.alert('已保存', '书源修改已生效，无需重新编译');
+    } else {
+      apply(addCustomSource(settingsRef.current, payload.name, u, payload));
+      Alert.alert('已添加', '书源已加入统一搜索范围，可点「测试连接」验证');
+    }
+    setEditingId(null);
+    setForm({ name: '', kind: 'opds', url: '', headerName: '', headerValue: '',
+      listPath: '', titleField: '', authorField: '', coverField: '', downloadField: '' });
   };
 
-  const renderItem = ({ item }) => (
-    <View style={styles.card}>
-      <View style={styles.cardHead}>
-        <Text style={styles.name}>{item.name}</Text>
-        <Switch value={item.enabled}
-          onValueChange={v => onSettingsChange(setSourceEnabled(settings, item.key, v))}
-          trackColor={{ true: COLORS.accent }} />
-      </View>
-      <Text style={styles.meta}>{item.type} · 支持 {item.formats} · {item.capability}</Text>
-      <Text style={styles.desc}>{item.desc}</Text>
-      <Text style={[styles.status, item.status && (item.status.ok ? styles.statusOk : styles.statusBad)]}>
-        {!item.status ? '状态：未测试'
-          : '状态：' + (item.status.ok ? '正常' : '失败') + ' · ' + item.status.msg +
-            ' · ' + item.status.ms + 'ms · ' +
-            new Date(item.status.at).toLocaleString('zh-CN', { hour12: false })}
-      </Text>
-      <View style={styles.actions}>
-        <TouchableOpacity style={styles.actionBtn} disabled={testing === item.key}
-          onPress={() => testSource(item)}>
-          {testing === item.key
-            ? <ActivityIndicator size="small" color={COLORS.accent} />
-            : <Text style={styles.actionText}>测试连接</Text>}
-        </TouchableOpacity>
-        {!item.builtin && (
-          <TouchableOpacity style={styles.actionBtn}
-            onPress={() => Alert.alert('删除书源', '确定删除「' + item.name + '」？', [
-              { text: '删除', style: 'destructive',
-                onPress: () => onSettingsChange(removeCustomSource(settings, item.key)) },
-              { text: '取消', style: 'cancel' },
-            ])}>
-            <Text style={[styles.actionText, { color: COLORS.danger }]}>删除</Text>
+  const startEdit = src => {
+    const c = src.raw || {};
+    setEditingId(src.key);
+    setForm({ name: c.name || '', kind: c.kind || 'opds', url: c.url || '',
+      headerName: c.headerName || '', headerValue: c.headerValue || '',
+      listPath: c.mapping?.listPath || '', titleField: c.mapping?.titleField || '',
+      authorField: c.mapping?.authorField || '', coverField: c.mapping?.coverField || '',
+      downloadField: c.mapping?.downloadField || '' });
+  };
+
+  const exportConfig = async () => {
+    try {
+      const uri = FileSystem.cacheDirectory + 'zhiyue-sources.json';
+      await FileSystem.writeAsStringAsync(uri, exportSourceConfig(settingsRef.current));
+      await Share.share({ title: '知阅 AI 书源配置', url: uri, message: '知阅 AI 书源配置' });
+    } catch (e) { Alert.alert('导出失败', e.message); }
+  };
+
+  const importConfig = async () => {
+    try {
+      const res = await DocumentPicker.getDocumentAsync({ type: ['*/*'], copyToCacheDirectory: true });
+      if (res.canceled || !res.assets?.length) return;
+      const text = await FileSystem.readAsStringAsync(res.assets[0].uri);
+      const { settings: next, error } = importSourceConfig(settingsRef.current, text);
+      if (error) { Alert.alert('导入失败', error); return; }
+      apply(next);
+      Alert.alert('导入成功', '书源配置已合并（重复地址自动跳过）');
+    } catch (e) { Alert.alert('导入失败', e.message); }
+  };
+
+  const renderItem = ({ item, index }) => {
+    const health = sourceHealth(item.status);
+    return (
+      <View style={styles.card}>
+        <View style={styles.cardHead}>
+          <Text style={styles.name}>{index + 1}. {item.name}</Text>
+          <Switch value={item.enabled}
+            onValueChange={v => apply(setSourceEnabled(settingsRef.current, item.key, v))}
+            trackColor={{ true: COLORS.accent }} />
+        </View>
+        <Text style={styles.meta}>
+          {item.type} · 搜索/封面 · 可下载：{item.formats} · {item.capability}
+        </Text>
+        <Text style={styles.desc}>{item.desc}</Text>
+        <Text style={[styles.status,
+          health === 'ok' && styles.statusOk, health === 'failed' && styles.statusBad]}>
+          {health === 'untested' ? '状态：未测试'
+            : '状态：' + (health === 'ok' ? '正常' : '失效') + ' · ' + item.status.msg +
+              ' · ' + item.status.ms + 'ms · 上次检测 ' +
+              new Date(item.status.at).toLocaleString('zh-CN', { hour12: false })}
+        </Text>
+        <View style={styles.actions}>
+          <TouchableOpacity style={styles.actionBtn} disabled={testing === item.key}
+            onPress={() => testSource(item)}>
+            {testing === item.key
+              ? <ActivityIndicator size="small" color={COLORS.accent} />
+              : <Text style={styles.actionText}>测试连接</Text>}
           </TouchableOpacity>
-        )}
+          <TouchableOpacity style={styles.actionBtn}
+            onPress={() => apply(moveSource(settingsRef.current, item.key, -1))}>
+            <Text style={styles.actionText}>上移</Text>
+          </TouchableOpacity>
+          <TouchableOpacity style={styles.actionBtn}
+            onPress={() => apply(moveSource(settingsRef.current, item.key, 1))}>
+            <Text style={styles.actionText}>下移</Text>
+          </TouchableOpacity>
+          {!item.builtin && (
+            <>
+              <TouchableOpacity style={styles.actionBtn} onPress={() => startEdit(item)}>
+                <Text style={styles.actionText}>编辑</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={styles.actionBtn}
+                onPress={() => apply(duplicateCustomSource(settingsRef.current, item.key))}>
+                <Text style={styles.actionText}>复制</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={styles.actionBtn}
+                onPress={() => Alert.alert('删除书源', '确定删除「' + item.name + '」？', [
+                  { text: '删除', style: 'destructive',
+                    onPress: () => apply(removeCustomSource(settingsRef.current, item.key)) },
+                  { text: '取消', style: 'cancel' },
+                ])}>
+                <Text style={[styles.actionText, { color: COLORS.danger }]}>删除</Text>
+              </TouchableOpacity>
+            </>
+          )}
+        </View>
       </View>
-    </View>
+    );
+  };
+
+  const field = (label, key, placeholder, extra) => (
+    <TextInput style={styles.input} placeholder={placeholder || label}
+      placeholderTextColor={COLORS.faint} value={form[key]}
+      onChangeText={v => setForm(f => ({ ...f, [key]: v }))} {...extra} />
   );
 
   return (
@@ -89,12 +207,26 @@ export default function SourcesScreen({ settings, onSettingsChange, onBack }) {
         <TouchableOpacity onPress={onBack} hitSlop={10}>
           <Text style={styles.back}>‹ 返回</Text>
         </TouchableOpacity>
-        <Text style={styles.title}>书源管理</Text>
+        <Text style={styles.title}>书源中心</Text>
         <View style={{ width: 52 }} />
       </View>
       <Text style={styles.hint}>
-        启用的书源会参与发现页「统一搜索」。内置源只能停用不能删除；每个源的能力边界已如实标注。
+        {autoTesting ? '正在逐个检测书源可用性…' :
+          '启用的书源参与统一搜索，结果按下方优先级排序。内置源只能停用；能力边界如实标注，失效源标红。'}
       </Text>
+      <View style={styles.topActions}>
+        <TouchableOpacity style={styles.actionBtn}
+          onPress={() => { apply(refreshBuiltinSources(settingsRef.current));
+            Alert.alert('已更新', '内置书源配置已重新合并，你的启停与排序已保留'); }}>
+          <Text style={styles.actionText}>更新书源配置</Text>
+        </TouchableOpacity>
+        <TouchableOpacity style={styles.actionBtn} onPress={exportConfig}>
+          <Text style={styles.actionText}>导出配置</Text>
+        </TouchableOpacity>
+        <TouchableOpacity style={styles.actionBtn} onPress={importConfig}>
+          <Text style={styles.actionText}>导入配置</Text>
+        </TouchableOpacity>
+      </View>
       <FlatList
         data={sources}
         keyExtractor={s => s.key}
@@ -102,15 +234,47 @@ export default function SourcesScreen({ settings, onSettingsChange, onBack }) {
         renderItem={renderItem}
         ListFooterComponent={
           <View style={styles.addCard}>
-            <Text style={styles.addTitle}>添加自定义 OPDS 书源</Text>
-            <TextInput style={styles.input} placeholder="名称（如：我的 Calibre）"
-              placeholderTextColor={COLORS.faint} value={name} onChangeText={setName} />
-            <TextInput style={styles.input} placeholder="OPDS 地址 https://…"
-              placeholderTextColor={COLORS.faint} value={url} onChangeText={setUrl}
-              autoCapitalize="none" />
-            <TouchableOpacity style={styles.addBtn} onPress={addCustom}>
-              <Text style={styles.addBtnText}>添加书源</Text>
+            <Text style={styles.addTitle}>{editingId ? '编辑书源' : '手动添加书源'}</Text>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false}
+              style={{ flexGrow: 0, marginBottom: 12 }}
+              contentContainerStyle={{ paddingVertical: 3 }}>
+              {KIND_OPTIONS.map(o => (
+                <TouchableOpacity key={o.key}
+                  onPress={() => setForm(f => ({ ...f, kind: o.key }))}
+                  style={[styles.kindChip, form.kind === o.key && styles.kindChipOn]}>
+                  <Text style={[styles.kindText, form.kind === o.key && styles.kindTextOn]}>{o.label}</Text>
+                </TouchableOpacity>
+              ))}
+            </ScrollView>
+            {field('名称', 'name', '名称（如：我的 Calibre）')}
+            {field('地址', 'url',
+              form.kind === 'rest' ? '搜索 URL 模板，如 https://api.example.com/search?q={query}'
+              : form.kind === 'web' ? '网页地址 https://…（正文导入）'
+              : 'OPDS 地址 https://…', { autoCapitalize: 'none' })}
+            {field('授权 Header 名（可选）', 'headerName', '授权 Header 名（可选，如 Authorization）',
+              { autoCapitalize: 'none' })}
+            {field('授权 Header 值（可选，存本地）', 'headerValue', '授权 Header 值（可选，仅存手机本地）',
+              { autoCapitalize: 'none' })}
+            {form.kind === 'rest' && (
+              <>
+                <Text style={styles.mappingHint}>
+                  结果 JSON 字段映射（可留空，自动尝试常见字段名）
+                </Text>
+                {field('列表路径', 'listPath', '列表路径，如 data.results', { autoCapitalize: 'none' })}
+                {field('书名字段', 'titleField', '书名字段名', { autoCapitalize: 'none' })}
+                {field('作者字段', 'authorField', '作者字段名', { autoCapitalize: 'none' })}
+                {field('封面字段', 'coverField', '封面字段名', { autoCapitalize: 'none' })}
+                {field('下载链接字段', 'downloadField', '下载链接字段名', { autoCapitalize: 'none' })}
+              </>
+            )}
+            <TouchableOpacity style={styles.addBtn} onPress={submitForm}>
+              <Text style={styles.addBtnText}>{editingId ? '保存修改' : '添加书源'}</Text>
             </TouchableOpacity>
+            {editingId && (
+              <TouchableOpacity style={styles.cancelBtn} onPress={() => setEditingId(null)}>
+                <Text style={styles.actionText}>取消编辑</Text>
+              </TouchableOpacity>
+            )}
           </View>
         }
       />
@@ -124,25 +288,34 @@ const styles = StyleSheet.create({
   back: { fontSize: 16, lineHeight: 22, color: COLORS.accent, width: 52 },
   title: { fontSize: 22, lineHeight: 31, fontWeight: '700', color: COLORS.ink },
   hint: { fontSize: 12, lineHeight: 18, color: COLORS.faint, paddingHorizontal: 22, marginTop: 10 },
+  topActions: { flexDirection: 'row', gap: 10, paddingHorizontal: 20, marginTop: 14, flexWrap: 'wrap' },
   list: { paddingHorizontal: 20, paddingTop: 16, paddingBottom: 40 },
   card: { backgroundColor: '#FFFDF7', borderRadius: 14, borderWidth: 0.5,
           borderColor: COLORS.line, padding: 16, marginBottom: 12 },
   cardHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  name: { fontSize: 17, lineHeight: 24, fontWeight: '700', color: COLORS.ink },
+  name: { fontSize: 17, lineHeight: 24, fontWeight: '700', color: COLORS.ink, flex: 1 },
   meta: { fontSize: 12, lineHeight: 18, color: COLORS.accent, marginTop: 6 },
   desc: { fontSize: 13, lineHeight: 19, color: COLORS.sub, marginTop: 4 },
   status: { fontSize: 12, lineHeight: 18, color: COLORS.faint, marginTop: 8 },
   statusOk: { color: COLORS.accent },
-  statusBad: { color: COLORS.danger },
-  actions: { flexDirection: 'row', gap: 12, marginTop: 12 },
+  statusBad: { color: COLORS.danger, fontWeight: '700' },
+  actions: { flexDirection: 'row', gap: 10, marginTop: 12, flexWrap: 'wrap' },
   actionBtn: { borderWidth: 0.5, borderColor: COLORS.line, borderRadius: 16,
-               paddingHorizontal: 16, paddingVertical: 9, justifyContent: 'center' },
+               paddingHorizontal: 14, paddingVertical: 9, justifyContent: 'center',
+               backgroundColor: '#FFFDF7' },
   actionText: { fontSize: 14, lineHeight: 20, color: COLORS.accent, fontWeight: '600' },
   addCard: { backgroundColor: '#FFFDF7', borderRadius: 14, borderWidth: 0.5,
              borderColor: COLORS.line, padding: 16, marginTop: 4 },
   addTitle: { fontSize: 16, lineHeight: 22, fontWeight: '700', color: COLORS.ink, marginBottom: 12 },
+  kindChip: { borderWidth: 0.5, borderColor: COLORS.line, borderRadius: 16,
+              paddingHorizontal: 16, paddingVertical: 9, marginRight: 8, justifyContent: 'center' },
+  kindChipOn: { backgroundColor: COLORS.accent, borderColor: COLORS.accent },
+  kindText: { fontSize: 14, lineHeight: 20, color: COLORS.sub },
+  kindTextOn: { color: '#fff', fontWeight: '700' },
+  mappingHint: { fontSize: 12, lineHeight: 18, color: COLORS.faint, marginBottom: 10 },
   input: { backgroundColor: '#EFE9DA', borderRadius: 10, paddingHorizontal: 14,
            paddingVertical: 12, fontSize: 15, lineHeight: 21, color: COLORS.ink, marginBottom: 10 },
   addBtn: { backgroundColor: COLORS.accent, borderRadius: 20, alignItems: 'center', paddingVertical: 13 },
   addBtnText: { color: '#fff', fontSize: 15, lineHeight: 21, fontWeight: '700' },
+  cancelBtn: { alignItems: 'center', paddingVertical: 12 },
 });

@@ -119,3 +119,65 @@ assert(sourceTestUrl('googlebooks', st).includes('googleapis.com'));
 st = removeCustomSource(st, cid);
 assert.strictEqual(st.customSources.length, 0);
 console.log('v031 sources tests passed');
+
+/* ---- 书源中心：REST 映射 / 导入导出 / 优先级 / 失效判定 ---- */
+const {
+  parseRestResults, restSearchUrl, exportSourceConfig, validateSourceConfig,
+  importSourceConfig, moveSource, sortByPriority, sourceHealth,
+  refreshBuiltinSources, updateCustomSource, duplicateCustomSource,
+} = require('../src/core/sources');
+
+assert.strictEqual(restSearchUrl('https://api.x.com/s?q={query}', '红 楼'),
+  'https://api.x.com/s?q=' + encodeURIComponent('红 楼'));
+const restMapped = parseRestResults(
+  { data: { results: [{ bookName: '甲书', writer: '作者甲', img: 'https://x/c.jpg',
+    epub: 'https://x/a.epub' }, { bookName: '乙书', writer: '作者乙', epub: 'https://x/b.html' }] } },
+  { listPath: 'data.results', titleField: 'bookName', authorField: 'writer',
+    coverField: 'img', downloadField: 'epub' }, 'custom-1', '我的源');
+assert.strictEqual(restMapped[0].title, '甲书');
+assert.strictEqual(restMapped[0].download.ext, 'epub');
+assert.strictEqual(restMapped[1].download, null, '非 epub/txt 链接不作下载');
+const restAuto = parseRestResults(
+  { items: [{ title: '丙书', author: ['作者丙'], downloadUrl: 'https://x/c.txt' }] },
+  {}, 'custom-2', '自动源');
+assert.strictEqual(restAuto[0].author, '作者丙');
+assert.strictEqual(restAuto[0].download.ext, 'txt');
+assert.strictEqual(parseRestResults({ foo: 1 }, {}, 'c', 'n').length, 0);
+
+let cfg = { sourcesEnabled: { googlebooks: false }, sourceOrder: ['wikisource'],
+  customSources: [{ id: 'custom-a', name: '源A', kind: 'rest', url: 'https://api.x.com/?q={query}' }] };
+const exported = exportSourceConfig(cfg);
+assert.strictEqual(validateSourceConfig(exported).ok, true);
+assert.strictEqual(validateSourceConfig('not json').ok, false);
+assert.strictEqual(validateSourceConfig('{"kind":"other"}').ok, false);
+assert.strictEqual(validateSourceConfig(JSON.stringify({ kind: 'source-config',
+  customSources: [{ name: 'x', url: 'ftp://bad' }] })).ok, false);
+const imported = importSourceConfig({ customSources: [], sourcesEnabled: {} }, exported);
+assert.strictEqual(imported.error, null);
+assert.strictEqual(imported.settings.customSources.length, 1);
+assert.strictEqual(imported.settings.sourcesEnabled.googlebooks, false);
+const reimported = importSourceConfig(imported.settings, exported);
+assert.strictEqual(reimported.settings.customSources.length, 1, '重复导入不重复添加');
+
+let prio = { sourcesEnabled: {}, customSources: [], sourceOrder: [] };
+prio = moveSource(prio, 'wikisource', -1);
+assert.strictEqual(buildSourceList(prio)[1].key, 'wikisource');
+const sortedItems = sortByPriority([
+  { source: 'archive', title: 'a', iaIds: ['1'] },
+  { source: 'gutenberg', title: 'g', download: { url: 'u', ext: 'epub' } },
+], { sourcesEnabled: {}, customSources: [], sourceOrder: ['archive', 'gutenberg'] });
+assert.strictEqual(sortedItems[0].source, 'archive', '按优先级排序');
+
+assert.strictEqual(sourceHealth(null), 'untested');
+assert.strictEqual(sourceHealth({ ok: true }), 'ok');
+assert.strictEqual(sourceHealth({ ok: false }), 'failed');
+
+let upd = updateCustomSource(cfg, 'custom-a', { name: '源A改' });
+assert.strictEqual(upd.customSources[0].name, '源A改');
+upd = duplicateCustomSource(upd, 'custom-a');
+assert.strictEqual(upd.customSources.length, 2);
+const refreshed = refreshBuiltinSources({ ...cfg,
+  sourceStatus: { gutenberg: { ok: true }, ghost: { ok: false } },
+  sourceOrder: ['gutenberg', 'ghost'] });
+assert(!refreshed.sourceStatus.ghost && refreshed.sourceOrder.length === 1);
+console.log('v031 source-center tests passed');

@@ -290,8 +290,23 @@ export default function ReaderScreen({
     return set;
   }, [notes, chapter]);
 
+  // 复制到剪贴板（RN 内置 Clipboard，现有能力不加原生依赖）+ 成功提示
+  const copyText = (label, value) => {
+    if (!value) { Alert.alert('无可复制内容'); return; }
+    Clipboard.setString(value);
+    Alert.alert('已复制', label + '已复制到剪贴板');
+  };
+  // 笔记/划线/书签条目复制：原文摘录 + 笔记内容（有则一并）
+  const copyNoteItem = item => {
+    const label = item.kind === 'highlight' ? '划线内容'
+      : item.kind === 'bookmark' ? '书签原文' : '笔记';
+    copyText(label, [item.excerpt, item.text].filter(Boolean).join('\n'));
+  };
+
   const paragraphMenu = (index, text) => {
     const existing = notes.find(n => n.kind === 'highlight' && n.chapter === chapter && n.paragraph === index);
+    const noteEntry = [...notes].reverse()
+      .find(n => n.kind !== 'highlight' && n.chapter === chapter && n.paragraph === index && n.text);
     Alert.alert('第 ' + (index + 1) + ' 段', text.slice(0, 80) + (text.length > 80 ? '…' : ''), [
       existing
         ? { text: '取消划线', onPress: async () => {
@@ -307,7 +322,13 @@ export default function ReaderScreen({
             if (u) onBookChange(u);
           }, 'plain-text');
         } },
-      { text: '复制段落', onPress: () => { Clipboard.setString(text); Alert.alert('已复制', '段落文字已复制到剪贴板'); } },
+      { text: '复制原文', onPress: () => copyText('段落原文', text) },
+      ...(existing
+        ? [{ text: '复制划线内容', onPress: () => copyText('划线内容', existing.excerpt || text) }]
+        : []),
+      ...(noteEntry
+        ? [{ text: '复制笔记', onPress: () => copyText('笔记', noteEntry.text) }]
+        : []),
       { text: 'AI 解释', onPress: () => onAiExplain && onAiExplain(text) },
       { text: '取消', style: 'cancel' },
     ]);
@@ -398,11 +419,11 @@ export default function ReaderScreen({
           <View style={[styles.pageFooter,
             { left: settings.marginH ?? READER_LAYOUT.marginH,
               right: settings.marginH ?? READER_LAYOUT.marginH }]}>
-            <Text style={[styles.pageFooterText, { color: theme.sub }]} numberOfLines={1}>
-              {ch.title}
+            <Text style={[styles.pageFooterText, { color: theme.sub }]}>
+              全书 {percent}%
             </Text>
             <Text style={[styles.pageFooterText, { color: theme.sub }]}>
-              {clock} · {page + 1}/{pages.length} 页 · 全书 {percent}%
+              {clock} · {page + 1}/{pages.length} 页
             </Text>
           </View>
         </View>
@@ -464,6 +485,18 @@ export default function ReaderScreen({
         />
       </View>
       )}
+
+      {/* 顶部页眉（微信读书式）：章节标题左、书名右，小字不挤占正文；工具栏弹出时被其覆盖 */}
+      <View pointerEvents="none" style={[styles.pageHeader,
+        { left: settings.marginH ?? READER_LAYOUT.marginH,
+          right: settings.marginH ?? READER_LAYOUT.marginH }]}>
+        <Text style={[styles.pageHeaderText, { color: theme.sub }]} numberOfLines={1}>
+          {ch.title}
+        </Text>
+        <Text style={[styles.pageHeaderText, { color: theme.sub, flexShrink: 1 }]} numberOfLines={1}>
+          {book.title}
+        </Text>
+      </View>
 
       <>
           <Animated.View pointerEvents={showBars ? 'auto' : 'none'}
@@ -585,6 +618,9 @@ export default function ReaderScreen({
                       numberOfLines={2}>{item.excerpt}…</Text>
                   )}
                 </TouchableOpacity>
+                <TouchableOpacity onPress={() => copyNoteItem(item)} hitSlop={8}>
+                  <Text style={{ color: theme.accent, fontSize: 14, marginLeft: 12 }}>复制</Text>
+                </TouchableOpacity>
                 <TouchableOpacity onPress={() => deleteBookmark(index)} hitSlop={8}>
                   <Text style={{ color: '#B3402E', fontSize: 14, marginLeft: 12 }}>删除</Text>
                 </TouchableOpacity>
@@ -619,6 +655,9 @@ export default function ReaderScreen({
                       numberOfLines={2}>{item.excerpt}…</Text>
                   )}
                 </TouchableOpacity>
+                <TouchableOpacity onPress={() => copyNoteItem(item)} hitSlop={8}>
+                  <Text style={{ color: theme.accent, fontSize: 14, marginLeft: 12 }}>复制</Text>
+                </TouchableOpacity>
                 <TouchableOpacity onPress={() => deleteBookmark(item.markIndex)} hitSlop={8}>
                   <Text style={{ color: '#B3402E', fontSize: 14, marginLeft: 12 }}>删除</Text>
                 </TouchableOpacity>
@@ -640,6 +679,9 @@ export default function ReaderScreen({
                       {item.text}
                     </Text>
                   )}
+                </TouchableOpacity>
+                <TouchableOpacity onPress={() => copyNoteItem(item)} hitSlop={8}>
+                  <Text style={{ color: theme.accent, fontSize: 14, marginLeft: 12 }}>复制</Text>
                 </TouchableOpacity>
                 <TouchableOpacity hitSlop={8}
                   onPress={async () => { const u = await deleteNote(book.id, item.id); if (u) onBookChange(u); }}>
@@ -888,7 +930,7 @@ function Sheet({ visible, theme, title, onClose, compact, children }) {
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
-  body: { paddingHorizontal: 22, paddingTop: 56, paddingBottom: 150 },
+  body: { paddingHorizontal: 22, paddingTop: READER_LAYOUT.topPad, paddingBottom: 150 },
   chapterHead: { marginBottom: 18, marginTop: 0 },
   chapterTitle: { fontSize: 22, fontWeight: '700', lineHeight: 30 },
   chapterMeta: { fontSize: 12, lineHeight: 17, marginTop: 8 },
@@ -934,6 +976,10 @@ const styles = StyleSheet.create({
   stepValue: { fontSize: 17, lineHeight: 24, fontWeight: '600', minWidth: 28, textAlign: 'center' },
   chips: { flexDirection: 'row', gap: 10 },
   chip: { borderWidth: 1, borderRadius: 17, paddingHorizontal: 16, paddingVertical: 9, justifyContent: 'center' },
+  pageHeader: { position: 'absolute', top: READER_LAYOUT.headerTop, left: 22, right: 22,
+                height: READER_LAYOUT.headerHeight, flexDirection: 'row',
+                justifyContent: 'space-between', gap: 16 },
+  pageHeaderText: { fontSize: 11, lineHeight: 16, flexShrink: 1 },
   pageFooter: { position: 'absolute', bottom: READER_LAYOUT.footerBottom, left: 22, right: 22, flexDirection: 'row', justifyContent: 'space-between', gap: 16 },
   pageFooterText: { fontSize: 11, lineHeight: 16, flexShrink: 1 },
   swatch: { borderWidth: 1, borderRadius: 10, width: 62, height: 44,

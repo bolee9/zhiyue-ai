@@ -76,7 +76,12 @@ ok(classifyPageGesture({ dx: 5, dy: 90, vx: 0, x0: 380, width: 414 }) === null, 
 
 // ---------- 微信读书式版式：各字号/行距页底留白 <= 1.5 行 ----------
 ok(READER_LAYOUT.marginH >= 20 && READER_LAYOUT.marginH <= 24, '左右边距 20-24pt');
-ok(READER_LAYOUT.topPad - 44 >= 12 && READER_LAYOUT.topPad - 44 <= 16, '状态栏下 12-16pt 开始正文');
+// 顶部页眉（章节/书名小字）状态栏下 8pt 起，正文紧随页眉下 8pt，不挤占过多
+ok(READER_LAYOUT.headerTop - 44 === 8, '页眉在状态栏下 8pt');
+ok(READER_LAYOUT.topPad === READER_LAYOUT.headerTop + READER_LAYOUT.headerHeight + 8,
+  '正文在页眉下 8pt 开始');
+ok(READER_LAYOUT.topPad + READER_LAYOUT.bottomReserve <= 114,
+  '上下预留合计克制（页眉+极简页脚），正文高度充足');
 ok(READER_LAYOUT.defaultLineHeight >= 1.6 && READER_LAYOUT.defaultLineHeight <= 1.8, '默认行距 1.6-1.8');
 const mixedParas = Array.from({ length: 80 }, (_, i) =>
   ('这是第' + i + '段的测试文字，用来验证分页填充程度是否足够饱满，避免页底出现大片空白。').repeat(2 + (i % 3)));

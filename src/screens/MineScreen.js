@@ -72,7 +72,7 @@ export default function MineScreen({ settings, onOpenStats, onOpenNotes, onOpenW
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: COLORS.paper, paddingTop: 58 },
+  root: { flex: 1, backgroundColor: COLORS.paper, paddingTop: 50 },
   title: { fontSize: 30, lineHeight: 42, fontWeight: '700', color: COLORS.ink, letterSpacing: 1, paddingHorizontal: 22 },
   subTitle: { fontSize: 12, lineHeight: 17, color: COLORS.sub, marginTop: 4, paddingHorizontal: 22 },
   dataCard: { marginHorizontal: 20, marginTop: 22, backgroundColor: COLORS.accent, borderRadius: 18,

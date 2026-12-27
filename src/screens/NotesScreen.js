@@ -59,7 +59,7 @@ export default function NotesScreen({ onBack, onOpenNote, refreshKey }) {
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: COLORS.paper, paddingTop: 58 },
+  root: { flex: 1, backgroundColor: COLORS.paper, paddingTop: 50 },
   header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
             paddingHorizontal: 22 },
   back: { fontSize: 16, lineHeight: 22, color: COLORS.accent, width: 52 },

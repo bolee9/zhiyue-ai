@@ -283,7 +283,7 @@ export default function SourcesScreen({ settings, onSettingsChange, onBack }) {
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: COLORS.paper, paddingTop: 58 },
+  root: { flex: 1, backgroundColor: COLORS.paper, paddingTop: 50 },
   header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 20 },
   back: { fontSize: 16, lineHeight: 22, color: COLORS.accent, width: 52 },
   title: { fontSize: 22, lineHeight: 31, fontWeight: '700', color: COLORS.ink },

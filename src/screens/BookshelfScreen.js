@@ -273,7 +273,7 @@ export default function BookshelfScreen({ settings, onSettingsChange, onOpen, on
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: COLORS.paper, paddingTop: 58 },
+  root: { flex: 1, backgroundColor: COLORS.paper, paddingTop: 50 },
   header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-end',
             paddingHorizontal: 22 },
   logo: { fontSize: 30, lineHeight: 42, fontWeight: '700', color: COLORS.ink, letterSpacing: 1 },

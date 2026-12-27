@@ -178,7 +178,7 @@ export default function AiScreen({ settings, book, content, position, pendingExp
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: COLORS.paper, paddingTop: 58 },
+  root: { flex: 1, backgroundColor: COLORS.paper, paddingTop: 50 },
   header: { flexDirection: 'row', alignItems: 'flex-end', paddingHorizontal: 22 },
   title: { fontSize: 30, lineHeight: 42, fontWeight: '700', color: COLORS.ink, letterSpacing: 1 },
   subTitle: { fontSize: 12, lineHeight: 17, color: COLORS.sub, marginTop: 4 },

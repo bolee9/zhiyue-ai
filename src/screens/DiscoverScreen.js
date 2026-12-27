@@ -565,6 +565,65 @@ export default function DiscoverScreen({ settings, onSettingsChange, onImported,
     );
   };
 
+  // 次要区块放进列表头部随列表滚动：顶部固定区只留标题/书源/搜索，
+  // 小屏（375x667）下列表区不再被固定区挤压到只剩一小条。
+  const listHeaderExtra = (
+    <View style={{ marginHorizontal: -20, marginTop: -6, marginBottom: 4 }}>
+      {['all', 'gutenberg', 'openlibrary', 'wikisource', 'archive', 'googlebooks'].includes(segment) && (
+        <>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.chipRow}
+            contentContainerStyle={styles.chipRowContent}>
+            {DISCOVER_CATEGORIES.map(c => (
+              <TouchableOpacity key={c.key} onPress={() => openCategory(c)} style={styles.chip}>
+                <Text style={styles.chipText}>{c.label}</Text>
+              </TouchableOpacity>
+            ))}
+          </ScrollView>
+          {history.length > 0 && (
+            <View style={styles.historyRow}>
+              <Text style={styles.historyLabel}>搜索历史</Text>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ height: 38, flexGrow: 0, flexShrink: 0 }} contentContainerStyle={{ alignItems: 'center', paddingRight: 20 }}>
+                {history.map(h => (
+                  <TouchableOpacity key={h} style={styles.historyChip}
+                    onPress={() => { setQuery(h); search(h); }}>
+                    <Text style={styles.historyText}>{h}</Text>
+                  </TouchableOpacity>
+                ))}
+                <TouchableOpacity style={styles.historyChip}
+                  onPress={() => { setHistory([]); saveSearchHistory([]).catch(() => {}); }}>
+                  <Text style={styles.historyText}>清空</Text>
+                </TouchableOpacity>
+              </ScrollView>
+            </View>
+          )}
+          <Text style={styles.hint} numberOfLines={1}>{SOURCE_HINTS[segment]}</Text>
+        </>
+      )}
+      {segment === 'opds' && (
+        <>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.chipRow}
+            contentContainerStyle={styles.chipRowContent}>
+            {PRESET_OPDS.map(p => (
+              <TouchableOpacity key={p.url} style={styles.chip}
+                onPress={() => { setOpdsInput(p.url); loadOpds(p.url); }}>
+                <Text style={styles.chipText}>预置：{p.label}</Text>
+              </TouchableOpacity>
+            ))}
+          </ScrollView>
+          <Text style={styles.hint} numberOfLines={1}>
+            {opdsTitle ? '当前目录：' + opdsTitle : '预置 Gutenberg 公版目录，也可粘贴你自己的 OPDS 地址（会保存）'}
+          </Text>
+        </>
+      )}
+      {segment === 'web' && (
+        <Text style={styles.hint}>抓取网页正文并解析为书籍加入书架；部分网站可能拦截抓取</Text>
+      )}
+      {segment === 'wishlist' && (
+        <Text style={styles.hint}>想读收藏保存在本地，可随时下载加入书架</Text>
+      )}
+    </View>
+  );
+
   return (
     <View style={styles.root}>
       <View style={styles.headerRow}>
@@ -599,32 +658,6 @@ export default function DiscoverScreen({ settings, onSettingsChange, onImported,
               <Text style={styles.searchBtn}>搜索</Text>
             </TouchableOpacity>
           </View>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.chipRow}
-            contentContainerStyle={styles.chipRowContent}>
-            {DISCOVER_CATEGORIES.map(c => (
-              <TouchableOpacity key={c.key} onPress={() => openCategory(c)} style={styles.chip}>
-                <Text style={styles.chipText}>{c.label}</Text>
-              </TouchableOpacity>
-            ))}
-          </ScrollView>
-          {history.length > 0 && (
-            <View style={styles.historyRow}>
-              <Text style={styles.historyLabel}>搜索历史</Text>
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ height: 38, flexGrow: 0, flexShrink: 0 }} contentContainerStyle={{ alignItems: 'center', paddingRight: 20 }}>
-                {history.map(h => (
-                  <TouchableOpacity key={h} style={styles.historyChip}
-                    onPress={() => { setQuery(h); search(h); }}>
-                    <Text style={styles.historyText}>{h}</Text>
-                  </TouchableOpacity>
-                ))}
-                <TouchableOpacity style={styles.historyChip}
-                  onPress={() => { setHistory([]); saveSearchHistory([]).catch(() => {}); }}>
-                  <Text style={styles.historyText}>清空</Text>
-                </TouchableOpacity>
-              </ScrollView>
-            </View>
-          )}
-          <Text style={styles.hint} numberOfLines={1}>{SOURCE_HINTS[segment]}</Text>
         </>
       )}
 
@@ -638,15 +671,6 @@ export default function DiscoverScreen({ settings, onSettingsChange, onImported,
               <Text style={styles.searchBtn}>打开</Text>
             </TouchableOpacity>
           </View>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.chipRow}
-            contentContainerStyle={styles.chipRowContent}>
-            {PRESET_OPDS.map(p => (
-              <TouchableOpacity key={p.url} style={styles.chip}
-                onPress={() => { setOpdsInput(p.url); loadOpds(p.url); }}>
-                <Text style={styles.chipText}>预置：{p.label}</Text>
-              </TouchableOpacity>
-            ))}
-          </ScrollView>
           {opdsTemplate === '' ? (
             <Text style={styles.hint}>该源不支持搜索，仅浏览目录（点条目进入子目录）</Text>
           ) : (
@@ -659,9 +683,6 @@ export default function DiscoverScreen({ settings, onSettingsChange, onImported,
               </TouchableOpacity>
             </View>
           )}
-          <Text style={styles.hint} numberOfLines={1}>
-            {opdsTitle ? '当前目录：' + opdsTitle : '预置 Gutenberg 公版目录，也可粘贴你自己的 OPDS 地址（会保存）'}
-          </Text>
         </>
       )}
 
@@ -675,12 +696,7 @@ export default function DiscoverScreen({ settings, onSettingsChange, onImported,
               <Text style={styles.searchBtn}>导入</Text>
             </TouchableOpacity>
           </View>
-          <Text style={styles.hint}>抓取网页正文并解析为书籍加入书架；部分网站可能拦截抓取</Text>
         </>
-      )}
-
-      {segment === 'wishlist' && (
-        <Text style={styles.hint}>想读收藏保存在本地，可随时下载加入书架</Text>
       )}
 
       {loading ? (
@@ -701,11 +717,16 @@ export default function DiscoverScreen({ settings, onSettingsChange, onImported,
         <FlatList
           style={{ flex: 1 }}
           data={shownResults}
-          ListHeaderComponent={segment === 'all' && sourceErrors.length ? (
-            <Text style={styles.sourceErrorText}>
-              部分书源暂时不可用：{sourceErrors.join('；')}
-            </Text>
-          ) : null}
+          ListHeaderComponent={(
+            <>
+              {listHeaderExtra}
+              {segment === 'all' && sourceErrors.length > 0 && (
+                <Text style={styles.sourceErrorText}>
+                  部分书源暂时不可用：{sourceErrors.join('；')}
+                </Text>
+              )}
+            </>
+          )}
           ListFooterComponent={segment === 'all' && hasMore && shownResults.length ? (
             <TouchableOpacity style={styles.loadMoreBtn}
               onPress={() => loadUnified(query, page + 1, true)}>
@@ -727,8 +748,8 @@ export default function DiscoverScreen({ settings, onSettingsChange, onImported,
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: COLORS.paper, paddingTop: 58 },
-  title: { fontSize: 30, lineHeight: 42, fontWeight: '700', color: COLORS.ink, letterSpacing: 1 },
+  root: { flex: 1, backgroundColor: COLORS.paper, paddingTop: 50 },
+  title: { fontSize: 27, lineHeight: 38, fontWeight: '700', color: COLORS.ink, letterSpacing: 1 },
   headerRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 22 },
   sourcesBtn: { borderWidth: 0.5, borderColor: COLORS.line, borderRadius: 16, paddingHorizontal: 14, paddingVertical: 8, backgroundColor: '#FFFDF7' },
   sourcesBtnText: { fontSize: 13, lineHeight: 19, color: COLORS.accent, fontWeight: '600' },
@@ -741,18 +762,18 @@ const styles = StyleSheet.create({
   sourceErrorText: { fontSize: 12, lineHeight: 18, color: COLORS.gold, marginBottom: 12 },
   loadMoreBtn: { alignItems: 'center', paddingVertical: 14 },
   loadMoreText: { fontSize: 15, lineHeight: 21, color: COLORS.accent, fontWeight: '600' },
-  segmentRow: { marginTop: 14, height: 50, flexGrow: 0, flexShrink: 0 },
+  segmentRow: { marginTop: 10, height: 48, width: '100%', flexGrow: 0, flexShrink: 0 },
   chipRowContent: { paddingHorizontal: 20, paddingVertical: 3, alignItems: 'center' },
   segment: { paddingHorizontal: 16, paddingVertical: 9, borderRadius: 19, marginRight: 8, justifyContent: 'center',
              backgroundColor: '#EFE9DA' },
   segmentOn: { backgroundColor: COLORS.accent },
   segmentText: { fontSize: 14, lineHeight: 20, color: COLORS.sub },
   segmentTextOn: { color: '#fff', fontWeight: '700' },
-  searchWrap: { flexDirection: 'row', alignItems: 'center', marginHorizontal: 20, marginTop: 16,
+  searchWrap: { flexDirection: 'row', alignItems: 'center', marginHorizontal: 20, marginTop: 12, flexShrink: 0,
                 backgroundColor: '#EFE9DA', borderRadius: 12, paddingHorizontal: 14 },
   search: { flex: 1, paddingVertical: 12, fontSize: 15, color: COLORS.ink },
   searchBtn: { color: COLORS.accent, fontSize: 15, lineHeight: 21, fontWeight: '700', paddingLeft: 10, paddingVertical: 8 },
-  chipRow: { marginTop: 10, height: 46, flexGrow: 0, flexShrink: 0 },
+  chipRow: { marginTop: 8, height: 46, width: '100%', flexGrow: 0, flexShrink: 0 },
   chip: { paddingHorizontal: 13, paddingVertical: 8, borderRadius: 16, marginRight: 8, justifyContent: 'center',
           backgroundColor: '#FFFDF7', borderWidth: 0.5, borderColor: COLORS.line },
   chipText: { fontSize: 13, lineHeight: 19, color: COLORS.accent },

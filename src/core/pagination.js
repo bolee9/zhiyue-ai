@@ -94,4 +94,98 @@ function firstParaOfPage(pages, pageIndex) {
   return p && p.items.length ? p.items[0].para : 0;
 }
 
-module.exports = { charWeight, textWidth, paraLines, paginateChapter, pageOfParagraph, firstParaOfPage };
+/** 某页是否包含该段落的任一片段（开头或跨页续段都算） */
+function pageContainsParagraph(pages, pageIndex, para) {
+  const p = pages && pages[pageIndex];
+  return !!(p && p.items.some(it => it.para === para));
+}
+
+/**
+ * 位置→页码同步（翻页状态机核心）。
+ * 根因修复：手动翻到「以跨页段落续段开头」的页时，turnPage 会把位置段落设为
+ * 该续段；旧同步逻辑用 pageOfParagraph 按段落开头找页，把页码拉回上一页，
+ * 表现为「翻两次才生效」（第二次位置段落未变、同步不再触发才停住）。
+ * 新规则：当前页已包含位置段落（含续段）就不动页码；只有段落不在当前页
+ * （朗读推进/目录/搜索/书签等外部跳转）才跳到段落开头所在页。
+ * force=true（切章/初次进入）时无条件同步。
+ */
+function resolvePageSync(pages, paragraph, currentPage, opts) {
+  if (!pages || !pages.length) return 0;
+  const force = !!(opts && opts.force);
+  if (!force && currentPage >= 0 && currentPage < pages.length &&
+      pageContainsParagraph(pages, currentPage, paragraph)) {
+    return currentPage;
+  }
+  return Math.min(pages.length - 1, Math.max(0, pageOfParagraph(pages, paragraph)));
+}
+
+/** 翻页目标：页内翻页 / 跨章 */
+function turnTarget(page, dir, pageCount) {
+  const target = page + dir;
+  if (target >= 0 && target < pageCount) return { kind: 'page', page: target };
+  return { kind: dir > 0 ? 'nextChapter' : 'prevChapter' };
+}
+
+/**
+ * 分页模式手势分类：'next' | 'prev' | 'bars' | null。
+ * 横向滑动（位移>46 或快速甩动）翻页；短按左/右 30% 翻页、中央呼出工具栏；
+ * 长按（段落菜单）不翻页。点按与滑动走同一分类，保证一次手势只翻一页。
+ */
+function classifyPageGesture(g) {
+  const { dx = 0, dy = 0, vx = 0, x0 = 0, width = 0, wasLong = false } = g || {};
+  const quick = Math.abs(vx) > 0.35;
+  if (dx < -46 || (quick && vx < 0 && dx < -14)) return 'next';
+  if (dx > 46 || (quick && vx > 0 && dx > 14)) return 'prev';
+  if (!wasLong && Math.abs(dx) < 12 && Math.abs(dy) < 12 && width > 0) {
+    if (x0 < width * 0.3) return 'prev';
+    if (x0 > width * 0.7) return 'next';
+    return 'bars';
+  }
+  return null;
+}
+
+/**
+ * 微信读书式阅读版式参数（pt）：左右边距 22、状态栏下约 12 开始正文
+ * （顶 padding 56 ≈ iPhone 状态栏 44 + 12）、页脚紧贴底部（bottom 18、小字），
+ * 正文底部预留 = 页脚高+间距。分页容量按此精确折算，不再额外预留大块空白。
+ */
+const READER_LAYOUT = {
+  marginH: 22,        // 左右边距（微信读书约 20-24）
+  topPad: 56,         // 正文顶部（状态栏 44 + 12）
+  bottomReserve: 42,  // 正文底部预留（页脚 bottom18 + 行高17 + 间距7）
+  footerBottom: 18,
+  titleBlockPx: 46,   // 首页章节标题实际占高（行高30 + 下边距16）
+  defaultLineHeight: 1.75, // 行距倍数（微信读书约 1.6-1.8）
+  defaultParaSpacing: 14,
+};
+
+/** 按屏高/字号算分页容量（行数可为小数，与实际排版高度一致） */
+function pageCapacity(layoutH, fontSize, lineHeight) {
+  const linePx = fontSize * lineHeight;
+  const linesPerPage = Math.max(6,
+    (layoutH - READER_LAYOUT.topPad - READER_LAYOUT.bottomReserve) / linePx);
+  return {
+    linesPerPage,
+    firstPageLines: Math.max(5, linesPerPage - READER_LAYOUT.titleBlockPx / linePx),
+  };
+}
+
+/**
+ * v0.3.5 版式迁移（幂等）：旧默认（行距1.9/边距24/段距16）一次性调整为
+ * 微信读书式（1.75/22/14）；用户改过的非旧默认值不动。readerLayoutV2 标记防重复。
+ */
+function migrateReaderLayout(settings) {
+  const s = { ...(settings || {}) };
+  if (s.readerLayoutV2) return s;
+  if (s.lineHeight === 1.9) s.lineHeight = READER_LAYOUT.defaultLineHeight;
+  if (s.marginH === 24) s.marginH = READER_LAYOUT.marginH;
+  if (s.paraSpacing === 16) s.paraSpacing = READER_LAYOUT.defaultParaSpacing;
+  s.readerLayoutV2 = true;
+  return s;
+}
+
+module.exports = {
+  charWeight, textWidth, paraLines, paginateChapter, pageOfParagraph, firstParaOfPage,
+  pageContainsParagraph, resolvePageSync, turnTarget, classifyPageGesture,
+  READER_LAYOUT, pageCapacity, migrateReaderLayout,
+};

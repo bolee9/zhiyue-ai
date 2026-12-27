@@ -198,7 +198,7 @@ export default function SettingsScreen({ settings, onChange, onBack, onDataResto
         </Row>
         <Row label="行距">
           <Chips value={settings.lineHeight} onChange={v => set({ lineHeight: v })}
-            options={[{ value: 1.6, label: '紧凑' }, { value: 1.9, label: '标准' }, { value: 2.2, label: '宽松' }]} />
+            options={[{ value: 1.6, label: '紧凑' }, { value: 1.75, label: '标准' }, { value: 1.9, label: '宽松' }]} />
         </Row>
         <Row label="主题" last>
           <View style={styles.chips}>
@@ -436,7 +436,7 @@ export default function SettingsScreen({ settings, onChange, onBack, onDataResto
 
       <Card title="关于">
         <Row label="知阅 AI" last>
-          <Text style={styles.version}>v0.3.4</Text>
+          <Text style={styles.version}>v0.3.5</Text>
         </Row>
       </Card>
       <Text style={styles.hint}>个人本地 AI 阅读器：书架、发现、沉浸阅读、AI 朗读与助手。</Text>

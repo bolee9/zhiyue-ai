@@ -3,12 +3,23 @@ import {
   View, Text, FlatList, TouchableOpacity, StyleSheet, Modal, ScrollView,
   Alert, TextInput, Dimensions, Animated, PanResponder,
 } from 'react-native';
-import { paginateChapter, pageOfParagraph, firstParaOfPage } from '../core/pagination';
+import {
+  paginateChapter, firstParaOfPage, resolvePageSync, turnTarget,
+  classifyPageGesture, READER_LAYOUT, pageCapacity,
+} from '../core/pagination';
+import { normalizeHex, contrastRatio } from '../core/colors';
 import { Clipboard } from 'react-native';
 import { saveProgress, updateBook, addNote, deleteNote } from '../core/store';
-import { THEMES, formatChars, resolveTheme, FONT_OPTIONS, BG_PRESETS, fontFamilyOf } from '../theme';
+import {
+  THEMES, formatChars, resolveTheme, FONT_OPTIONS, BG_PRESETS, TEXT_PRESETS, fontFamilyOf,
+} from '../theme';
 
 const { width: SCREEN_W, height: SCREEN_H } = Dimensions.get('window');
+
+/** 页脚时钟 HH:MM（微信读书式页脚：章节名 + 时间/页码） */
+function formatClock(d = new Date()) {
+  return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+}
 
 export default function ReaderScreen({
   book, content, settings, position, playing, playerRef,
@@ -27,7 +38,32 @@ export default function ReaderScreen({
   const ch = content.chapters[chapter];
   const readMode = settings.readMode || 'page';
   const [layout, setLayout] = useState({ w: SCREEN_W, h: SCREEN_H });
-  const [page, setPage] = useState(0);
+  const [page, setPageState] = useState(0);
+  const pageRef = useRef(0); // 与 page 同步的 ref：连续手势不等渲染也能拿到最新页码
+  const setPage = next => {
+    pageRef.current = typeof next === 'function' ? next(pageRef.current) : next;
+    setPageState(pageRef.current);
+  };
+  const syncChapterRef = useRef(null); // 上次同步的章节，切章时强制同步页码
+  // 颜色自定义草稿：选色/输入即时预览，点保存才生效（与全局保存模式一致）
+  const [colorDraft, setColorDraft] = useState({ bg: '', text: '', bgHex: '', textHex: '' });
+  const [colorMsg, setColorMsg] = useState('');
+  const [clock, setClock] = useState(() => formatClock());
+  useEffect(() => {
+    const timer = setInterval(() => setClock(formatClock()), 30000);
+    return () => clearInterval(timer);
+  }, []);
+  useEffect(() => {
+    if (panel === 'settings') {
+      setColorDraft({
+        bg: settings.bgCustom || '', text: settings.textCustom || '',
+        bgHex: settings.bgCustom || '', textHex: settings.textCustom || '',
+      });
+      setColorMsg('');
+    }
+    // 只在打开设置面板时载入草稿，避免保存后被外部 settings 变化覆盖编辑中内容
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [panel]);
   const pageAnim = useRef(new Animated.Value(0)).current;
   const barAnim = useRef(new Animated.Value(1)).current; // 工具栏滑入滑出
   const itemFramesRef = useRef([]); // 分页模式各段落布局，用于长按定位段落
@@ -38,27 +74,32 @@ export default function ReaderScreen({
   }, [showBars, barAnim]);
 
   const pages = useMemo(() => {
-    const marginH = settings.marginH ?? 24;
+    const marginH = settings.marginH ?? READER_LAYOUT.marginH;
     // 宋体字形略宽、黑体略窄，按字体档位微调每行字数估算
     const charFactor = settings.fontFamily === 'serif' ? 1.0 : 0.99;
     const charsPerLine = Math.max(8,
       Math.floor((layout.w - marginH * 2) / (settings.fontSize * charFactor)));
     const linePx = settings.fontSize * settings.lineHeight;
-    // 可用高度 = 屏高 - 顶边距56 - 底边距40；只留 0.3 行余量，
-    // 旧版预留150px+首页再扣3行，页底常空出大片（用户反馈上下空隙太大）
-    const linesPerPage = Math.max(6, Math.floor((layout.h - 96) / linePx - 0.3));
-    // 首页章节标题实际占高约 32(行高)+14(下边距)，按行折算，不再固定扣3行
-    const titleLines = Math.ceil(46 / linePx);
+    // 微信读书式版式：容量按实际可用高度精确折算（小数行），首页标题按实际
+    // 占高 46pt 折算，页底留白控制在约 1.5 行内（见 READER_LAYOUT/pageCapacity）
+    const { linesPerPage, firstPageLines } =
+      pageCapacity(layout.h, settings.fontSize, settings.lineHeight);
     return paginateChapter(ch.paragraphs, {
-      charsPerLine, linesPerPage,
-      firstPageLines: Math.max(5, linesPerPage - titleLines),
-      paraGapLines: (settings.paraSpacing ?? 16) / linePx,
+      charsPerLine, linesPerPage, firstPageLines,
+      paraGapLines: (settings.paraSpacing ?? READER_LAYOUT.defaultParaSpacing) / linePx,
     });
   }, [ch, layout, settings.fontSize, settings.lineHeight, settings.marginH, settings.paraSpacing, settings.fontFamily]);
 
-  // 位置变化（朗读推进/目录/搜索/书签跳转/改字号重分页）时同步到段落所在页
+  // 位置→页码同步：当前页已含位置段落（含跨页续段）则不动页码，
+  // 否则手动翻到续段开头的页会被拉回上一页（「翻两次才生效」根因）；
+  // 朗读推进/目录/搜索/书签等外部跳转时段落不在当前页，正常跳页；切章强制同步。
   useEffect(() => {
-    if (readMode === 'page') setPage(pageOfParagraph(pages, paragraph));
+    if (readMode !== 'page') return;
+    const force = syncChapterRef.current !== chapter;
+    syncChapterRef.current = chapter;
+    setPage(prev => resolvePageSync(pages, paragraph, prev, { force }));
+    // setPage 为 ref 同步的稳定包装，不入依赖
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pages, paragraph, chapter, readMode]);
 
   const chapterChars = useMemo(
@@ -109,12 +150,13 @@ export default function ReaderScreen({
     Animated.timing(pageAnim, { toValue: 0, duration: 180, useNativeDriver: true }).start();
   };
   const turnPage = dir => {
-    const target = page + dir;
-    if (target >= 0 && target < pages.length) {
-      setPage(target);
+    // 用 pageRef 取最新页码：一次手势翻一页，连续手势不依赖渲染时序
+    const target = turnTarget(pageRef.current, dir, pages.length);
+    if (target.kind === 'page') {
+      setPage(target.page);
       animateTurn(dir);
-      jump(chapter, firstParaOfPage(pages, target));
-    } else if (dir > 0) {
+      jump(chapter, firstParaOfPage(pages, target.page));
+    } else if (target.kind === 'nextChapter') {
       nextChapter();
     } else if (chapter > 0) {
       const prevParas = content.chapters[chapter - 1].paragraphs.length;
@@ -128,8 +170,8 @@ export default function ReaderScreen({
   // 横向滑动=翻页；长按450ms=段落菜单。段落 Text 不挂 onPress/onLongPress，
   // 否则它会抢占 responder，父级收不到点按（旧版「点击不容易弹出设置」的根因）。
   const paraAtY = y => {
-    const items = pages[page]?.items || [];
-    const relY = y - 56; // 扣除正文 paddingTop
+    const items = pages[pageRef.current]?.items || [];
+    const relY = y - READER_LAYOUT.topPad; // 扣除正文 paddingTop
     for (let i = 0; i < items.length; i++) {
       const f = itemFramesRef.current[i];
       if (f && relY >= f.y && relY <= f.y + f.h) return items[i].para;
@@ -161,15 +203,13 @@ export default function ReaderScreen({
     onPanResponderRelease: (_, g) => {
       const wasLong = !longPressTimerRef.current;
       if (longPressTimerRef.current) { clearTimeout(longPressTimerRef.current); longPressTimerRef.current = null; }
-      const quick = Math.abs(g.vx) > 0.35;
-      if (g.dx < -46 || (quick && g.vx < 0 && g.dx < -14)) turnRef.current(1);
-      else if (g.dx > 46 || (quick && g.vx > 0 && g.dx > 14)) turnRef.current(-1);
-      else if (!wasLong && Math.abs(g.dx) < 12 && Math.abs(g.dy) < 12) {
-        const x = g.x0;
-        if (x < SCREEN_W * 0.3) turnRef.current(-1);
-        else if (x > SCREEN_W * 0.7) turnRef.current(1);
-        else setShowBars(v => !v);
-      }
+      // 点按与滑动统一分类，一次手势至多翻一页
+      const action = classifyPageGesture({
+        dx: g.dx, dy: g.dy, vx: g.vx, x0: g.x0, width: SCREEN_W, wasLong,
+      });
+      if (action === 'next') turnRef.current(1);
+      else if (action === 'prev') turnRef.current(-1);
+      else if (action === 'bars') setShowBars(v => !v);
       Animated.timing(pageAnim, { toValue: 0, duration: 160, useNativeDriver: true }).start();
     },
     onPanResponderTerminate: () => {
@@ -299,9 +339,40 @@ export default function ReaderScreen({
     lineHeight: settings.fontSize * settings.lineHeight,
     fontFamily: fontFamilyOf(settings),
     fontWeight: settings.fontWeight || '400',
-    marginBottom: settings.paraSpacing ?? 16,
+    marginBottom: settings.paraSpacing ?? READER_LAYOUT.defaultParaSpacing,
     backgroundColor: highlightedParas.has(index) ? 'rgba(196,154,76,0.35)' : 'transparent',
   }];
+
+  // 颜色自定义：草稿即时预览，保存才落盘生效；非法十六进制不保存并提示
+  const baseTheme = THEMES[settings.theme] || THEMES.paper;
+  const previewBg = normalizeHex(colorDraft.bg) || baseTheme.bg;
+  const previewText = normalizeHex(colorDraft.text) || baseTheme.text;
+  const colorDirty = (normalizeHex(colorDraft.bg) || '') !== (settings.bgCustom || '') ||
+    (normalizeHex(colorDraft.text) || '') !== (settings.textCustom || '');
+  const previewContrast = contrastRatio(previewBg, previewText);
+  const pickColor = (kind, key) => {
+    setColorMsg('');
+    setColorDraft(d => ({ ...d, [kind]: key, [kind + 'Hex']: key }));
+  };
+  const typeColorHex = (kind, value) => {
+    setColorMsg('');
+    const norm = normalizeHex(value);
+    setColorDraft(d => ({
+      ...d, [kind + 'Hex']: value,
+      [kind]: norm === null ? d[kind] : norm, // 输入合法才更新预览，非法保留上次预览
+    }));
+  };
+  const saveColors = () => {
+    const bg = normalizeHex(colorDraft.bgHex);
+    const text = normalizeHex(colorDraft.textHex);
+    if (bg === null || text === null) {
+      setColorMsg('颜色格式不对：请输入 #RRGGBB（如 #F7F3EA），或留空跟随主题');
+      return;
+    }
+    onSettingsChange({ ...settings, bgCustom: bg, textCustom: text });
+    setColorDraft({ bg, text, bgHex: bg, textHex: text });
+    setColorMsg('✓ 颜色已保存并生效');
+  };
 
   return (
     <View style={[styles.root, { backgroundColor: theme.bg }]}
@@ -309,26 +380,29 @@ export default function ReaderScreen({
       {readMode === 'page' ? (
         <View style={{ flex: 1 }} {...panResponder.panHandlers}>
           <Animated.View style={{ flex: 1, transform: [{ translateX: pageAnim }],
-            paddingHorizontal: settings.marginH ?? 24, paddingTop: 56, paddingBottom: 40 }}>
+            paddingHorizontal: settings.marginH ?? READER_LAYOUT.marginH,
+            paddingTop: READER_LAYOUT.topPad, paddingBottom: READER_LAYOUT.bottomReserve }}>
             {page === 0 && (
-              <Text style={[styles.chapterTitle, { color: theme.text, marginBottom: 14 }]}
+              <Text style={[styles.chapterTitle, { color: theme.text, marginBottom: 16 }]}
                 numberOfLines={2}>{ch.title}</Text>
             )}
             {(pages[page]?.items || []).map((it, i) => (
               <Text key={i}
                 onLayout={e => { itemFramesRef.current[i] = e.nativeEvent.layout; }}
                 style={[...paraTextStyle(it.para),
-                  { marginBottom: it.last ? (settings.paraSpacing ?? 16) : 0 }]}>
+                  { marginBottom: it.last ? (settings.paraSpacing ?? READER_LAYOUT.defaultParaSpacing) : 0 }]}>
                 {it.text}
               </Text>
             ))}
           </Animated.View>
-          <View style={styles.pageFooter}>
+          <View style={[styles.pageFooter,
+            { left: settings.marginH ?? READER_LAYOUT.marginH,
+              right: settings.marginH ?? READER_LAYOUT.marginH }]}>
             <Text style={[styles.pageFooterText, { color: theme.sub }]} numberOfLines={1}>
               {ch.title}
             </Text>
             <Text style={[styles.pageFooterText, { color: theme.sub }]}>
-              {page + 1} / {pages.length} 页 · 全书 {percent}%
+              {clock} · {page + 1}/{pages.length} 页 · 全书 {percent}%
             </Text>
           </View>
         </View>
@@ -339,7 +413,7 @@ export default function ReaderScreen({
           ref={listRef}
           data={ch.paragraphs}
           keyExtractor={(_, i) => chapter + '-' + i}
-          contentContainerStyle={[styles.body, { paddingHorizontal: settings.marginH ?? 24 }]}
+          contentContainerStyle={[styles.body, { paddingHorizontal: settings.marginH ?? READER_LAYOUT.marginH }]}
           onScroll={e => { if (Date.now() > programmaticRef.current) offsetRef.current = e.nativeEvent.contentOffset.y; }}
           scrollEventThrottle={64}
           onViewableItemsChanged={({ viewableItems }) => {
@@ -381,7 +455,7 @@ export default function ReaderScreen({
                 lineHeight: settings.fontSize * settings.lineHeight,
                 fontFamily: fontFamilyOf(settings),
                 fontWeight: settings.fontWeight || '400',
-                marginBottom: settings.paraSpacing ?? 16,
+                marginBottom: settings.paraSpacing ?? READER_LAYOUT.defaultParaSpacing,
                 backgroundColor: highlightedParas.has(index) ? 'rgba(196,154,76,0.35)' : 'transparent',
               }]}>
               {item}
@@ -610,7 +684,7 @@ export default function ReaderScreen({
         <View style={styles.settingRow}>
           <Text style={[styles.settingLabel, { color: theme.text }]}>行距</Text>
           <View style={styles.chips}>
-            {[{ v: 1.6, l: '紧凑' }, { v: 1.9, l: '标准' }, { v: 2.2, l: '宽松' }].map(o => (
+            {[{ v: 1.6, l: '紧凑' }, { v: 1.75, l: '标准' }, { v: 1.9, l: '宽松' }].map(o => (
               <TouchableOpacity key={o.l}
                 onPress={() => onSettingsChange({ ...settings, lineHeight: o.v })}
                 style={[styles.chip, { borderColor: theme.line },
@@ -662,7 +736,7 @@ export default function ReaderScreen({
         <View style={styles.settingRow}>
           <Text style={[styles.settingLabel, { color: theme.text }]}>段落间距</Text>
           <View style={styles.chips}>
-            {[{ v: 8, l: '紧凑' }, { v: 16, l: '标准' }, { v: 26, l: '宽松' }].map(o => (
+            {[{ v: 8, l: '紧凑' }, { v: 14, l: '标准' }, { v: 24, l: '宽松' }].map(o => (
               <TouchableOpacity key={o.l}
                 onPress={() => onSettingsChange({ ...settings, paraSpacing: o.v })}
                 style={[styles.chip, { borderColor: theme.line },
@@ -675,7 +749,7 @@ export default function ReaderScreen({
         <View style={styles.settingRow}>
           <Text style={[styles.settingLabel, { color: theme.text }]}>页面边距</Text>
           <View style={styles.chips}>
-            {[{ v: 16, l: '窄' }, { v: 24, l: '标准' }, { v: 36, l: '宽' }].map(o => (
+            {[{ v: 18, l: '窄' }, { v: 22, l: '标准' }, { v: 30, l: '宽' }].map(o => (
               <TouchableOpacity key={o.l}
                 onPress={() => onSettingsChange({ ...settings, marginH: o.v })}
                 style={[styles.chip, { borderColor: theme.line },
@@ -685,19 +759,83 @@ export default function ReaderScreen({
             ))}
           </View>
         </View>
-        <View style={styles.settingRow}>
-          <Text style={[styles.settingLabel, { color: theme.text }]}>背景色</Text>
-          <View style={[styles.chips, { flexWrap: 'wrap', justifyContent: 'flex-end', maxWidth: 250 }]}>
+        <View style={styles.colorSection}>
+          <View style={styles.colorHeader}>
+            <Text style={[styles.settingLabel, { color: theme.text }]}>背景色</Text>
+            {colorDirty && <Text style={styles.unsavedMark}>未保存</Text>}
+          </View>
+          <View style={styles.colorSwatches}>
             {BG_PRESETS.map(o => (
               <TouchableOpacity key={o.key || 'theme'}
-                onPress={() => onSettingsChange({ ...settings, bgCustom: o.key })}
-                style={[styles.swatch, { borderColor: theme.line,
-                    backgroundColor: o.bg || theme.bg },
-                  (settings.bgCustom || '') === o.key && { borderColor: theme.accent, borderWidth: 2 }]}>
-                <Text style={{ color: theme.text, fontSize: 11 }}>{o.label}</Text>
+                onPress={() => pickColor('bg', o.key)}
+                style={[styles.colorSwatch, { borderColor: theme.line,
+                    backgroundColor: o.bg || baseTheme.bg },
+                  (normalizeHex(colorDraft.bg) || '') === o.key &&
+                    { borderColor: theme.accent, borderWidth: 2 }]}>
+                <Text style={{ color: o.bg && contrastRatio(o.bg, '#26221C') < 3 ? '#F7F3EA' : '#26221C',
+                  fontSize: 11, lineHeight: 16 }}>{o.label}</Text>
               </TouchableOpacity>
             ))}
           </View>
+          <View style={styles.hexRow}>
+            <Text style={[styles.hexLabel, { color: theme.sub }]}>自定义</Text>
+            <TextInput style={[styles.hexInput, { color: theme.text, borderColor: theme.line,
+                backgroundColor: theme.bg }]}
+              value={colorDraft.bgHex} onChangeText={v => typeColorHex('bg', v)}
+              placeholder="#F7F3EA（留空跟随主题）" placeholderTextColor={theme.sub}
+              autoCapitalize="characters" autoCorrect={false} maxLength={7} />
+          </View>
+
+          <View style={[styles.colorHeader, { marginTop: 18 }]}>
+            <Text style={[styles.settingLabel, { color: theme.text }]}>文字颜色</Text>
+          </View>
+          <View style={styles.colorSwatches}>
+            {TEXT_PRESETS.map(o => (
+              <TouchableOpacity key={o.key || 'theme'}
+                onPress={() => pickColor('text', o.key)}
+                style={[styles.colorSwatch, { borderColor: theme.line,
+                    backgroundColor: previewBg },
+                  (normalizeHex(colorDraft.text) || '') === o.key &&
+                    { borderColor: theme.accent, borderWidth: 2 }]}>
+                <Text style={{ color: o.color || baseTheme.text, fontSize: 13, lineHeight: 18,
+                  fontWeight: '700' }}>字</Text>
+                <Text style={{ color: o.color || baseTheme.text, fontSize: 10, lineHeight: 14 }}>
+                  {o.label}
+                </Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+          <View style={styles.hexRow}>
+            <Text style={[styles.hexLabel, { color: theme.sub }]}>自定义</Text>
+            <TextInput style={[styles.hexInput, { color: theme.text, borderColor: theme.line,
+                backgroundColor: theme.bg }]}
+              value={colorDraft.textHex} onChangeText={v => typeColorHex('text', v)}
+              placeholder="#26221C（留空跟随主题）" placeholderTextColor={theme.sub}
+              autoCapitalize="characters" autoCorrect={false} maxLength={7} />
+          </View>
+
+          <View style={[styles.colorPreview, { backgroundColor: previewBg, borderColor: theme.line }]}>
+            <Text style={{ color: previewText, fontSize: 16, lineHeight: 27 }}>
+              预览：读书使人充实，讨论使人机敏。
+            </Text>
+            <Text style={{ color: previewText, fontSize: 12, lineHeight: 18, opacity: 0.65, marginTop: 4 }}>
+              背景 {previewBg} · 文字 {previewText}
+            </Text>
+          </View>
+          {previewContrast != null && previewContrast < 3 && (
+            <Text style={styles.colorWarn}>提醒：背景与文字对比度较低，可能看不清，保存前请确认预览效果。</Text>
+          )}
+          {!!colorMsg && (
+            <Text style={[styles.colorMsg,
+              { color: colorMsg.startsWith('✓') ? theme.accent : '#B3402E' }]}>{colorMsg}</Text>
+          )}
+          <TouchableOpacity onPress={saveColors}
+            style={[styles.colorSaveBtn, { backgroundColor: theme.accent },
+              colorDirty && styles.colorSaveBtnDirty]}>
+            <Text style={styles.colorSaveText}>
+              {colorDirty ? '保存颜色（未保存）' : '保存颜色'}
+            </Text>
+          </TouchableOpacity>
         </View>
         </ScrollView>
       </Sheet>
@@ -750,9 +888,9 @@ function Sheet({ visible, theme, title, onClose, compact, children }) {
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
-  body: { paddingHorizontal: 24, paddingTop: 58, paddingBottom: 150 },
-  chapterHead: { marginBottom: 22, marginTop: 4 },
-  chapterTitle: { fontSize: 23, fontWeight: '700', lineHeight: 32 },
+  body: { paddingHorizontal: 22, paddingTop: 56, paddingBottom: 150 },
+  chapterHead: { marginBottom: 18, marginTop: 0 },
+  chapterTitle: { fontSize: 22, fontWeight: '700', lineHeight: 30 },
   chapterMeta: { fontSize: 12, lineHeight: 17, marginTop: 8 },
   para: { marginBottom: 16, textAlign: 'justify', borderRadius: 4 },
   chapterFoot: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 30 },
@@ -796,8 +934,26 @@ const styles = StyleSheet.create({
   stepValue: { fontSize: 17, lineHeight: 24, fontWeight: '600', minWidth: 28, textAlign: 'center' },
   chips: { flexDirection: 'row', gap: 10 },
   chip: { borderWidth: 1, borderRadius: 17, paddingHorizontal: 16, paddingVertical: 9, justifyContent: 'center' },
-  pageFooter: { position: 'absolute', bottom: 16, left: 24, right: 24, flexDirection: 'row', justifyContent: 'space-between', gap: 16 },
-  pageFooterText: { fontSize: 12, lineHeight: 17, flexShrink: 1 },
+  pageFooter: { position: 'absolute', bottom: READER_LAYOUT.footerBottom, left: 22, right: 22, flexDirection: 'row', justifyContent: 'space-between', gap: 16 },
+  pageFooterText: { fontSize: 11, lineHeight: 16, flexShrink: 1 },
   swatch: { borderWidth: 1, borderRadius: 10, width: 62, height: 44,
             alignItems: 'center', justifyContent: 'center' },
+  colorSection: { paddingHorizontal: 22, paddingVertical: 10 },
+  colorHeader: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  unsavedMark: { color: '#C49A4C', fontSize: 13, lineHeight: 18, fontWeight: '700' },
+  colorSwatches: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 10 },
+  colorSwatch: { borderWidth: 1, borderRadius: 10, width: 62, height: 44,
+                 alignItems: 'center', justifyContent: 'center' },
+  hexRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 10 },
+  hexLabel: { fontSize: 14, lineHeight: 20 },
+  hexInput: { flex: 1, borderWidth: 1, borderRadius: 10, paddingHorizontal: 12,
+              paddingVertical: 9, fontSize: 15, lineHeight: 21 },
+  colorPreview: { borderWidth: 1, borderRadius: 12, paddingHorizontal: 16,
+                  paddingVertical: 14, marginTop: 16 },
+  colorWarn: { color: '#B3402E', fontSize: 13, lineHeight: 19, marginTop: 10 },
+  colorMsg: { fontSize: 13, lineHeight: 19, marginTop: 10, fontWeight: '600' },
+  colorSaveBtn: { borderRadius: 12, paddingVertical: 13, alignItems: 'center', marginTop: 14 },
+  colorSaveBtnDirty: { shadowColor: '#C49A4C', shadowOpacity: 0.55, shadowRadius: 8,
+                        shadowOffset: { width: 0, height: 2 }, elevation: 3 },
+  colorSaveText: { color: '#fff', fontSize: 15, lineHeight: 21, fontWeight: '700' },
 });

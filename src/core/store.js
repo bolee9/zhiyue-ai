@@ -4,6 +4,7 @@ import { parseBook, bookStats } from './parsers';
 import { addSeconds } from './stats';
 import { migrateSettings } from './sources';
 import { migrateTtsSettings } from './ttsConfig';
+import { migrateReaderLayout } from './pagination';
 
 const META_KEY = 'zhiyue.books.v1';
 const SETTINGS_KEY = 'zhiyue.settings.v1';
@@ -159,9 +160,11 @@ export async function recordReadingSeconds(seconds) {
 
 /* ---------------- 设置 ---------------- */
 export const DEFAULT_SETTINGS = {
-  fontSize: 19, lineHeight: 1.9, theme: 'paper', // paper | night | eye
+  fontSize: 19, lineHeight: 1.75, theme: 'paper', // paper | night | eye（行距微信读书式 1.75）
   fontFamily: 'default', // default | serif | sans
-  paraSpacing: 16, marginH: 24, fontWeight: '400', bgCustom: '',
+  paraSpacing: 14, marginH: 22, fontWeight: '400',
+  bgCustom: '', textCustom: '', // 自定义背景/文字颜色（空=跟随主题）
+  // readerLayoutV2 由 migrateReaderLayout 写入，不放默认值，否则旧用户迁移不触发
   ttsEngine: 'system', // system | cloud（旧字段，与当前语音配置同步）
   ttsProxyUrl: '', ttsVoice: 'zh-CN-XiaoxiaoNeural', ttsSpeed: 1.0,
   // ttsConfigs/ttsActiveConfigId 由 migrateTtsSettings 生成（旧单代理自动迁移），
@@ -179,7 +182,8 @@ export async function loadSettings() {
   const saved = await getJson(SETTINGS_KEY, {});
   // v0.3.3 迁移：清除旧内置源记录，保留用户手动源（幂等）
   // v0.3.4 迁移：旧单语音代理 -> 多平台语音配置（幂等）
-  return migrateTtsSettings(migrateSettings({ ...DEFAULT_SETTINGS, ...saved }));
+  // v0.3.5 迁移：旧默认版式 -> 微信读书式行距/边距/段距（幂等，用户改过的不动）
+  return migrateReaderLayout(migrateTtsSettings(migrateSettings({ ...DEFAULT_SETTINGS, ...saved })));
 }
 
 export async function saveSettings(settings) {

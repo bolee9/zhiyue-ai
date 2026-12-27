@@ -9,6 +9,7 @@ import SourcesScreen from './src/screens/SourcesScreen';
 import ContinueScreen from './src/screens/ContinueScreen';
 import AiScreen from './src/screens/AiScreen';
 import MineScreen from './src/screens/MineScreen';
+import ToolboxScreen from './src/screens/ToolboxScreen';
 import StatsScreen from './src/screens/StatsScreen';
 import NotesScreen from './src/screens/NotesScreen';
 import PlayerScreen from './src/screens/PlayerScreen';
@@ -89,10 +90,18 @@ export default function App() {
 
   /** 阅读时长统计：阅读页前台或朗读中，每 10 秒记账 */
   const inReader = !!readerBookId && session && session.book.id === readerBookId;
+  const eyeCareStartRef = React.useRef(Date.now());
   useEffect(() => {
-    if (!inReader && !playing) return;
+    if (!inReader && !playing) { eyeCareStartRef.current = Date.now(); return; }
     const timer = setInterval(() => {
-      if (AppState.currentState === 'active') recordReadingSeconds(10).catch(() => {});
+      if (AppState.currentState === 'active') {
+        recordReadingSeconds(10).catch(() => {});
+        const s = settingsRef.current;
+        if (s.featEyeCare && Date.now() - eyeCareStartRef.current >= (s.eyeCareMin || 30) * 60000) {
+          eyeCareStartRef.current = Date.now();
+          Alert.alert('护眼提醒', '已连续阅读 ' + (s.eyeCareMin || 30) + ' 分钟，休息一下眼睛吧');
+        }
+      }
     }, 10000);
     return () => clearInterval(timer);
   }, [inReader, playing]);
@@ -226,6 +235,13 @@ export default function App() {
           onSynced={merged => { if (merged) setSettings(merged); setRefreshKey(k => k + 1); }} />
       );
     }
+    if (minePage === 'toolbox') {
+      return (
+        <ToolboxScreen settings={settings} onSettingsChange={changeSettings}
+          session={session} position={position}
+          onBack={() => setMinePage(null)} />
+      );
+    }
     if (minePage === 'settings') {
       return (
         <SettingsScreen settings={settings} onChange={changeSettings}
@@ -240,6 +256,7 @@ export default function App() {
         onOpenNotes={() => setMinePage('notes')}
         onOpenWishlist={() => goTab('discover')}
         onOpenAccount={() => setMinePage('account')}
+        onOpenToolbox={() => setMinePage('toolbox')}
         onOpenSettings={() => setMinePage('settings')} />
     );
   };

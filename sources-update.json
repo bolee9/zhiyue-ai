@@ -1,0 +1,11 @@
+{
+  "app": "zhiyue-ai",
+  "kind": "source-updates",
+  "version": 1,
+  "note": "合法开放书源配置更新（中文优先）。仅收录公版/开放授权源。",
+  "sources": [
+    { "id": "custom-gutenberg-zh", "name": "Gutenberg 中文公版", "kind": "opds", "url": "https://www.gutenberg.org/ebooks/search.opds/?query=l.zh" },
+    { "id": "custom-gutenberg-all", "name": "Project Gutenberg 全库", "kind": "opds", "url": "https://www.gutenberg.org/ebooks.opds/" },
+    { "id": "custom-unglue", "name": "Unglue.it 免费书", "kind": "opds", "url": "https://unglue.it/api/opds/" }
+  ]
+}

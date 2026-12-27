@@ -186,3 +186,88 @@ export async function clearTtsCache() {
   }
   return removed;
 }
+
+/* ---------------- v0.4 高级听书 ---------------- */
+/** 睡前渐弱：设置当前播放音量 0..1 */
+export async function setTtsVolume(v) {
+  if (sound) { try { await sound.setVolumeAsync(Math.min(1, Math.max(0, v))); } catch (e) {} }
+}
+
+/** 按指定音色播放一段（角色配音用），返回 stop 函数 */
+export function speakWithVoice(text, settings, voiceId, { onDone, onError }) {
+  const config = resolveActiveConfig(settings);
+  if (!config || !voiceId || voiceId === config.voice) {
+    return speakParagraph(text, settings, { onDone, onError });
+  }
+  const altSettings = {
+    ...settings,
+    ttsConfigs: (settings.ttsConfigs || []).map(c =>
+      c.id === config.id ? { ...c, voice: voiceId } : c),
+  };
+  return speakParagraph(text, altSettings, { onDone, onError });
+}
+
+/**
+ * 导出一集有声书 MP3：逐片段合成（命中缓存则复用）后拼接 MP3 字节写文件。
+ * onProgress(done,total)，cancelRef 可取消。返回文件 uri。
+ */
+export async function exportEpisodeMp3(paragraphs, settings, fileName, onProgress, cancelRef) {
+  const config = resolveActiveConfig(settings);
+  if (!config) throw new Error('导出有声书需要云端语音配置（系统语音无法导出音频文件），请先在设置选择语音配置');
+  const chunks = [];
+  for (const p of paragraphs) for (const c of chapterChunks({ paragraphs: [p] })) chunks.push(c);
+  const parts = [];
+  let done = 0;
+  for (const c of chunks) {
+    if (cancelRef && cancelRef.current) throw new Error('已取消导出');
+    const uri = await synthesizeWithConfig(c, config, settings.ttsSpeed);
+    parts.push(await FileSystem.readAsStringAsync(uri, { encoding: FileSystem.EncodingType.Base64 }));
+    done++;
+    if (onProgress) onProgress(done, chunks.length);
+  }
+  // MP3 帧拼接：各片段 base64 解码后字节相连（播放器可连续播放）
+  let binary = '';
+  for (const b64 of parts) binary += atob(b64);
+  const merged = btoa(binary);
+  const dir = FileSystem.documentDirectory + 'audiobook/';
+  const info = await FileSystem.getInfoAsync(dir);
+  if (!info.exists) await FileSystem.makeDirectoryAsync(dir, { intermediates: true });
+  const outUri = dir + fileName;
+  await FileSystem.writeAsStringAsync(outUri, merged, { encoding: FileSystem.EncodingType.Base64 });
+  return outUri;
+}
+
+/**
+ * 语音陪读转写：OpenAI 兼容 /audio/transcriptions（用 AI 配置的地址与 Key）。
+ * 未配置或服务不支持时明确报错，界面给文字入口替代。
+ */
+export async function transcribeAudio(settings, audioUri) {
+  if (!settings.aiBaseUrl) {
+    throw new Error('语音陪读需要先配置 AI 服务（设置 → AI 服务），或使用文字提问');
+  }
+  const base = String(settings.aiBaseUrl).trim().replace(/\/+$/, '')
+    .replace(/\/chat\/completions$/, '');
+  const form = new FormData();
+  form.append('file', { uri: audioUri, name: 'question.m4a', type: 'audio/m4a' });
+  form.append('model', settings.whisperModel || 'whisper-1');
+  form.append('language', 'zh');
+  let res;
+  try {
+    res = await fetch(base + '/audio/transcriptions', {
+      method: 'POST',
+      headers: settings.aiApiKey ? { Authorization: 'Bearer ' + settings.aiApiKey } : {},
+      body: form,
+    });
+  } catch (e) {
+    throw new Error('连接语音识别服务失败：' + e.message);
+  }
+  if (!res.ok) {
+    let detail = '';
+    try { detail = (await res.text()).slice(0, 160); } catch (e) {}
+    throw new Error('语音识别返回错误 ' + res.status + (detail ? '：' + detail : '') +
+      '。你的 AI 服务可能不支持语音转写，可改用文字提问。');
+  }
+  const data = await res.json().catch(() => ({}));
+  if (!data.text) throw new Error('语音识别未返回文字，请重试或改用文字提问');
+  return String(data.text).trim();
+}

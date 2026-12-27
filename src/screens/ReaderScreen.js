@@ -13,7 +13,11 @@ import {
   selectionText, expandSelection, pointToOffset, rangeRects, highlightRange, hitTestRects,
 } from '../core/selection';
 import { Clipboard } from 'react-native';
-import { saveProgress, updateBook, addNote, deleteNote, updateNote } from '../core/store';
+import { saveProgress, updateBook, addNote, deleteNote, updateNote, loadVocab, saveVocab } from '../core/store';
+import { lookupWord } from '../core/dict';
+import { addVocab, quoteCardSvg } from '../core/advanced';
+import { Share } from 'react-native';
+import * as FileSystem from 'expo-file-system';
 import {
   THEMES, formatChars, resolveTheme, FONT_OPTIONS, BG_PRESETS, TEXT_PRESETS, fontFamilyOf,
 } from '../theme';
@@ -87,12 +91,14 @@ export default function ReaderScreen({
     Animated.timing(barAnim, { toValue: showBars ? 1 : 0, duration: 220, useNativeDriver: true }).start();
   }, [showBars, barAnim]);
 
+  const dualPage = !!settings.featDualPage && layout.w > layout.h && readMode === 'page';
   const pages = useMemo(() => {
     const marginH = settings.marginH ?? READER_LAYOUT.marginH;
+    const effW = dualPage ? layout.w / 2 : layout.w;
     // 宋体字形略宽、黑体略窄，按字体档位微调每行字数估算
     const charFactor = settings.fontFamily === 'serif' ? 1.0 : 0.99;
     const charsPerLine = Math.max(8,
-      Math.floor((layout.w - marginH * 2) / (settings.fontSize * charFactor)));
+      Math.floor((effW - marginH * 2) / (settings.fontSize * charFactor)));
     const linePx = settings.fontSize * settings.lineHeight;
     // 微信读书式版式：容量按实际可用高度精确折算（小数行），首页标题按实际
     // 占高 46pt 折算，页底留白控制在约 1.5 行内（见 READER_LAYOUT/pageCapacity）
@@ -102,7 +108,7 @@ export default function ReaderScreen({
       charsPerLine, linesPerPage, firstPageLines,
       paraGapLines: (settings.paraSpacing ?? READER_LAYOUT.defaultParaSpacing) / linePx,
     });
-  }, [ch, layout, settings.fontSize, settings.lineHeight, settings.marginH, settings.paraSpacing, settings.fontFamily]);
+  }, [ch, layout, dualPage, settings.fontSize, settings.lineHeight, settings.marginH, settings.paraSpacing, settings.fontFamily]);
 
   // 位置→页码同步：当前页已含位置段落（含跨页续段）则不动页码，
   // 否则手动翻到续段开头的页会被拉回上一页（「翻两次才生效」根因）；
@@ -123,10 +129,10 @@ export default function ReaderScreen({
     return {
       fontSize: settings.fontSize,
       linePx: settings.fontSize * settings.lineHeight,
-      charsPerLine: Math.max(8, Math.floor((layout.w - marginH * 2) / (settings.fontSize * charFactor))),
+      charsPerLine: Math.max(8, Math.floor(((dualPage ? layout.w / 2 : layout.w) - marginH * 2) / (settings.fontSize * charFactor))),
       marginH,
     };
-  }, [layout.w, settings.fontSize, settings.lineHeight, settings.marginH, settings.fontFamily]);
+  }, [layout.w, dualPage, settings.fontSize, settings.lineHeight, settings.marginH, settings.fontFamily]);
   const pageItems = pages[page]?.items || [];
   const chapterHighlights = useMemo(
     () => (book.notes || []).filter(n => n.kind === 'highlight' && n.chapter === chapter),
@@ -193,7 +199,14 @@ export default function ReaderScreen({
   const turnPage = dir => {
     clearSelection();
     // 用 pageRef 取最新页码：一次手势翻一页，连续手势不依赖渲染时序
-    const target = turnTarget(pageRef.current, dir, pages.length);
+    const target = dualPage
+      ? (() => {
+          const next = pageRef.current + dir * 2;
+          if (next >= pages.length) return { kind: 'nextChapter' };
+          if (next < 0) return { kind: 'prevChapter' };
+          return { kind: 'page', page: next };
+        })()
+      : turnTarget(pageRef.current, dir, pages.length);
     if (target.kind === 'page') {
       setPage(target.page);
       animateTurn(dir);
@@ -368,6 +381,42 @@ export default function ReaderScreen({
     Clipboard.setString(value);
     Alert.alert('已复制', label + '已复制到剪贴板');
   };
+  // v0.4 划词词典/生词/金句
+  const lookupSelection = () => {
+    const t = selectionText(ch.paragraphs, selection).trim();
+    const hit = lookupWord(t);
+    if (hit) {
+      Alert.alert(hit.word, hit.meaning + '\n（离线词典）', [
+        { text: '加入生词本', onPress: () => addSelectionToVocab(hit) },
+        { text: 'AI 解释', onPress: () => { clearSelection(); onAiExplain && onAiExplain(t); } },
+        { text: '关闭', style: 'cancel' },
+      ]);
+    } else {
+      Alert.alert('离线词典未收录', '「' + t.slice(0, 30) + '」不在离线词典中，可用 AI 解释。', [
+        { text: 'AI 解释', onPress: () => { clearSelection(); onAiExplain && onAiExplain(t); } },
+        { text: '关闭', style: 'cancel' },
+      ]);
+    }
+  };
+  const addSelectionToVocab = async hit => {
+    const t = selectionText(ch.paragraphs, selection).trim();
+    const entry = hit || lookupWord(t) || { word: t, meaning: '' };
+    const list = addVocab(await loadVocab(), {
+      word: entry.word, meaning: entry.meaning,
+      context: t, bookTitle: book.title,
+    });
+    await saveVocab(list);
+    Alert.alert('已加入生词本', entry.word);
+    clearSelection();
+  };
+  const quoteSelection = async () => {
+    const t = selectionText(ch.paragraphs, selection).trim();
+    const uri = FileSystem.cacheDirectory + 'quote-card.svg';
+    await FileSystem.writeAsStringAsync(uri, quoteCardSvg(t, book.title, book.author));
+    clearSelection();
+    await Share.share({ title: '金句卡片', url: uri, message: t });
+  };
+
   // 笔记/划线/书签条目复制：原文摘录 + 笔记内容（有则一并）
   const copyNoteItem = item => {
     const label = item.kind === 'highlight' ? '划线内容'
@@ -526,7 +575,8 @@ export default function ReaderScreen({
       {readMode === 'page' ? (
         <View style={{ flex: 1 }} {...panResponder.panHandlers}>
           <Animated.View style={{ flex: 1, transform: [{ translateX: pageAnim }],
-            paddingHorizontal: settings.marginH ?? READER_LAYOUT.marginH,
+            paddingLeft: settings.marginH ?? READER_LAYOUT.marginH,
+            paddingRight: dualPage ? layout.w / 2 + 12 : (settings.marginH ?? READER_LAYOUT.marginH),
             paddingTop: READER_LAYOUT.topPad, paddingBottom: READER_LAYOUT.bottomReserve }}>
             {page === 0 && (
               <Text style={[styles.chapterTitle, { color: theme.text, marginBottom: 16 }]}
@@ -549,6 +599,19 @@ export default function ReaderScreen({
                 {it.text}
               </Text>
             ))}
+            {dualPage && (
+              <View pointerEvents="none" style={{ position: 'absolute', top: READER_LAYOUT.topPad,
+                bottom: READER_LAYOUT.bottomReserve, left: layout.w / 2 + 12,
+                right: settings.marginH ?? READER_LAYOUT.marginH,
+                borderLeftWidth: 0.5, borderLeftColor: theme.line, paddingLeft: 16 }}>
+                {(pages[page + 1]?.items || []).map((it, i) => (
+                  <Text key={'dual-' + i} style={[...paraTextStyle(it.para),
+                    { marginBottom: it.last ? (settings.paraSpacing ?? READER_LAYOUT.defaultParaSpacing) : 0 }]}>
+                    {it.text}
+                  </Text>
+                ))}
+              </View>
+            )}
             {/* 已划线底纹（按偏移矩形渲染，跨页各显示本页部分） */}
             {highlightRects.flatMap(h => h.rects.map((r, ri) => (
               <View key={h.note.id + '-' + ri} pointerEvents="none"
@@ -674,6 +737,11 @@ export default function ReaderScreen({
                       onPress={() => { copyText('选中文字', selectionText(ch.paragraphs, selection)); clearSelection(); }} />
                     <SelMenuBtn label="AI解释" theme={theme}
                       onPress={() => { const t = selectionText(ch.paragraphs, selection); clearSelection(); onAiExplain && onAiExplain(t); }} />
+                    {!!settings.featDict && <SelMenuBtn label="查词" theme={theme} onPress={lookupSelection} />}
+                    {!!settings.featVocab && <SelMenuBtn label="生词" theme={theme} onPress={() => addSelectionToVocab(null)} />}
+                    {!!settings.featQuoteCard && <SelMenuBtn label="金句" theme={theme} onPress={quoteSelection} />}
+                    {!!settings.featTranslation && <SelMenuBtn label="翻译" theme={theme}
+                      onPress={() => { const t = selectionText(ch.paragraphs, selection); clearSelection(); onAiExplain && onAiExplain('请翻译成简体中文（原文是中文则译英文），只输出译文：\n' + t); }} />}
                   </>
                 ) : (
                   <>

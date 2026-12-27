@@ -12,6 +12,7 @@ const WISHLIST_KEY = 'zhiyue.wishlist.v1';
 const SEARCH_HISTORY_KEY = 'zhiyue.searchHistory.v1';
 const AI_CHATS_KEY = 'zhiyue.aiChats.v1';
 const STATS_KEY = 'zhiyue.stats.v1';
+const VOCAB_KEY = 'zhiyue.vocab.v1';
 const BOOK_DIR = FileSystem.documentDirectory + 'books/';
 const COVER_DIR = FileSystem.documentDirectory + 'covers/';
 
@@ -196,6 +197,8 @@ export const saveSearchHistory = list => setJson(SEARCH_HISTORY_KEY, list);
 export const loadAiChats = () => getJson(AI_CHATS_KEY, {});
 export const saveAiChats = chats => setJson(AI_CHATS_KEY, chats);
 export const loadStats = () => getJson(STATS_KEY, { days: {} });
+export const loadVocab = () => getJson(VOCAB_KEY, []);
+export const saveVocab = list => setJson(VOCAB_KEY, list);
 export const saveStats = stats => setJson(STATS_KEY, stats);
 
 export async function recordReadingSeconds(seconds) {
@@ -218,6 +221,13 @@ export const DEFAULT_SETTINGS = {
   sleepTimer: 'off', // off | 15 | 30 | 60 | chapter
   ttsSkipTitle: true, // 跳过章节标题朗读（默认跳过=旧行为，关掉则先读标题）
   ttsParaPauseMs: 0, // 段落间停顿毫秒（0/300/600/1000）
+  // v0.4 高级功能可选模块（默认关，用户在设置/工具箱逐个开启）
+  featDict: false, featVocab: false, featAudiobook: false, featSleep: false,
+  featEyeCare: false, eyeCareMin: 30, featDualPage: false, featMindmap: false,
+  featSummaryHead: false, featQuiz: false, featRoleVoicing: false,
+  featVoiceCompanion: false, featQuoteCard: false, featTranslation: false,
+  featDailyReminder: false, reminderHour: 21, reminderMinute: 0,
+  featIntel: false, featSourceAuto: false,
   aiBaseUrl: '', aiApiKey: '', aiModel: '',
   readMode: 'page', // page 滑动翻页 | scroll 上下滚动
   sourcesEnabled: {}, // 无内置书源：全部由用户在书源中心手动添加

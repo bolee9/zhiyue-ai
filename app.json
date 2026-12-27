@@ -21,10 +21,12 @@
     },
     "name": "知阅 AI",
     "orientation": "portrait",
-    "plugins": [],
+    "plugins": [
+      "expo-notifications"
+    ],
     "scheme": "zhiyueai",
     "slug": "zhiyue-ai",
     "userInterfaceStyle": "automatic",
-    "version": "0.4.1"
+    "version": "0.4.2"
   }
 }

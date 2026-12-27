@@ -284,15 +284,16 @@ export default function ReaderScreen({
     return out;
   }, [query, content]);
 
+  // 当前段落不做块状高亮（用户明确不要「选中状态」）；仅朗读中以文字颜色轻量提示，
+  // 自动翻页/滚动跟随保留。用户主动划线仍保留金色底纹，与当前段落提示区分。
   const paraTextStyle = index => [styles.para, {
-    color: theme.text,
+    color: playing && index === paragraph ? theme.accent : theme.text,
     fontSize: settings.fontSize,
     lineHeight: settings.fontSize * settings.lineHeight,
     fontFamily: fontFamilyOf(settings),
     fontWeight: settings.fontWeight || '400',
     marginBottom: settings.paraSpacing ?? 16,
-    backgroundColor: index === paragraph ? theme.highlight
-      : highlightedParas.has(index) ? 'rgba(196,154,76,0.35)' : 'transparent',
+    backgroundColor: highlightedParas.has(index) ? 'rgba(196,154,76,0.35)' : 'transparent',
   }];
 
   return (
@@ -368,14 +369,13 @@ export default function ReaderScreen({
           renderItem={({ item, index }) => (
             <Text
               style={[styles.para, {
-                color: theme.text,
+                color: playing && index === paragraph ? theme.accent : theme.text,
                 fontSize: settings.fontSize,
                 lineHeight: settings.fontSize * settings.lineHeight,
                 fontFamily: fontFamilyOf(settings),
                 fontWeight: settings.fontWeight || '400',
                 marginBottom: settings.paraSpacing ?? 16,
-                backgroundColor: index === paragraph ? theme.highlight
-                  : highlightedParas.has(index) ? 'rgba(196,154,76,0.35)' : 'transparent',
+                backgroundColor: highlightedParas.has(index) ? 'rgba(196,154,76,0.35)' : 'transparent',
               }]}>
               {item}
             </Text>

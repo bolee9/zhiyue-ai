@@ -227,7 +227,7 @@ export default function BookshelfScreen({ settings, onSettingsChange, onOpen, on
             <Text style={styles.emptyTitle}>{books.length ? '没有符合条件的书' : '书架还是空的'}</Text>
             <Text style={styles.emptyHint}>
               {books.length ? '换个筛选或搜索词试试'
-                : '导入 EPUB / TXT / DOCX / HTML / Markdown\n或去「发现」页搜索公版图书'}
+                : '导入 EPUB / TXT / DOCX / HTML / Markdown\n或去「发现」页用你添加的书源找书'}
             </Text>
             {!books.length && (
               <TouchableOpacity style={styles.emptyBtn} onPress={pickFile}>

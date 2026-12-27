@@ -2,7 +2,7 @@
 /** v0.3.2 单测：OPDS rel=search 解析 / OpenSearch 模板 / 搜索 URL 构造 */
 const assert = require('assert');
 const {
-  parseOpds, parseOpenSearchTemplate, opdsSearchUrl, knownOpdsSearchTemplate,
+  parseOpds, parseOpenSearchTemplate, opdsSearchUrl,
 } = require('../src/core/discover');
 
 let passed = 0;
@@ -63,11 +63,5 @@ check('opdsSearchUrl 填词并去掉可选参数', () => {
   assert.strictEqual(opdsSearchUrl('', 'a'), '');
 });
 
-check('knownOpdsSearchTemplate: Gutenberg 回退、其他域名不臆测', () => {
-  assert.strictEqual(knownOpdsSearchTemplate('https://www.gutenberg.org/ebooks.opds/'),
-    'https://www.gutenberg.org/ebooks/search.opds/?query={searchTerms}');
-  assert.strictEqual(knownOpdsSearchTemplate('https://nas.local/opds/'), '');
-  assert.strictEqual(knownOpdsSearchTemplate(''), '');
-});
 
 console.log(`\nv032: ${passed} checks passed`);

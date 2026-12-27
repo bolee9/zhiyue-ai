@@ -21,3 +21,8 @@ npm test   # 解析器测试
 设置页选择「云端神经语音」并填写语音代理地址。
 代理协议：POST {proxyUrl}/tts {text, voice, speed} -> audio/mpeg。
 API Key 只保存在代理服务端，客户端不硬编码。详见 ARCHITECTURE.md。
+
+## 书源（发现页）
+本 App 不内置书源。发现页使用你在「书源中心」自己添加的来源：
+OPDS 目录、REST API 搜索接口（{query} 模板 + 字段映射）、网页导入地址。
+添加后即可统一搜索、下载加入书架；增删改无需重新编译。

@@ -1,39 +1,8 @@
 'use strict';
 /**
- * 知阅 AI — 找书：公版书库(Gutendex) / OPDS 书源 / 网页导入 的纯逻辑层
+ * 知阅 AI — OPDS 书源解析纯逻辑层（用户手动添加的 OPDS 目录）
  * 不依赖 React Native，可用 node 直接测试。
  */
-
-function gutendexUrl(query, languages, page) {
-  const params = [];
-  if (query) params.push('search=' + encodeURIComponent(query));
-  params.push('languages=' + (languages || 'zh,en'));
-  if (page && page > 1) params.push('page=' + page);
-  return 'https://gutendex.com/books?' + params.join('&');
-}
-
-/** 从 Gutendex formats 中挑可导入的下载地址：优先 epub，其次纯文本 */
-function pickGutenbergFormat(formats) {
-  if (!formats) return null;
-  if (formats['application/epub+zip']) {
-    return { url: formats['application/epub+zip'], ext: 'epub' };
-  }
-  const txtKey = Object.keys(formats).find(k => k.startsWith('text/plain'));
-  if (txtKey) return { url: formats[txtKey], ext: 'txt' };
-  return null;
-}
-
-function normalizeGutenbergBook(b) {
-  const fmt = pickGutenbergFormat(b.formats);
-  return {
-    id: 'gut-' + b.id,
-    title: b.title || '未命名',
-    author: (b.authors || []).map(a => a.name).join('、'),
-    languages: b.languages || [],
-    downloadCount: b.download_count || 0,
-    download: fmt,
-  };
-}
 
 function decodeEntities(s) {
   return String(s || '')
@@ -133,19 +102,6 @@ function opdsSearchUrl(template, query) {
   return url;
 }
 
-/**
- * 已知目录的搜索模板回退：Gutenberg 的 rel="search" 指向
- * https://www.gutenberg.org/catalog/osd-books.xml，2026-12-27 实测该地址 404，
- * 但其 OPDS 搜索端点 /ebooks/search.opds/?query= 实测可用，故对该域名回退到已知模板。
- */
-function knownOpdsSearchTemplate(url) {
-  if (/^https?:\/\/(www\.)?gutenberg\.org\//i.test(String(url || ''))) {
-    return 'https://www.gutenberg.org/ebooks/search.opds/?query={searchTerms}';
-  }
-  return '';
-}
-
 module.exports = {
-  gutendexUrl, pickGutenbergFormat, normalizeGutenbergBook, parseOpds, resolveUrl,
-  parseOpenSearchTemplate, opdsSearchUrl, knownOpdsSearchTemplate,
+  parseOpds, resolveUrl, parseOpenSearchTemplate, opdsSearchUrl,
 };

@@ -67,7 +67,7 @@ export default function ContinueScreen({ settings, onOpen, onListen, onGoShelf, 
       ) : (
         <View style={styles.emptyCard}>
           <Text style={styles.emptyTitle}>还没有开始阅读的书</Text>
-          <Text style={styles.emptyHint}>去书架打开一本书，或在发现页找一本公版图书</Text>
+          <Text style={styles.emptyHint}>去书架打开一本书，或在发现页用你添加的书源找书</Text>
           <View style={styles.currentActions}>
             <TouchableOpacity style={styles.readBtn} onPress={onGoShelf}>
               <Text style={styles.readBtnText}>去书架</Text>

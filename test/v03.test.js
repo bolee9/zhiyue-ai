@@ -1,12 +1,9 @@
 'use strict';
-/* v0.3 纯逻辑测试：书架状态/排序/筛选、阅读统计、Open Library/IA 书源、AI 助手 */
+/* v0.3 纯逻辑测试：书架状态/排序/筛选、阅读统计、搜索历史/想读、AI 助手 */
 const assert = require('assert');
 const { bookStatus, sortBooks, filterBooks, relativeTime, progressRatio } = require('../src/core/library');
 const { dayKey, addSeconds, summarize, monthCalendar, formatDuration } = require('../src/core/stats');
-const {
-  openLibraryUrl, normalizeOpenLibraryDoc, pickIaDownload,
-  normalizeGutenbergItem, pushSearchHistory, toggleWishlist,
-} = require('../src/core/sources');
+const { pushSearchHistory, toggleWishlist } = require('../src/core/sources');
 const {
   isAiConfigured, chatCompletionsUrl, chapterContext, buildMessages, parseChatResponse,
 } = require('../src/core/ai');
@@ -63,51 +60,12 @@ assert.strictEqual(cal.find(c => c.key === '2026-12-27').isToday, true);
 assert.strictEqual(formatDuration(3660), '1 小时 1 分');
 assert.strictEqual(formatDuration(45), '45 秒');
 
-/* ---- Open Library ---- */
-assert.ok(openLibraryUrl('978-7-02-000220-7').includes('isbn=9787020002207'));
-assert.ok(openLibraryUrl('红楼梦').includes('q=%E7%BA%A2%E6%A5%BC%E6%A2%A6'));
-const olDoc = normalizeOpenLibraryDoc({
-  key: '/works/OL1W', title: 'Pride and Prejudice', author_name: ['Jane Austen'],
-  first_publish_year: 1813, cover_i: 123, ia: ['prideprejudice01aust'],
-  language: ['eng'], edition_count: 100, has_fulltext: true, public_scan_b: true,
-});
-assert.strictEqual(olDoc.coverUrl, 'https://covers.openlibrary.org/b/id/123-M.jpg');
-assert.strictEqual(olDoc.downloadable, true);
-assert.strictEqual(olDoc.pageUrl, 'https://openlibrary.org/works/OL1W');
-const olNoDl = normalizeOpenLibraryDoc({ key: '/works/OL2W', title: '三体', ia: [], has_fulltext: false });
-assert.strictEqual(olNoDl.downloadable, false);
-assert.ok(olNoDl.note.includes('无开放下载'));
-
-/* ---- IA 下载挑选：受限书拒绝、公版优先 epub ---- */
-const restricted = pickIaDownload({
-  metadata: { identifier: 'x', 'access-restricted-item': true },
-  files: [{ name: 'x.epub' }],
-});
-assert.strictEqual(restricted, null);
-const pub = pickIaDownload({
-  metadata: { identifier: 'prideprejudice01aust' },
-  files: [{ name: 'prideprejudice01aust_djvu.txt' }, { name: 'prideprejudice01aust.epub' }],
-});
-assert.strictEqual(pub.ext, 'epub');
-assert.strictEqual(pub.url,
-  'https://archive.org/download/prideprejudice01aust/prideprejudice01aust.epub');
-const txtOnly = pickIaDownload({
-  metadata: { identifier: 'y' }, files: [{ name: 'y_djvu.txt' }, { name: 'y_meta.xml' }],
-});
-assert.strictEqual(txtOnly.ext, 'txt');
-
-/* ---- Gutenberg 归一化 / 搜索历史 / 想读 ---- */
-const g = normalizeGutenbergItem({
-  id: 24264, title: '紅樓夢', authors: [{ name: 'Cao, Xueqin' }], languages: ['zh'],
-  download_count: 9, formats: { 'application/epub+zip': 'https://g/x.epub' },
-});
-assert.strictEqual(g.source, 'gutenberg');
-assert.strictEqual(g.downloadable, true);
+/* ---- 搜索历史 / 想读 ---- */
 assert.deepStrictEqual(pushSearchHistory(['a', 'b'], 'a'), ['a', 'b']);
 assert.deepStrictEqual(pushSearchHistory(['a'], 'c'), ['c', 'a']);
-let wish = toggleWishlist([], { id: 'ol-1', title: 'T' });
+let wish = toggleWishlist([], { id: 'custom-1-0', title: 'T' });
 assert.strictEqual(wish.length, 1);
-wish = toggleWishlist(wish, { id: 'ol-1', title: 'T' });
+wish = toggleWishlist(wish, { id: 'custom-1-0', title: 'T' });
 assert.strictEqual(wish.length, 0);
 
 /* ---- AI 助手 ---- */

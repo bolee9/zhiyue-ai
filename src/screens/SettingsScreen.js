@@ -5,7 +5,6 @@ import {
 import * as FileSystem from 'expo-file-system';
 import * as DocumentPicker from 'expo-document-picker';
 import { CLOUD_VOICES } from '../core/tts';
-import { SOURCE_DEFS } from '../core/sources';
 import { exportBackup, importBackup, cacheSize, clearCache } from '../core/store';
 import { COLORS, THEMES, FONT_OPTIONS } from '../theme';
 
@@ -202,23 +201,9 @@ export default function SettingsScreen({ settings, onChange, onBack, onDataResto
           </Text>
         </TouchableOpacity>
       </Card>
-      <Card title="图书来源">
-        {SOURCE_DEFS.map((s, i) => (
-          <Row key={s.key} label={s.name} last={i === SOURCE_DEFS.length - 1 && s.key !== 'opds'}>
-            <Toggle value={settings.sourcesEnabled?.[s.key] !== false}
-              onChange={v => set({ sourcesEnabled: { ...settings.sourcesEnabled, [s.key]: v } })} />
-          </Row>
-        ))}
-        <View style={styles.inputWrap}>
-          <Text style={styles.inputLabel}>OPDS 书源目录地址（在「发现」页打开，也可在此修改）</Text>
-          <TextInput style={styles.input} placeholder="https://example.com/opds"
-            placeholderTextColor={COLORS.faint} autoCapitalize="none"
-            value={settings.opdsUrl || ''} onChangeText={v => set({ opdsUrl: v })} />
-        </View>
-      </Card>
       <Text style={styles.hint}>
-        图书来源仅接入合法开放资源（公版书库、Open Library / Internet Archive 公版全文、你自己的 OPDS）。
-        无开放下载的图书提供官方页面入口，不绕过授权限制。
+        本 App 不内置书源：发现页只使用你在书源中心自己添加的来源
+        （OPDS / REST API / 网页导入），增删改无需重新编译。
       </Text>
 
       <Card title="数据">
@@ -244,7 +229,7 @@ export default function SettingsScreen({ settings, onChange, onBack, onDataResto
           <Text style={styles.privacyText}>
             书籍、进度、笔记、阅读记录默认只保存在本机，不注册账号、不上传。
             仅当你主动使用云端朗读或 AI 助手时，当前文本会发送给你自己配置的服务商；
-            找书搜索会把关键词发送给对应书源（Gutenberg / Open Library / 你的 OPDS）。
+            找书搜索会把关键词发送给你自己添加的书源。
             API Key 只存本地，不硬编码在 App 中。
           </Text>
         </View>
@@ -252,7 +237,7 @@ export default function SettingsScreen({ settings, onChange, onBack, onDataResto
 
       <Card title="关于">
         <Row label="知阅 AI" last>
-          <Text style={styles.version}>v0.3.2</Text>
+          <Text style={styles.version}>v0.3.3</Text>
         </Row>
       </Card>
       <Text style={styles.hint}>个人本地 AI 阅读器：书架、发现、沉浸阅读、AI 朗读与助手。</Text>

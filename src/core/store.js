@@ -2,6 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as FileSystem from 'expo-file-system';
 import { parseBook, bookStats } from './parsers';
 import { addSeconds } from './stats';
+import { migrateSettings } from './sources';
 
 const META_KEY = 'zhiyue.books.v1';
 const SETTINGS_KEY = 'zhiyue.settings.v1';
@@ -161,11 +162,11 @@ export const DEFAULT_SETTINGS = {
   fontFamily: 'default', // default | serif | sans
   paraSpacing: 16, marginH: 24, fontWeight: '400', bgCustom: '',
   ttsEngine: 'system', // system | cloud
-  ttsProxyUrl: '', opdsUrl: '', ttsVoice: 'zh-CN-XiaoxiaoNeural', ttsSpeed: 1.0,
+  ttsProxyUrl: '', ttsVoice: 'zh-CN-XiaoxiaoNeural', ttsSpeed: 1.0,
   sleepTimer: 'off', // off | 15 | 30 | 60 | chapter
   aiBaseUrl: '', aiApiKey: '', aiModel: '',
   readMode: 'page', // page 滑动翻页 | scroll 上下滚动
-  sourcesEnabled: { gutenberg: true, gutenbergOpds: true, wikisource: true, openlibrary: true, archive: true, googlebooks: true, opds: true },
+  sourcesEnabled: {}, // 无内置书源：全部由用户在书源中心手动添加
   customSources: [], sourceStatus: {}, sourceOrder: [],
   dailyGoalMin: 30,
   shelfView: 'grid', shelfSort: 'recentRead',
@@ -173,10 +174,8 @@ export const DEFAULT_SETTINGS = {
 
 export async function loadSettings() {
   const saved = await getJson(SETTINGS_KEY, {});
-  return {
-    ...DEFAULT_SETTINGS, ...saved,
-    sourcesEnabled: { ...DEFAULT_SETTINGS.sourcesEnabled, ...(saved.sourcesEnabled || {}) },
-  };
+  // v0.3.3 迁移：清除旧内置源记录，保留用户手动源（幂等）
+  return migrateSettings({ ...DEFAULT_SETTINGS, ...saved });
 }
 
 export async function saveSettings(settings) {
@@ -217,7 +216,7 @@ export async function importBackup(jsonText) {
     }
   }
   await saveMeta(data.books);
-  if (data.settings) await saveSettings({ ...DEFAULT_SETTINGS, ...data.settings });
+  if (data.settings) await saveSettings(migrateSettings({ ...DEFAULT_SETTINGS, ...data.settings }));
   if (data.wishlist) await saveWishlist(data.wishlist);
   if (data.searchHistory) await saveSearchHistory(data.searchHistory);
   if (data.aiChats) await saveAiChats(data.aiChats);

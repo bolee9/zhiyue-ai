@@ -9,7 +9,7 @@ import {
   buildSourceList, addCustomSource, removeCustomSource, setSourceEnabled,
   recordSourceStatus, sourceTestUrl, updateCustomSource, duplicateCustomSource,
   moveSource, sourceHealth, exportSourceConfig, importSourceConfig,
-  refreshBuiltinSources, restSearchUrl,
+  restSearchUrl,
 } from '../core/sources';
 import { COLORS } from '../theme';
 
@@ -171,7 +171,7 @@ export default function SourcesScreen({ settings, onSettingsChange, onBack }) {
             onPress={() => apply(moveSource(settingsRef.current, item.key, 1))}>
             <Text style={styles.actionText}>下移</Text>
           </TouchableOpacity>
-          {!item.builtin && (
+          {(
             <>
               <TouchableOpacity style={styles.actionBtn} onPress={() => startEdit(item)}>
                 <Text style={styles.actionText}>编辑</Text>
@@ -212,14 +212,9 @@ export default function SourcesScreen({ settings, onSettingsChange, onBack }) {
       </View>
       <Text style={styles.hint}>
         {autoTesting ? '正在逐个检测书源可用性…' :
-          '启用的书源参与统一搜索，结果按下方优先级排序。内置源只能停用；能力边界如实标注，失效源标红。'}
+          '这里全部是你自己添加的书源（无内置书源）。启用的书源参与发现页统一搜索，结果按下方优先级排序；失效源标红。'}
       </Text>
       <View style={styles.topActions}>
-        <TouchableOpacity style={styles.actionBtn}
-          onPress={() => { apply(refreshBuiltinSources(settingsRef.current));
-            Alert.alert('已更新', '内置书源配置已重新合并，你的启停与排序已保留'); }}>
-          <Text style={styles.actionText}>更新书源配置</Text>
-        </TouchableOpacity>
         <TouchableOpacity style={styles.actionBtn} onPress={exportConfig}>
           <Text style={styles.actionText}>导出配置</Text>
         </TouchableOpacity>
@@ -232,6 +227,15 @@ export default function SourcesScreen({ settings, onSettingsChange, onBack }) {
         keyExtractor={s => s.key}
         contentContainerStyle={styles.list}
         renderItem={renderItem}
+        ListEmptyComponent={
+          <View style={styles.emptyCard}>
+            <Text style={styles.emptyTitle}>还没有书源</Text>
+            <Text style={styles.emptyText}>
+              在下方添加你的第一个书源：OPDS 目录、REST API 搜索接口，
+              或网页导入地址。添加后即可在发现页统一搜索。
+            </Text>
+          </View>
+        }
         ListFooterComponent={
           <View style={styles.addCard}>
             <Text style={styles.addTitle}>{editingId ? '编辑书源' : '手动添加书源'}</Text>
@@ -246,11 +250,18 @@ export default function SourcesScreen({ settings, onSettingsChange, onBack }) {
                 </TouchableOpacity>
               ))}
             </ScrollView>
+            <Text style={styles.mappingHint}>
+              {form.kind === 'opds'
+                ? 'OPDS 目录：填目录地址（如你自己的 Calibre / NAS 图书目录），支持浏览子目录、源内搜索（源需提供搜索模板）与 epub/txt 下载。'
+                : form.kind === 'rest'
+                ? 'REST API：填搜索 URL 模板，{query} 会替换为搜索词；返回 JSON 按下方字段映射解析出书名/作者/封面/下载链接。'
+                : '网页导入：填文章网页地址，导入时抓取正文解析为一本书加入书架。'}
+            </Text>
             {field('名称', 'name', '名称（如：我的 Calibre）')}
             {field('地址', 'url',
-              form.kind === 'rest' ? '搜索 URL 模板，如 https://api.example.com/search?q={query}'
-              : form.kind === 'web' ? '网页地址 https://…（正文导入）'
-              : 'OPDS 地址 https://…', { autoCapitalize: 'none' })}
+              form.kind === 'rest' ? 'https://api.example.com/search?q={query}'
+              : form.kind === 'web' ? 'https://example.com/article/123'
+              : 'https://example.com/opds', { autoCapitalize: 'none' })}
             {field('授权 Header 名（可选）', 'headerName', '授权 Header 名（可选，如 Authorization）',
               { autoCapitalize: 'none' })}
             {field('授权 Header 值（可选，存本地）', 'headerValue', '授权 Header 值（可选，仅存手机本地）',
@@ -306,6 +317,10 @@ const styles = StyleSheet.create({
   actionText: { fontSize: 14, lineHeight: 20, color: COLORS.accent, fontWeight: '600' },
   addCard: { backgroundColor: '#FFFDF7', borderRadius: 14, borderWidth: 0.5,
              borderColor: COLORS.line, padding: 16, marginTop: 4 },
+  emptyCard: { backgroundColor: '#FFFDF7', borderRadius: 14, borderWidth: 0.5,
+               borderColor: COLORS.line, padding: 20, marginBottom: 12, alignItems: 'center' },
+  emptyTitle: { fontSize: 17, lineHeight: 24, fontWeight: '700', color: COLORS.ink, marginBottom: 8 },
+  emptyText: { fontSize: 13, lineHeight: 20, color: COLORS.sub, textAlign: 'center' },
   addTitle: { fontSize: 16, lineHeight: 22, fontWeight: '700', color: COLORS.ink, marginBottom: 12 },
   kindChip: { borderWidth: 0.5, borderColor: COLORS.line, borderRadius: 16,
               paddingHorizontal: 16, paddingVertical: 9, marginRight: 8, justifyContent: 'center' },

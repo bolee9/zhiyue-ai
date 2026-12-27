@@ -2,10 +2,6 @@
 const assert = require('assert');
 const { paginateChapter, pageOfParagraph, firstParaOfPage, paraLines } =
   require('../src/core/pagination');
-const {
-  wikisourceSearchUrl, normalizeWikisourceHit, cleanWikisourceText,
-  buildWikisourceBook, archiveSearchUrl, normalizeArchiveDoc, PRESET_OPDS,
-} = require('../src/core/sources');
 
 /* ---- 分页映射 ---- */
 const paras = Array.from({ length: 30 }, (_, i) => '第' + i + '段。' + '字'.repeat(120));
@@ -33,98 +29,71 @@ const pagesBig = paginateChapter(paras, { charsPerLine: 12, linesPerPage: 12 });
 assert(pagesBig.length > pages.length);
 assert(pagesBig[pageOfParagraph(pagesBig, 20)].items.some(it => it.para === 20 && it.first));
 
-/* ---- 维基文库 ---- */
-assert(wikisourceSearchUrl('紅樓夢').includes('zh.wikisource.org'));
-assert(wikisourceSearchUrl('紅樓夢').includes(encodeURIComponent('紅樓夢')));
-const hit = normalizeWikisourceHit({ title: '紅樓夢', snippet: '曹雪芹<span class="searchmatch">著</span>' });
-assert.strictEqual(hit.source, 'wikisource');
-assert.strictEqual(hit.summary, '曹雪芹著');
-assert.strictEqual(hit.downloadable, true);
-assert.strictEqual(cleanWikisourceText('回目录　下一回\n正文第一行\n\n\n\n正文第二行'),
-  '正文第一行\n\n正文第二行');
-const book = buildWikisourceBook('紅樓夢',
-  ['紅樓夢/第001回', '紅樓夢/第002回'],
-  { '紅樓夢/第001回': '回目录\n' + '甲'.repeat(80), '紅樓夢/第002回': '乙'.repeat(80) });
-assert(book.includes('第1章 第001回') && book.includes('第2章 第002回'));
-assert(!book.includes('回目录'));
-const single = buildWikisourceBook('論語', [], { '論語': '子曰學而時習之'.repeat(20) });
-assert(single.includes('子曰'));
+console.log('v031 pagination tests passed');
 
-/* ---- Internet Archive 直搜 ---- */
-const iaUrl = archiveSearchUrl('Pride and Prejudice');
-assert(iaUrl.includes('archive.org/advancedsearch.php'));
-assert(decodeURIComponent(iaUrl).includes('mediatype:texts'));
-const doc = normalizeArchiveDoc({ identifier: 'prideprejudice00aust', title: 'Pride and Prejudice',
-  creator: ['Jane Austen'], date: '1813-01-28', language: 'eng' });
-assert.deepStrictEqual(doc.iaIds, ['prideprejudice00aust']);
-assert.strictEqual(doc.year, '1813');
-assert(doc.coverUrl.includes('prideprejudice00aust'));
-
-/* ---- 预置 OPDS ---- */
-assert(PRESET_OPDS.length >= 1 && PRESET_OPDS[0].url.startsWith('https://'));
-
-console.log('v031 tests passed');
-
-/* ---- 统一搜索归一化 / Google Books / 书源管理 ---- */
+/* ---- 书源管理（v0.3.3：无内置源，全部手动添加） ---- */
 const {
-  googleBooksUrl, normalizeGoogleBook, gutenbergOpdsSearchUrl,
-  normalizeGutenbergOpdsEntry, availabilityOf, buildSourceList,
-  addCustomSource, removeCustomSource, setSourceEnabled, recordSourceStatus,
-  sourceTestUrl,
+  availabilityOf, buildSourceList, addCustomSource, removeCustomSource,
+  setSourceEnabled, recordSourceStatus, sourceTestUrl, migrateSettings,
+  LEGACY_BUILTIN_KEYS,
 } = require('../src/core/sources');
 
-assert(googleBooksUrl('austen', 20).includes('startIndex=20'));
-const gbPublic = normalizeGoogleBook({ id: 'x1',
-  volumeInfo: { title: 'Pride and Prejudice', authors: ['Jane Austen'], publishedDate: '1813',
-    imageLinks: { thumbnail: 'http://books.google.com/thumb.jpg' } },
-  accessInfo: { publicDomain: true, epub: { downloadLink: 'https://books.google.com/epub' } },
-  saleInfo: {} });
-assert.strictEqual(gbPublic.download.ext, 'epub');
-assert(gbPublic.coverUrl.startsWith('https:'));
-assert.strictEqual(availabilityOf(gbPublic).kind, 'download');
-const gbPaid = normalizeGoogleBook({ id: 'x2',
-  volumeInfo: { title: '新书', previewLink: 'https://books.google.com/preview' },
-  accessInfo: { publicDomain: false, epub: { downloadLink: 'https://should.not/use' } },
-  saleInfo: { buyLink: 'https://books.google.com/buy' } });
-assert.strictEqual(gbPaid.download, null, '非公版绝不可下载');
-assert.strictEqual(availabilityOf(gbPaid).kind, 'metadata');
-assert.strictEqual(gbPaid.pageUrl, 'https://books.google.com/buy');
-const gbNoLink = normalizeGoogleBook({ id: 'x3', volumeInfo: { title: '公版无链' },
-  accessInfo: { publicDomain: true }, saleInfo: {} });
-assert.strictEqual(gbNoLink.download, null);
+assert.strictEqual(buildSourceList({ customSources: [] }).length, 0, '无内置书源');
+assert.strictEqual(availabilityOf({ download: { url: 'u', ext: 'epub' } }).kind, 'download');
+assert.strictEqual(availabilityOf({ navUrl: 'https://x/opds' }).kind, 'metadata');
+assert.strictEqual(availabilityOf({ webImportUrl: 'https://x/a' }).kind, 'download');
+assert.strictEqual(availabilityOf({}).kind, 'metadata');
 
-assert(gutenbergOpdsSearchUrl('pride').includes('search.opds/?query=pride'));
-const gopds = normalizeGutenbergOpdsEntry({ id: 'e1', title: 'Pride', author: 'Austen',
-  summary: '', download: { url: 'https://www.gutenberg.org/files/1342.epub', ext: 'epub' }, navUrl: '' });
-assert.strictEqual(gopds.source, 'gutenbergOpds');
-assert.strictEqual(availabilityOf(gopds).kind, 'download');
-assert.strictEqual(availabilityOf({ source: 'archive', iaIds: ['a'] }).kind, 'check');
-assert.strictEqual(availabilityOf({ source: 'openlibrary', downloadable: false }).kind, 'metadata');
-
-let st = { sourcesEnabled: {}, customSources: [], sourceStatus: {}, opdsUrl: '' };
-let list = buildSourceList(st);
-assert(list.length >= 7 && list.every(x => x.builtin && x.enabled && !x.status));
+let st = { sourcesEnabled: {}, customSources: [], sourceStatus: {}, sourceOrder: [] };
 st = addCustomSource(st, '我的 Calibre', 'https://example.com/opds');
 st = addCustomSource(st, '重复', 'https://example.com/opds');
 assert.strictEqual(st.customSources.length, 1, '重复 URL 不重复添加');
 const cid = st.customSources[0].id;
-st = setSourceEnabled(st, 'googlebooks', false);
-st = recordSourceStatus(st, 'gutenberg', true, 123, 'HTTP 200');
-list = buildSourceList(st);
-assert.strictEqual(list.find(x => x.key === 'googlebooks').enabled, false);
-assert.strictEqual(list.find(x => x.key === 'gutenberg').status.ms, 123);
-assert.strictEqual(list.find(x => x.key === cid).builtin, false);
+st = setSourceEnabled(st, cid, false);
+st = recordSourceStatus(st, cid, true, 123, 'HTTP 200');
+const list = buildSourceList(st);
+assert.strictEqual(list.length, 1);
+assert.strictEqual(list[0].enabled, false);
+assert.strictEqual(list[0].status.ms, 123);
 assert.strictEqual(sourceTestUrl(cid, st), 'https://example.com/opds');
-assert(sourceTestUrl('googlebooks', st).includes('googleapis.com'));
 st = removeCustomSource(st, cid);
 assert.strictEqual(st.customSources.length, 0);
+assert.strictEqual(st.sourceStatus[cid], undefined);
 console.log('v031 sources tests passed');
+
+/* ---- v0.3.3 迁移：清内置源、保留手动源 ---- */
+const legacy = {
+  sourcesEnabled: { gutenberg: true, openlibrary: false, 'custom-a': false },
+  sourceStatus: { gutenberg: { ok: true }, 'custom-a': { ok: false } },
+  sourceOrder: ['wikisource', 'custom-a', 'archive'],
+  customSources: [{ id: 'custom-a', name: '我的源', kind: 'opds', url: 'https://nas.example.com/opds' }],
+  opdsUrl: 'https://www.gutenberg.org/ebooks.opds/',
+  fontSize: 19,
+};
+const migrated = migrateSettings(legacy);
+LEGACY_BUILTIN_KEYS.forEach(k => {
+  assert(!(k in migrated.sourcesEnabled), '启停记录应清除 ' + k);
+  assert(!(k in migrated.sourceStatus), '状态记录应清除 ' + k);
+  assert(!migrated.sourceOrder.includes(k), '排序记录应清除 ' + k);
+});
+assert.strictEqual(migrated.customSources.length, 1, '手动源保留');
+assert.strictEqual(migrated.sourcesEnabled['custom-a'], false, '手动源启停保留');
+assert.deepStrictEqual(migrated.sourceOrder, ['custom-a']);
+assert.strictEqual(migrated.opdsUrl, undefined, '预置 OPDS 地址清除');
+assert.strictEqual(migrated.fontSize, 19, '其他设置不受影响');
+assert.deepStrictEqual(migrateSettings(migrated), migrated, '迁移幂等');
+// 用户自己填的旧 OPDS 地址转成手动源保留
+const ownOpds = migrateSettings({ customSources: [], opdsUrl: 'https://nas.example.com/opds' });
+assert.strictEqual(ownOpds.customSources.length, 1);
+assert.strictEqual(ownOpds.customSources[0].url, 'https://nas.example.com/opds');
+assert.strictEqual(ownOpds.customSources[0].kind, 'opds');
+console.log('v033 migration tests passed');
 
 /* ---- 书源中心：REST 映射 / 导入导出 / 优先级 / 失效判定 ---- */
 const {
   parseRestResults, restSearchUrl, exportSourceConfig, validateSourceConfig,
   importSourceConfig, moveSource, sortByPriority, sourceHealth,
-  refreshBuiltinSources, updateCustomSource, duplicateCustomSource,
+  updateCustomSource, duplicateCustomSource,
 } = require('../src/core/sources');
 
 assert.strictEqual(restSearchUrl('https://api.x.com/s?q={query}', '红 楼'),
@@ -144,7 +113,7 @@ assert.strictEqual(restAuto[0].author, '作者丙');
 assert.strictEqual(restAuto[0].download.ext, 'txt');
 assert.strictEqual(parseRestResults({ foo: 1 }, {}, 'c', 'n').length, 0);
 
-let cfg = { sourcesEnabled: { googlebooks: false }, sourceOrder: ['wikisource'],
+let cfg = { sourcesEnabled: { 'custom-a': false }, sourceOrder: ['custom-a'],
   customSources: [{ id: 'custom-a', name: '源A', kind: 'rest', url: 'https://api.x.com/?q={query}' }] };
 const exported = exportSourceConfig(cfg);
 assert.strictEqual(validateSourceConfig(exported).ok, true);
@@ -155,18 +124,28 @@ assert.strictEqual(validateSourceConfig(JSON.stringify({ kind: 'source-config',
 const imported = importSourceConfig({ customSources: [], sourcesEnabled: {} }, exported);
 assert.strictEqual(imported.error, null);
 assert.strictEqual(imported.settings.customSources.length, 1);
-assert.strictEqual(imported.settings.sourcesEnabled.googlebooks, false);
 const reimported = importSourceConfig(imported.settings, exported);
 assert.strictEqual(reimported.settings.customSources.length, 1, '重复导入不重复添加');
+// 旧配置导入：内置源键不带入
+const legacyCfg = JSON.stringify({ kind: 'source-config',
+  sourcesEnabled: { gutenberg: false }, sourceOrder: ['gutenberg'],
+  customSources: [{ name: '源B', kind: 'opds', url: 'https://b.example.com/opds' }] });
+const legacyImported = importSourceConfig({ customSources: [], sourcesEnabled: {}, sourceOrder: [] }, legacyCfg);
+assert.strictEqual(legacyImported.error, null);
+assert(!('gutenberg' in legacyImported.settings.sourcesEnabled));
+assert(!legacyImported.settings.sourceOrder.includes('gutenberg'));
 
-let prio = { sourcesEnabled: {}, customSources: [], sourceOrder: [] };
-prio = moveSource(prio, 'wikisource', -1);
-assert.strictEqual(buildSourceList(prio)[1].key, 'wikisource');
+let prio = { sourcesEnabled: {}, sourceOrder: [], customSources: [
+  { id: 'custom-a', name: 'A', kind: 'opds', url: 'https://a.example.com/opds' },
+  { id: 'custom-b', name: 'B', kind: 'opds', url: 'https://b.example.com/opds' },
+] };
+prio = moveSource(prio, 'custom-b', -1);
+assert.strictEqual(buildSourceList(prio)[0].key, 'custom-b');
 const sortedItems = sortByPriority([
-  { source: 'archive', title: 'a', iaIds: ['1'] },
-  { source: 'gutenberg', title: 'g', download: { url: 'u', ext: 'epub' } },
-], { sourcesEnabled: {}, customSources: [], sourceOrder: ['archive', 'gutenberg'] });
-assert.strictEqual(sortedItems[0].source, 'archive', '按优先级排序');
+  { source: 'custom-b', title: 'b', download: { url: 'u', ext: 'epub' } },
+  { source: 'custom-a', title: 'a', download: { url: 'u', ext: 'epub' } },
+], prio);
+assert.strictEqual(sortedItems[0].source, 'custom-b', '按优先级排序');
 
 assert.strictEqual(sourceHealth(null), 'untested');
 assert.strictEqual(sourceHealth({ ok: true }), 'ok');
@@ -176,8 +155,4 @@ let upd = updateCustomSource(cfg, 'custom-a', { name: '源A改' });
 assert.strictEqual(upd.customSources[0].name, '源A改');
 upd = duplicateCustomSource(upd, 'custom-a');
 assert.strictEqual(upd.customSources.length, 2);
-const refreshed = refreshBuiltinSources({ ...cfg,
-  sourceStatus: { gutenberg: { ok: true }, ghost: { ok: false } },
-  sourceOrder: ['gutenberg', 'ghost'] });
-assert(!refreshed.sourceStatus.ghost && refreshed.sourceOrder.length === 1);
 console.log('v031 source-center tests passed');

@@ -1,15 +1,16 @@
-import React, { useMemo, useState } from 'react';
-import { View, Text, TouchableOpacity, StyleSheet, Modal, ScrollView } from 'react-native';
+import React, { useMemo, useState, useEffect, useRef } from 'react';
+import { View, Text, TouchableOpacity, StyleSheet, Modal, ScrollView, Alert } from 'react-native';
 import BookCover from '../components/BookCover';
 import { COLORS } from '../theme';
 import VoicePicker from '../components/VoicePicker';
 import { voicesForPlatform, resolveActiveConfig } from '../core/ttsConfig';
+import { chapterCacheStatus, cacheChapterAudio } from '../core/tts';
 
 const SPEEDS = [0.8, 1.0, 1.25, 1.5, 2.0, 2.5];
 
 export default function PlayerScreen({
   visible, book, content, position, playing, settings,
-  onClose, onToggle, onPrev, onNext, onSettingsChange,
+  onClose, onToggle, onPrev, onNext, onSettingsChange, onSpeedChange,
 }) {
   const { chapter, paragraph } = position;
   const ch = content.chapters[chapter];
@@ -21,6 +22,33 @@ export default function PlayerScreen({
   }, [content, chapter, paragraph]);
 
   const [showVoicePicker, setShowVoicePicker] = useState(false);
+  const [cacheState, setCacheState] = useState(null); // {total,cached,system}
+  const [caching, setCaching] = useState(false);
+  const [cacheProgress, setCacheProgress] = useState(0);
+  const cancelRef = useRef(false);
+
+  useEffect(() => {
+    let alive = true;
+    if (visible && ch) {
+      chapterCacheStatus(ch, settings).then(st => { if (alive) setCacheState(st); }).catch(() => {});
+    }
+    return () => { alive = false; };
+  }, [visible, chapter, settings.ttsSpeed, settings.ttsActiveConfigId]);
+
+  const doCacheChapter = async () => {
+    if (caching) { cancelRef.current = true; return; }
+    cancelRef.current = false;
+    setCaching(true); setCacheProgress(0);
+    try {
+      const r = await cacheChapterAudio(ch, settings,
+        (done, total) => setCacheProgress(total ? done / total : 1), cancelRef);
+      setCacheState(await chapterCacheStatus(ch, settings));
+      Alert.alert(r.cancelled ? '已取消缓存' : '本章已缓存',
+        r.cancelled ? `已缓存 ${r.done}/${r.total} 段` : '断网也可完整播放本章');
+    } catch (e) {
+      Alert.alert('缓存失败', e.message);
+    } finally { setCaching(false); }
+  };
   const activeConfig = resolveActiveConfig(settings);
   const voiceName = activeConfig
     ? activeConfig.name + ' · ' +
@@ -74,7 +102,7 @@ export default function PlayerScreen({
           <View style={styles.speedRow}>
             {SPEEDS.map(s => (
               <TouchableOpacity key={s}
-                onPress={() => onSettingsChange({ ...settings, ttsSpeed: s })}
+                onPress={() => (onSpeedChange ? onSpeedChange(s) : onSettingsChange({ ...settings, ttsSpeed: s }))}
                 style={[styles.speedChip, settings.ttsSpeed === s && styles.speedChipOn]}>
                 <Text style={[styles.speedText, settings.ttsSpeed === s && styles.speedTextOn]}>{s}x</Text>
               </TouchableOpacity>
@@ -99,6 +127,23 @@ export default function PlayerScreen({
             <Text style={styles.voiceLabel}>音色</Text>
             <Text style={styles.voiceValue}>{voiceName} ›</Text>
           </TouchableOpacity>
+          <TouchableOpacity style={styles.voiceRow} onPress={doCacheChapter}>
+            <Text style={styles.voiceLabel}>{caching ? '取消缓存' : '缓存本章（离线听）'}</Text>
+            <Text style={styles.voiceValue}>
+              {caching ? Math.round(cacheProgress * 100) + '%'
+                : cacheState
+                  ? (cacheState.system ? '系统语音已离线'
+                    : cacheState.cached >= cacheState.total && cacheState.total > 0
+                      ? '✓ 已缓存 ' + cacheState.total + ' 段'
+                      : '已缓存 ' + cacheState.cached + '/' + cacheState.total + ' 段')
+                  : ''}
+            </Text>
+          </TouchableOpacity>
+          {caching && (
+            <View style={[styles.progressTrack, { marginTop: 10 }]}>
+              <View style={[styles.progressFill, { width: Math.round(cacheProgress * 100) + '%' }]} />
+            </View>
+          )}
           <Text style={styles.hint}>
             {activeConfig
               ? '云端神经语音支持后台播放与锁屏控制，点上方音色可原地切换'

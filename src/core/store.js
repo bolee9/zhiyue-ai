@@ -13,10 +13,23 @@ const SEARCH_HISTORY_KEY = 'zhiyue.searchHistory.v1';
 const AI_CHATS_KEY = 'zhiyue.aiChats.v1';
 const STATS_KEY = 'zhiyue.stats.v1';
 const BOOK_DIR = FileSystem.documentDirectory + 'books/';
+const COVER_DIR = FileSystem.documentDirectory + 'covers/';
 
 async function ensureDir() {
   const info = await FileSystem.getInfoAsync(BOOK_DIR);
   if (!info.exists) await FileSystem.makeDirectoryAsync(BOOK_DIR, { intermediates: true });
+  const cinfo = await FileSystem.getInfoAsync(COVER_DIR);
+  if (!cinfo.exists) await FileSystem.makeDirectoryAsync(COVER_DIR, { intermediates: true });
+}
+
+/** 保存 EPUB 真实封面到本地，返回封面文件名（无封面返回 ''） */
+async function saveCover(bookId, cover) {
+  if (!cover || !cover.base64) return '';
+  await ensureDir();
+  const name = bookId + '.' + (cover.ext || 'jpg');
+  await FileSystem.writeAsStringAsync(COVER_DIR + name, cover.base64,
+    { encoding: FileSystem.EncodingType.Base64 });
+  return name;
 }
 
 async function getJson(key, fallback) {
@@ -68,9 +81,10 @@ export async function importBook(uri, fileName) {
   if (dup && !dup.syncedOnly) return { book: dup, duplicate: true };
   if (dup && dup.syncedOnly) {
     // 同步占位书：写入正文并接上已同步的进度/笔记/书签
-    await FileSystem.writeAsStringAsync(BOOK_DIR + dup.id + '.json', JSON.stringify(parsed));
+    const { cover: fillCover, ...fillContent } = parsed;
+    await FileSystem.writeAsStringAsync(BOOK_DIR + dup.id + '.json', JSON.stringify(fillContent));
     const filled = {
-      ...dup, syncedOnly: false,
+      ...dup, syncedOnly: false, coverFile: await saveCover(dup.id, fillCover),
       chapterParas: parsed.chapters.map(c => c.paragraphs.length),
       totalParas: stats.paragraphs, chapters: stats.chapters, chars: stats.chars,
     };
@@ -80,7 +94,9 @@ export async function importBook(uri, fileName) {
 
   const id = 'book_' + Date.now().toString(36);
   const contentPath = BOOK_DIR + id + '.json';
-  await FileSystem.writeAsStringAsync(contentPath, JSON.stringify(parsed));
+  const { cover, ...content } = parsed;
+  await FileSystem.writeAsStringAsync(contentPath, JSON.stringify(content));
+  const coverFile = await saveCover(id, cover);
 
   const book = {
     id, fingerprint,
@@ -88,7 +104,7 @@ export async function importBook(uri, fileName) {
     chapters: stats.chapters, chars: stats.chars,
     chapterParas: parsed.chapters.map(c => c.paragraphs.length),
     totalParas: stats.paragraphs,
-    category: '未分类', addedAt: Date.now(), lastReadAt: 0,
+    category: '未分类', addedAt: Date.now(), lastReadAt: 0, coverFile,
     pinned: false, finished: false,
     progress: { chapter: 0, paragraph: 0, updatedAt: Date.now() },
     bookmarks: [], notes: [],
@@ -109,10 +125,15 @@ export async function deleteBook(id) {
 
 export async function deleteBooks(ids) {
   const set = new Set(ids);
-  const books = (await listBooks()).filter(b => !set.has(b.id));
+  const all = await listBooks();
+  const books = all.filter(b => !set.has(b.id));
   await saveMeta(books);
   for (const id of ids) {
     await FileSystem.deleteAsync(BOOK_DIR + id + '.json', { idempotent: true });
+    const victim = all.find(b => b.id === id);
+    if (victim && victim.coverFile) {
+      await FileSystem.deleteAsync(COVER_DIR + victim.coverFile, { idempotent: true });
+    }
   }
 }
 
@@ -195,6 +216,8 @@ export const DEFAULT_SETTINGS = {
   // ttsConfigs/ttsActiveConfigId 由 migrateTtsSettings 生成（旧单代理自动迁移），
   // 不放默认值，否则会掩盖旧配置导致迁移不触发
   sleepTimer: 'off', // off | 15 | 30 | 60 | chapter
+  ttsSkipTitle: true, // 跳过章节标题朗读（默认跳过=旧行为，关掉则先读标题）
+  ttsParaPauseMs: 0, // 段落间停顿毫秒（0/300/600/1000）
   aiBaseUrl: '', aiApiKey: '', aiModel: '',
   readMode: 'page', // page 滑动翻页 | scroll 上下滚动
   sourcesEnabled: {}, // 无内置书源：全部由用户在书源中心手动添加
@@ -220,12 +243,19 @@ export async function saveSettings(settings) {
 export async function exportBackup() {
   const books = await listBooks();
   const contents = {};
+  const covers = {};
   for (const b of books) {
     try { contents[b.id] = await loadBookContent(b.id); } catch (e) { /* 正文缺失则跳过 */ }
+    if (b.coverFile) {
+      try {
+        covers[b.id] = await FileSystem.readAsStringAsync(COVER_DIR + b.coverFile,
+          { encoding: FileSystem.EncodingType.Base64 });
+      } catch (e) { /* 封面缺失则跳过 */ }
+    }
   }
   return JSON.stringify({
     app: 'zhiyue-ai', version: 3, exportedAt: new Date().toISOString(),
-    books, contents,
+    books, contents, covers,
     settings: await loadSettings(),
     wishlist: await loadWishlist(),
     searchHistory: await loadSearchHistory(),
@@ -246,6 +276,11 @@ export async function importBackup(jsonText) {
     const content = data.contents && data.contents[b.id];
     if (content) {
       await FileSystem.writeAsStringAsync(BOOK_DIR + b.id + '.json', JSON.stringify(content));
+    }
+    const coverB64 = data.covers && data.covers[b.id];
+    if (coverB64 && b.coverFile) {
+      await FileSystem.writeAsStringAsync(COVER_DIR + b.coverFile, coverB64,
+        { encoding: FileSystem.EncodingType.Base64 });
     }
   }
   await saveMeta(data.books);

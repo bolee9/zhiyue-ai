@@ -1,5 +1,6 @@
 import React from 'react';
-import { View, Text, StyleSheet } from 'react-native';
+import { View, Text, StyleSheet, Image } from 'react-native';
+import * as FileSystem from 'expo-file-system';
 import { coverPalette, bookProgressRatio } from '../theme';
 
 /**
@@ -18,11 +19,15 @@ export default function BookCover({ book, size = 'grid', showProgress = true }) 
       width: dims.w, height: dims.h, aspectRatio: size === 'grid' ? 0.72 : undefined,
       backgroundColor: dark,
     }]}>
-      {/* 渐变模拟：右上浅色块 + 斜切光带 */}
-      <View style={[styles.glow, { backgroundColor: light }]} />
-      <View style={styles.band} />
-      <View style={styles.spine} />
-      <View style={[styles.inner, size === 'mini' && styles.innerMini]}>
+      {!!book.coverFile && (
+        <Image source={{ uri: FileSystem.documentDirectory + 'covers/' + book.coverFile }}
+          style={styles.realCover} resizeMode="cover" />
+      )}
+      {/* 渐变模拟：右上浅色块 + 斜切光带（有真实封面时不叠加） */}
+      {!book.coverFile && <View style={[styles.glow, { backgroundColor: light }]} />}
+      {!book.coverFile && <View style={styles.band} />}
+      {!book.coverFile && <View style={styles.spine} />}
+      {!book.coverFile && (<View style={[styles.inner, size === 'mini' && styles.innerMini]}>
         <Text style={[styles.title, { fontSize: dims.title, lineHeight: Math.round(dims.title * 1.4) }]}
           numberOfLines={size === 'mini' ? 3 : 5}>
           {book.title}
@@ -32,7 +37,7 @@ export default function BookCover({ book, size = 'grid', showProgress = true }) 
             {book.author}
           </Text>
         )}
-      </View>
+      </View>)}
       {showProgress && size !== 'mini' && (
         <View style={styles.progressTrack}>
           <View style={[styles.progressFill, { width: Math.round(ratio * 100) + '%' }]} />
@@ -48,6 +53,7 @@ const styles = StyleSheet.create({
     shadowColor: '#3A3226', shadowOpacity: 0.18, shadowRadius: 6,
     shadowOffset: { width: 0, height: 3 }, elevation: 3,
   },
+  realCover: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 },
   glow: { position: 'absolute', top: -40, right: -40, width: 130, height: 130, borderRadius: 65, opacity: 0.55 },
   band: { position: 'absolute', top: 0, bottom: 0, left: '62%', width: 26,
           backgroundColor: 'rgba(255,255,255,0.05)', transform: [{ skewX: '-14deg' }] },

@@ -5,7 +5,25 @@
  */
 const JSZip = require('jszip');
 
-const CHAPTER_RE = /^\s*(第[0-9一二三四五六七八九十百千零两]+[章节回卷部篇集]|序章|序言|自序|前言|引言|楔子|尾声|结语|后记|番外|Chapter\s+\d+|CHAPTER\s+\d+)[\s:：、.．\-—]*(.{0,40})$/;
+const CHAPTER_RE = /^\s*(第[0-9一二三四五六七八九十百千零两]+[章节回卷部篇集话]|序章|序言|自序|前言|引言|楔子|尾声|结语|后记|番外|Chapter\s+\d+|CHAPTER\s+\d+)[\s:：、.．\-—]*(.{0,40})$/;
+
+/**
+ * TXT 智能分章标题识别（无目录文本自动生成目录）：
+ * 第X章/节/回/卷/部/篇/集/话、卷一/上篇、Chapter N、Part N、
+ * 纯数字编号标题（"001 启程" / "12. 决战"）。排除句末标点结尾的正文行防误判。
+ */
+const SMART_CHAPTER_RES = [
+  CHAPTER_RE,
+  /^\s*(卷[0-9一二三四五六七八九十百千零两]+|[上中下]篇|终章|大结局|完本感言|上架感言)[\s:：、.．\-—]*(.{0,40})$/,
+  /^\s*(Part|PART|Book|BOOK)\s+\d+[\s:：.．\-—]*(.{0,40})$/,
+  /^\s*0*(\d{1,4})[\s.．、:：\-—]+([^\d\s].{0,38})$/,
+];
+function isChapterTitle(p) {
+  const t = String(p || '').trim();
+  if (!t || t.length > 50) return false;
+  if (/[。！？；，、]$/.test(t)) return false;
+  return SMART_CHAPTER_RES.some(re => re.test(t));
+}
 
 function cleanText(s) {
   return (s || '')
@@ -28,10 +46,14 @@ function htmlToParagraphs(html) {
 }
 
 function splitChapters(paragraphs, fallbackTitle) {
+  // 智能分章：先数候选标题，足够多（>=3）才启用宽松规则，
+  // 避免正文里偶然的数字行被误判为章节；候选太少时只认严格规则。
+  const smartCount = paragraphs.filter(isChapterTitle).length;
+  const useSmart = smartCount >= 3;
   const chapters = [];
   let cur = { title: fallbackTitle || '正文', paragraphs: [] };
   for (const p of paragraphs) {
-    const m = p.length <= 60 && CHAPTER_RE.exec(p);
+    const m = p.length <= 60 && (useSmart ? isChapterTitle(p) : CHAPTER_RE.test(p.trim()));
     if (m) {
       if (cur.paragraphs.length) chapters.push(cur);
       cur = { title: p.trim(), paragraphs: [] };
@@ -95,11 +117,19 @@ async function parseEpub(buffer, fileName) {
     return m ? m[1].trim() : '';
   };
   const manifest = {};
+  const manifestMeta = {};
   for (const m of opf.matchAll(/<item\s+[^>]*>/gi)) {
     const tag = m[0];
     const id = /id="([^"]+)"/.exec(tag);
     const href = /href="([^"]+)"/.exec(tag);
-    if (id && href) manifest[id[1]] = decodeURIComponent(href[1]);
+    if (id && href) {
+      manifest[id[1]] = decodeURIComponent(href[1]);
+      manifestMeta[id[1]] = {
+        href: manifest[id[1]],
+        mediaType: (/media-type="([^"]+)"/.exec(tag) || [])[1] || '',
+        properties: (/properties="([^"]+)"/.exec(tag) || [])[1] || '',
+      };
+    }
   }
   const spine = [...opf.matchAll(/<itemref\s+[^>]*idref="([^"]+)"/gi)]
     .map(m => manifest[m[1]]).filter(Boolean);
@@ -119,10 +149,40 @@ async function parseEpub(buffer, fileName) {
     chapters.push({ title: hTitle || paras[0].slice(0, 40), paragraphs: body });
   }
   if (!chapters.length) throw new Error('EPUB 中没有可读正文');
+  const cover = await extractEpubCover(zip, opf, base, manifestMeta, names);
   return {
     title: dc('title') || stripExt(fileName),
-    author: dc('creator'), format: 'epub', chapters,
+    author: dc('creator'), format: 'epub', chapters, cover,
   };
+}
+
+/**
+ * EPUB 真实封面提取：meta cover -> properties=cover-image -> 文件名含 cover 的图片。
+ * 返回 {ext, base64} 或 null（无封面时书架回退生成式封面）。
+ */
+async function extractEpubCover(zip, opf, base, manifestMeta, names) {
+  const isImage = href => /\.(jpe?g|png|gif|webp)$/i.test(href || '');
+  let href = '';
+  const metaCover = /<meta[^>]*name="cover"[^>]*content="([^"]+)"/i.exec(opf)
+    || /<meta[^>]*content="([^"]+)"[^>]*name="cover"/i.exec(opf);
+  if (metaCover && manifestMeta[metaCover[1]]) href = manifestMeta[metaCover[1]].href;
+  if (!href) {
+    const byProp = Object.values(manifestMeta)
+      .find(x => /cover-image/.test(x.properties) && isImage(x.href));
+    if (byProp) href = byProp.href;
+  }
+  if (!href) {
+    const byName = names.find(n => /cover/i.test(n) && isImage(n));
+    if (byName) href = byName.startsWith(base) ? byName.slice(base.length) : byName;
+  }
+  if (!href || !isImage(href)) return null;
+  const file = zip.file(base + href) || zip.file(href);
+  if (!file) return null;
+  try {
+    const base64 = await file.async('base64');
+    if (!base64 || base64.length < 100) return null;
+    return { ext: href.split('.').pop().toLowerCase().replace('jpeg', 'jpg'), base64 };
+  } catch (e) { return null; }
 }
 
 async function parseDocx(buffer, fileName) {
@@ -150,7 +210,14 @@ async function parseBook(buffer, fileName) {
   const format = detectFormat(fileName);
   if (!format) throw new Error('不支持的文件格式：' + fileName);
   if (format === 'doc') throw new Error('旧版 DOC 格式暂不支持，请转换为 DOCX 后导入');
-  if (format === 'pdf') throw new Error('PDF 解析在第四阶段接入，当前版本请先导入 EPUB/TXT/DOCX');
+  if (format === 'pdf') {
+    const { parsePdf } = require('./pdf');
+    const pdf = parsePdf(buffer, fileName);
+    return {
+      title: pdf.title, author: pdf.author, format: 'pdf',
+      chapters: splitChapters(pdf.paragraphs, '正文'),
+    };
+  }
   if (format === 'epub') return parseEpub(buffer, fileName);
   if (format === 'docx') return parseDocx(buffer, fileName);
   const text = decodeText(buffer);
@@ -180,4 +247,4 @@ function bookStats(book) {
 }
 
 module.exports = { parseBook, parseTxt, parseMarkdown, parseHtml, parseEpub,
-                   parseDocx, detectFormat, splitChapters, bookStats };
+                   parseDocx, detectFormat, splitChapters, bookStats, isChapterTitle };

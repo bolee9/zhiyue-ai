@@ -1,23 +1,15 @@
 import { speakParagraph, pauseCloud, resumeCloud, initAudioMode } from './tts';
 import { playbackFingerprint, isSystemVoice } from './ttsConfig';
 import { saveProgress } from './store';
+import { splitLongParagraph } from './textChunks';
+
+export { splitLongParagraph };
 
 /**
  * 朗读队列：以段落为单位连续朗读，阅读与朗读共用 {chapter, paragraph} 进度。
  * 长段自动按句切分（单次合成上限约 300 字），保证衔接与高亮粒度。
+ * 听书细节：跳过章节标题开关（默认跳过=旧行为）、段落间停顿可调。
  */
-export function splitLongParagraph(text, maxLen = 280) {
-  if (text.length <= maxLen) return [text];
-  const sentences = text.match(/[^。！？；…]+[。！？；…]?/g) || [text];
-  const chunks = [];
-  let cur = '';
-  for (const s of sentences) {
-    if ((cur + s).length > maxLen && cur) { chunks.push(cur); cur = s; }
-    else cur += s;
-  }
-  if (cur) chunks.push(cur);
-  return chunks;
-}
 
 export class Player {
   constructor({ book, content, settings, onPosition, onState }) {
@@ -33,6 +25,12 @@ export class Player {
     this.stopCurrent = null;
     this.chunkQueue = [];
     this.sleepAtChapterEnd = false; // 定时关闭：播完本章暂停
+    this.titleSpokenChapter = -1; // 已朗读过标题的章节（防重复）
+    this.pauseTimer = null;
+  }
+
+  clearPauseTimer() {
+    if (this.pauseTimer) { clearTimeout(this.pauseTimer); this.pauseTimer = null; }
   }
 
   position() { return { chapter: this.chapter, paragraph: this.paragraph }; }
@@ -81,23 +79,43 @@ export class Player {
       return;
     }
     this.emitPosition();
+    // 章节标题朗读：进入新章且从章首开始时，开关关闭（不跳过）才先读标题
+    if (this.paragraph === 0 && this.titleSpokenChapter !== this.chapter) {
+      this.titleSpokenChapter = this.chapter;
+      if (!this.settings.ttsSkipTitle && ch.title && ch.title !== '正文') {
+        this.chunkQueue = splitLongParagraph(ch.paragraphs[0] || '');
+        this.speakChunk(ch.title, true);
+        return;
+      }
+    }
     const chunks = splitLongParagraph(ch.paragraphs[this.paragraph]);
     this.chunkQueue = chunks.slice(1);
     this.speakChunk(chunks[0]);
   }
 
-  speakChunk(text) {
+  speakChunk(text, isTitle = false) {
     this.stopCurrent = speakParagraph(text, this.settings, {
       onDone: () => {
         if (!this.playing) return;
-        if (this.chunkQueue.length) this.speakChunk(this.chunkQueue.shift());
-        else { this.paragraph++; this.speakCurrent(); }
+        if (this.chunkQueue.length) { this.speakChunk(this.chunkQueue.shift()); return; }
+        if (isTitle) { this.speakCurrent(); return; }
+        // 段落间停顿（可调，默认 0）
+        const pauseMs = Number(this.settings.ttsParaPauseMs) || 0;
+        const advance = () => { this.paragraph++; this.speakCurrent(); };
+        if (pauseMs > 0) {
+          this.clearPauseTimer();
+          this.pauseTimer = setTimeout(() => {
+            this.pauseTimer = null;
+            if (this.playing) advance();
+          }, pauseMs);
+        } else advance();
       },
       onError: e => { this.playing = false; this.onState('error', e); },
     });
   }
 
   async pause() {
+    this.clearPauseTimer();
     this.playing = false;
     this.pausedOnce = true;
     this.onState('paused');
@@ -117,6 +135,8 @@ export class Player {
   async prev() { await this.jump(this.chapter, Math.max(0, this.paragraph - 1)); }
 
   async jump(chapter, paragraph) {
+    this.clearPauseTimer();
+    if (paragraph === 0) this.titleSpokenChapter = -1;
     this.pausedOnce = false;
     if (this.stopCurrent) await this.stopCurrent();
     this.chapter = chapter; this.paragraph = paragraph;
@@ -126,6 +146,7 @@ export class Player {
   }
 
   async stop() {
+    this.clearPauseTimer();
     this.playing = false;
     if (this.stopCurrent) await this.stopCurrent();
     this.persist();

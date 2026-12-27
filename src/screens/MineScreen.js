@@ -62,7 +62,7 @@ export default function MineScreen({ settings, onOpenStats, onOpenNotes, onOpenW
       </View>
 
       <View style={styles.card}>
-        <Entry label="知阅 AI" value="v0.4.0" onPress={onOpenSettings} last />
+        <Entry label="知阅 AI" value="v0.4.1" onPress={onOpenSettings} last />
       </View>
       <Text style={styles.hint}>
         未登录时书籍、进度与笔记只保存在本地；登录后同步到你自己的 Cloudflare 服务。

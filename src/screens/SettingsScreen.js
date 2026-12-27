@@ -4,7 +4,7 @@ import {
 } from 'react-native';
 import * as FileSystem from 'expo-file-system';
 import * as DocumentPicker from 'expo-document-picker';
-import { testVoiceConfig } from '../core/tts';
+import { testVoiceConfig, ttsCacheStats, clearTtsCache } from '../core/tts';
 import {
   PLATFORMS, voicesForPlatform, migrateTtsSettings, resolveActiveConfig,
   setActiveConfig, upsertConfig, removeConfig, setActiveVoice, defaultVoiceFor,
@@ -63,6 +63,7 @@ export default function SettingsScreen({ settings, onChange, onBack, onDataResto
   const migrated = migrateTtsSettings(settings);
   const activeConfig = resolveActiveConfig(migrated);
   const [cacheBytes, setCacheBytes] = useState(null);
+  const [ttsCache, setTtsCache] = useState(null);
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState('');
   const feedbackTimer = React.useRef(null);
@@ -132,7 +133,7 @@ export default function SettingsScreen({ settings, onChange, onBack, onDataResto
     } else onBack && onBack();
   };
 
-  useEffect(() => { cacheSize().then(setCacheBytes); }, []);
+  useEffect(() => { cacheSize().then(setCacheBytes); ttsCacheStats().then(setTtsCache); }, []);
 
   const doExport = async () => {
     setBusy(true);
@@ -218,11 +219,21 @@ export default function SettingsScreen({ settings, onChange, onBack, onDataResto
           <Chips value={migrated.ttsSpeed} onChange={v => set({ ttsSpeed: v })}
             options={[0.8, 1.0, 1.25, 1.5, 2.0, 2.5].map(n => ({ value: n, label: n + 'x' }))} />
         </Row>
-        <Row label="定时关闭" last>
+        <Row label="定时关闭">
           <Chips value={migrated.sleepTimer} onChange={v => set({ sleepTimer: v })}
             options={[{ value: 'off', label: '关闭' }, { value: '15', label: '15分' },
               { value: '30', label: '30分' }, { value: '60', label: '60分' },
               { value: 'chapter', label: '本章完' }]} />
+        </Row>
+        <Row label="跳过章节标题">
+          <Chips value={migrated.ttsSkipTitle !== false ? 'skip' : 'read'}
+            onChange={v => set({ ttsSkipTitle: v === 'skip' })}
+            options={[{ value: 'skip', label: '跳过' }, { value: 'read', label: '朗读标题' }]} />
+        </Row>
+        <Row label="段落间停顿" last>
+          <Chips value={migrated.ttsParaPauseMs || 0} onChange={v => set({ ttsParaPauseMs: v })}
+            options={[{ value: 0, label: '无' }, { value: 300, label: '0.3秒' },
+              { value: 600, label: '0.6秒' }, { value: 1000, label: '1秒' }]} />
         </Row>
         <View style={styles.configList}>
           <TouchableOpacity style={[styles.configItem, !activeConfig && styles.configItemOn]}
@@ -414,6 +425,17 @@ export default function SettingsScreen({ settings, onChange, onBack, onDataResto
         <Row label="从备份恢复">
           <TouchableOpacity onPress={doImport} disabled={busy}>
             <Text style={styles.actionBtn}>选择文件</Text>
+          </TouchableOpacity>
+        </Row>
+        <Row label={'语音离线缓存 ' + (ttsCache === null ? '计算中…'
+            : formatBytes(ttsCache.bytes) + '（' + ttsCache.files + ' 段）')}>
+          <TouchableOpacity onPress={async () => {
+            await clearTtsCache();
+            setTtsCache(await ttsCacheStats());
+            setCacheBytes(await cacheSize());
+            Alert.alert('已清理', '语音离线缓存已清除');
+          }}>
+            <Text style={styles.actionBtn}>清理语音缓存</Text>
           </TouchableOpacity>
         </Row>
         <Row label={'缓存占用 ' + (cacheBytes === null ? '计算中…' : formatBytes(cacheBytes))} last>

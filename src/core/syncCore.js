@@ -14,7 +14,7 @@
 const SETTINGS_SYNC_KEYS = [
   'fontSize', 'lineHeight', 'theme', 'fontFamily', 'paraSpacing', 'marginH',
   'fontWeight', 'bgCustom', 'textCustom', 'readMode', 'dailyGoalMin',
-  'shelfView', 'shelfSort', 'sleepTimer', 'ttsSpeed', 'ttsVoice',
+  'shelfView', 'shelfSort', 'sleepTimer', 'ttsSpeed', 'ttsVoice', 'ttsSkipTitle', 'ttsParaPauseMs',
 ];
 
 function settingsPayload(settings) {

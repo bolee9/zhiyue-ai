@@ -17,6 +17,7 @@ import { syncNow, scheduleSync } from './src/core/sync';
 import MiniPlayer from './src/components/MiniPlayer';
 import {
   loadSettings, saveSettings, DEFAULT_SETTINGS, loadBookContent, recordReadingSeconds,
+  updateBook,
 } from './src/core/store';
 import { Player } from './src/core/player';
 import { COLORS } from './src/theme';
@@ -107,8 +108,14 @@ export default function App() {
       if (!session || session.book.id !== book.id) {
         if (playerRef.current) await playerRef.current.stop();
         const content = await loadBookContent(book.id);
+        // 倍速按书记忆：本书有专属倍速则覆盖全局
+        const bookSettings = book.ttsSpeed
+          ? { ...settingsRef.current, ttsSpeed: book.ttsSpeed } : settingsRef.current;
+        if (book.ttsSpeed && book.ttsSpeed !== settingsRef.current.ttsSpeed) {
+          setSettings(bookSettings); saveSettings(bookSettings);
+        }
         const player = new Player({
-          book, content, settings: settingsRef.current,
+          book, content, settings: bookSettings,
           onPosition: pos => setPosition({ ...pos }),
           onState: (state, err) => {
             setPlaying(state === 'playing');
@@ -296,6 +303,13 @@ export default function App() {
           onPrev={() => playerRef.current?.prev()}
           onNext={() => playerRef.current?.next()}
           onSettingsChange={changeSettings}
+          onSpeedChange={speed => {
+            changeSettings({ ...settings, ttsSpeed: speed });
+            if (session) {
+              updateBook(session.book.id, { ttsSpeed: speed }).catch(() => {});
+              setSession(prev => prev ? { ...prev, book: { ...prev.book, ttsSpeed: speed } } : prev);
+            }
+          }}
         />
       )}
     </View>

@@ -4,6 +4,7 @@ import * as FileSystem from 'expo-file-system';
 import {
   AZURE_VOICES, resolveActiveConfig, buildTtsRequest, ttsCacheKey,
 } from './ttsConfig';
+import { chapterChunks } from './textChunks';
 
 /**
  * TTS 多平台：
@@ -115,3 +116,73 @@ export function speakParagraph(text, settings, { onDone, onError }) {
 
 export async function pauseCloud() { if (sound) await sound.pauseAsync(); }
 export async function resumeCloud() { if (sound) await sound.playAsync(); }
+
+/* ---------------- 听书离线缓存（整章） ---------------- */
+
+/** 某片段是否已缓存（按当前配置+语速） */
+export async function isChunkCached(text, settings) {
+  const config = resolveActiveConfig(settings);
+  if (!config) return false;
+  const uri = FileSystem.cacheDirectory + ttsCacheKey(config, text, settings.ttsSpeed);
+  const info = await FileSystem.getInfoAsync(uri);
+  return !!(info.exists && info.size > 0);
+}
+
+/** 本章缓存状态 {total, cached}（系统语音无需缓存，返回 system:true） */
+export async function chapterCacheStatus(chapter, settings) {
+  const config = resolveActiveConfig(settings);
+  const chunks = chapterChunks(chapter);
+  if (!config) return { system: true, total: chunks.length, cached: chunks.length };
+  let cached = 0;
+  for (const c of chunks) {
+    const uri = FileSystem.cacheDirectory + ttsCacheKey(config, c, settings.ttsSpeed);
+    const info = await FileSystem.getInfoAsync(uri);
+    if (info.exists && info.size > 0) cached++;
+  }
+  return { system: false, total: chunks.length, cached };
+}
+
+/**
+ * 一键缓存整章：逐片段合成（已缓存跳过），onProgress(done,total) 回报进度，
+ * cancelRef.current=true 可取消。断网后播放直接命中缓存。
+ */
+export async function cacheChapterAudio(chapter, settings, onProgress, cancelRef) {
+  const config = resolveActiveConfig(settings);
+  if (!config) throw new Error('系统语音本身离线可用，无需缓存；云端语音请先选择语音配置');
+  const chunks = chapterChunks(chapter);
+  let done = 0;
+  for (const c of chunks) {
+    if (cancelRef && cancelRef.current) return { cancelled: true, done, total: chunks.length };
+    await synthesizeWithConfig(c, config, settings.ttsSpeed);
+    done++;
+    if (onProgress) onProgress(done, chunks.length);
+  }
+  return { cancelled: false, done, total: chunks.length };
+}
+
+/** 语音缓存占用 {bytes, files}（仅 tts_*.mp3） */
+export async function ttsCacheStats() {
+  try {
+    const names = await FileSystem.readDirectoryAsync(FileSystem.cacheDirectory);
+    let bytes = 0, files = 0;
+    for (const n of names) {
+      if (!n.startsWith('tts_')) continue;
+      const info = await FileSystem.getInfoAsync(FileSystem.cacheDirectory + n);
+      if (info.exists && !info.isDirectory) { bytes += info.size || 0; files++; }
+    }
+    return { bytes, files };
+  } catch (e) { return { bytes: 0, files: 0 }; }
+}
+
+/** 只清理语音缓存（不动其他缓存） */
+export async function clearTtsCache() {
+  const names = await FileSystem.readDirectoryAsync(FileSystem.cacheDirectory);
+  let removed = 0;
+  for (const n of names) {
+    if (n.startsWith('tts_')) {
+      await FileSystem.deleteAsync(FileSystem.cacheDirectory + n, { idempotent: true });
+      removed++;
+    }
+  }
+  return removed;
+}

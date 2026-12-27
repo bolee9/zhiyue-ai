@@ -143,3 +143,75 @@ const ignored = applyCustomColors(night, { bgCustom: 'not-a-color', textCustom: 
 ok(ignored.bg === night.bg && ignored.text === night.text, '非法自定义色被忽略不崩溃');
 
 console.log('v035.test.js 全部通过（' + n + ' 项断言）');
+
+// ---------- 文字选区与划线偏移（微信读书式） ----------
+const {
+  HIGHLIGHT_COLORS, highlightColor, normalizeSelection, selectionText, expandSelection,
+  wrapLines, pointToOffset, rangeRects, highlightRange, hitTestRects,
+} = require('../src/core/selection');
+const selParas = [
+  '山重水复疑无路，柳暗花明又一村。箫鼓追随春社近，衣冠简朴古风存。',
+  '从今若许闲乘月，拄杖无时夜叩门。这是一个跨段落的测试段落，用来验证选区跨段。',
+  '第三段文字，继续验证划线还原位置准确，不因分页变化错位。',
+];
+const selMetrics = { fontSize: 19, linePx: 19 * 1.75, charsPerLine: 19, marginH: 22 };
+// 构造一页片段+frames（模拟渲染布局）
+const selPages = paginateChapter(selParas, {
+  charsPerLine: 19, linesPerPage: 20, firstPageLines: 20, paraGapLines: 14 / selMetrics.linePx,
+});
+const selItems = selPages[0].items;
+let fy = READER_LAYOUT.topPad;
+const selFrames = selItems.map(it => {
+  const h = wrapLines(it.text, 19).length * selMetrics.linePx;
+  const f = { x: 22, y: fy, w: 370, h };
+  fy += h + (it.last ? 14 : 0);
+  return f;
+});
+// 点 -> 偏移 -> 矩形 -> 矩形内点 往返一致
+for (const [para, offset] of [[0, 0], [0, 8], [0, 15], [1, 3], [1, 20], [2, 10]]) {
+  const range = { startPara: para, startOffset: offset, endPara: para, endOffset: offset + 4 };
+  const rects = rangeRects(selItems, selFrames, selMetrics, range);
+  ok(rects.length >= 1, '偏移 ' + para + ':' + offset + ' 生成高亮矩形');
+  const r = rects[0];
+  const back = pointToOffset(selItems, selFrames, selMetrics, r.x + 2, r.y + r.h / 2);
+  ok(back.para === para && Math.abs(back.offset - offset) <= 1,
+    '点->偏移往返 ' + para + ':' + offset + ' -> ' + back.para + ':' + back.offset);
+  ok(hitTestRects(rects, r.x + r.w / 2, r.y + r.h / 2), '矩形命中测试');
+  ok(!hitTestRects(rects, r.x + r.w / 2, r.y - 40), '矩形外不命中');
+}
+// 跨段选区文字与规范化（反向拖动）
+const cross = normalizeSelection({ para: 2, offset: 5 }, { para: 0, offset: 8 });
+ok(cross.startPara === 0 && cross.endPara === 2, '反向拖动规范化起止');
+ok(selectionText(selParas, cross).includes('\n'), '跨段选区文字含换行');
+ok(selectionText(selParas, { startPara: 0, startOffset: 8, endPara: 0, endOffset: 15 }) === '柳暗花明又一村',
+  '选区文字精确截取');
+// 长按初始选区扩展到标点
+const expanded = expandSelection(selParas, { para: 0, offset: 10 });
+ok(selectionText(selParas, expanded) === '柳暗花明又一村', '长按按分句扩展选区: ' + selectionText(selParas, expanded));
+// 划线还原：偏移定位与分页无关，改字号重分页后矩形仍对应同一文字
+const note = { kind: 'highlight', chapter: 0, paragraph: 0, startOffset: 8,
+  endParagraph: 1, endOffset: 6, color: 'blue', excerpt: 'x' };
+const noteRange = highlightRange(note, selParas);
+ok(selectionText(selParas, noteRange).startsWith('柳暗花明'), '划线偏移还原文字正确');
+for (const fs2 of [16, 24]) {
+  const m2 = { fontSize: fs2, linePx: fs2 * 1.75, charsPerLine: Math.floor(370 / fs2), marginH: 22 };
+  const pgs2 = paginateChapter(selParas, { charsPerLine: m2.charsPerLine, linesPerPage: 20,
+    firstPageLines: 20, paraGapLines: 14 / m2.linePx });
+  const items2 = pgs2[0].items;
+  let y2 = READER_LAYOUT.topPad;
+  const frames2 = items2.map(it => {
+    const h = wrapLines(it.text, m2.charsPerLine).length * m2.linePx;
+    const f = { x: 22, y: y2, w: 370, h }; y2 += h + (it.last ? 14 : 0); return f;
+  });
+  const rects2 = rangeRects(items2, frames2, m2, noteRange);
+  ok(rects2.length >= 2, '字号' + fs2 + ' 重分页后跨段划线矩形完整');
+  const back2 = pointToOffset(items2, frames2, m2, rects2[0].x + 2, rects2[0].y + rects2[0].h / 2);
+  ok(back2.para === 0 && Math.abs(back2.offset - 8) <= 1, '字号' + fs2 + ' 还原偏移不漂移');
+}
+// 旧版整段划线兼容 + 多色
+const legacy = highlightRange({ kind: 'highlight', paragraph: 2 }, selParas);
+ok(legacy.startOffset === 0 && legacy.endOffset === selParas[2].length, '旧整段划线按整段还原');
+ok(HIGHLIGHT_COLORS.length >= 5 && highlightColor('blue').dot !== highlightColor('gold').dot,
+  '划线多色可选');
+ok(highlightColor(undefined).key === 'gold', '旧划线无颜色默认金色');
+console.log('v035 选区部分通过，累计 ' + n + ' 项断言');

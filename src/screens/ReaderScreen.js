@@ -8,8 +8,12 @@ import {
   classifyPageGesture, READER_LAYOUT, pageCapacity,
 } from '../core/pagination';
 import { normalizeHex, contrastRatio } from '../core/colors';
+import {
+  HIGHLIGHT_COLORS, highlightColor, normalizeSelection, rangeStart, rangeEnd,
+  selectionText, expandSelection, pointToOffset, rangeRects, highlightRange, hitTestRects,
+} from '../core/selection';
 import { Clipboard } from 'react-native';
-import { saveProgress, updateBook, addNote, deleteNote } from '../core/store';
+import { saveProgress, updateBook, addNote, deleteNote, updateNote } from '../core/store';
 import {
   THEMES, formatChars, resolveTheme, FONT_OPTIONS, BG_PRESETS, TEXT_PRESETS, fontFamilyOf,
 } from '../theme';
@@ -66,7 +70,17 @@ export default function ReaderScreen({
   }, [panel]);
   const pageAnim = useRef(new Animated.Value(0)).current;
   const barAnim = useRef(new Animated.Value(1)).current; // 工具栏滑入滑出
-  const itemFramesRef = useRef([]); // 分页模式各段落布局，用于长按定位段落
+  const itemFramesRef = useRef([]); // 分页模式各片段布局（与 frames state 同步）
+  const [frames, setFrames] = useState([]);
+  // 文字选区（微信读书式）：长按出现选区+双手柄，松手出菜单；点已划线出改色菜单
+  const [selection, setSelectionState] = useState(null);
+  const selectionRef = useRef(null);
+  const setSelection = range => { selectionRef.current = range; setSelectionState(range); };
+  const [selMenu, setSelMenu] = useState(null); // selection | highlight
+  const [activeNoteId, setActiveNoteId] = useState(null);
+  const selectingRef = useRef(false); // 长按拖选进行中
+  const anchorRef = useRef(null);    // 长按落点（拖选锚点）
+  const clearSelection = () => { setSelection(null); setSelMenu(null); setActiveNoteId(null); };
   const viewableRef = useRef([]); // 滚动模式可见段落
   const longPressTimerRef = useRef(null);
   useEffect(() => {
@@ -101,6 +115,33 @@ export default function ReaderScreen({
     // setPage 为 ref 同步的稳定包装，不入依赖
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pages, paragraph, chapter, readMode]);
+
+  // 选区几何 metrics（与分页同一宽度模型）+ 当前页片段/划线
+  const selMetrics = useMemo(() => {
+    const marginH = settings.marginH ?? READER_LAYOUT.marginH;
+    const charFactor = settings.fontFamily === 'serif' ? 1.0 : 0.99;
+    return {
+      fontSize: settings.fontSize,
+      linePx: settings.fontSize * settings.lineHeight,
+      charsPerLine: Math.max(8, Math.floor((layout.w - marginH * 2) / (settings.fontSize * charFactor))),
+      marginH,
+    };
+  }, [layout.w, settings.fontSize, settings.lineHeight, settings.marginH, settings.fontFamily]);
+  const pageItems = pages[page]?.items || [];
+  const chapterHighlights = useMemo(
+    () => (book.notes || []).filter(n => n.kind === 'highlight' && n.chapter === chapter),
+    [book.notes, chapter]);
+  const highlightRects = useMemo(() => chapterHighlights.map(note => ({
+    note,
+    rects: rangeRects(pageItems, frames, selMetrics, highlightRange(note, ch.paragraphs)),
+  })), [chapterHighlights, pageItems, frames, selMetrics, ch]);
+  const selectionRects = useMemo(
+    () => (selection ? rangeRects(pageItems, frames, selMetrics, selection) : []),
+    [selection, pageItems, frames, selMetrics]);
+  // 手势回调里用的最新值 refs
+  const selCtxRef = useRef({});
+  selCtxRef.current = { pageItems, frames, selMetrics, paragraphs: ch.paragraphs, highlightRects };
+  useEffect(() => { clearSelection(); }, [chapter]); // 切章清选区
 
   const chapterChars = useMemo(
     () => content.chapters.map(c => c.paragraphs.reduce((n, p) => n + p.length, 0)),
@@ -150,6 +191,7 @@ export default function ReaderScreen({
     Animated.timing(pageAnim, { toValue: 0, duration: 180, useNativeDriver: true }).start();
   };
   const turnPage = dir => {
+    clearSelection();
     // 用 pageRef 取最新页码：一次手势翻一页，连续手势不依赖渲染时序
     const target = turnTarget(pageRef.current, dir, pages.length);
     if (target.kind === 'page') {
@@ -166,21 +208,27 @@ export default function ReaderScreen({
   const turnRef = useRef(turnPage);
   turnRef.current = turnPage;
 
-  // 手势统一判定（分页模式）：短按<300ms且位移小=点按（左/右翻页、中央40%呼出工具栏）；
-  // 横向滑动=翻页；长按450ms=段落菜单。段落 Text 不挂 onPress/onLongPress，
-  // 否则它会抢占 responder，父级收不到点按（旧版「点击不容易弹出设置」的根因）。
-  const paraAtY = y => {
-    const items = pages[pageRef.current]?.items || [];
-    const relY = y - READER_LAYOUT.topPad; // 扣除正文 paddingTop
-    for (let i = 0; i < items.length; i++) {
-      const f = itemFramesRef.current[i];
-      if (f && relY >= f.y && relY <= f.y + f.h) return items[i].para;
-    }
-    return paragraph;
-  };
-  const paraAtYRef = useRef(paraAtY);
-  paraAtYRef.current = paraAtY;
+  // 手势统一判定（分页模式）：短按=点按（左/右翻页、中央呼出工具栏、点已划线出菜单）；
+  // 横向滑动=翻页；长按450ms=进入文字选区（微信读书式，拖动调整、松手出菜单）。
+  // 段落 Text 不挂 onPress/onLongPress，否则抢占 responder（旧版点按不灵根因之一）。
+  // 旧划线根因：只有整段划线、无选区/手柄/偏移，excerpt 截断且整段底纹，还原必然不准。
   const menuRef = useRef(null);
+  const startSelectionAt = (x, y) => {
+    const ctx = selCtxRef.current;
+    const pos = pointToOffset(ctx.pageItems, ctx.frames, ctx.selMetrics, x, y);
+    anchorRef.current = pos;
+    selectingRef.current = true;
+    setActiveNoteId(null);
+    setSelMenu(null);
+    setSelection(expandSelection(ctx.paragraphs, pos));
+  };
+  const dragSelectionTo = (x, y) => {
+    const ctx = selCtxRef.current;
+    const pos = pointToOffset(ctx.pageItems, ctx.frames, ctx.selMetrics, x, y);
+    if (anchorRef.current) setSelection(normalizeSelection(anchorRef.current, pos));
+  };
+  const selGestureRef = useRef({});
+  selGestureRef.current = { startSelectionAt, dragSelectionTo };
 
   const panResponder = useMemo(() => PanResponder.create({
     onStartShouldSetPanResponder: () => true,
@@ -189,10 +237,14 @@ export default function ReaderScreen({
       if (longPressTimerRef.current) clearTimeout(longPressTimerRef.current);
       longPressTimerRef.current = setTimeout(() => {
         longPressTimerRef.current = null;
-        if (menuRef.current) menuRef.current(paraAtYRef.current(g.y0));
+        selGestureRef.current.startSelectionAt(g.x0, g.y0);
       }, 450);
     },
     onPanResponderMove: (_, g) => {
+      if (selectingRef.current) {
+        selGestureRef.current.dragSelectionTo(g.moveX, g.moveY);
+        return;
+      }
       if (Math.abs(g.dx) > 12 || Math.abs(g.dy) > 12) {
         if (longPressTimerRef.current) { clearTimeout(longPressTimerRef.current); longPressTimerRef.current = null; }
       }
@@ -203,10 +255,29 @@ export default function ReaderScreen({
     onPanResponderRelease: (_, g) => {
       const wasLong = !longPressTimerRef.current;
       if (longPressTimerRef.current) { clearTimeout(longPressTimerRef.current); longPressTimerRef.current = null; }
-      // 点按与滑动统一分类，一次手势至多翻一页
+      if (selectingRef.current) {
+        // 长按拖选松手：弹出选区菜单（划线多色/笔记/复制/AI解释）
+        selectingRef.current = false;
+        setSelMenu('selection');
+        Animated.timing(pageAnim, { toValue: 0, duration: 160, useNativeDriver: true }).start();
+        return;
+      }
       const action = classifyPageGesture({
         dx: g.dx, dy: g.dy, vx: g.vx, x0: g.x0, width: SCREEN_W, wasLong,
       });
+      const isTap = Math.abs(g.dx) < 12 && Math.abs(g.dy) < 12 && !wasLong;
+      if (isTap) {
+        // 点已划线：优先出划线菜单（改色/删/复制/笔记），不翻页
+        const hit = selCtxRef.current.highlightRects
+          .find(h => hitTestRects(h.rects, g.x0, g.y0));
+        if (hit) {
+          setActiveNoteId(hit.note.id);
+          setSelection(highlightRange(hit.note, selCtxRef.current.paragraphs));
+          setSelMenu('highlight');
+          return;
+        }
+        if (selectionRef.current) { clearSelection(); return; } // 点空白取消选区
+      }
       if (action === 'next') turnRef.current(1);
       else if (action === 'prev') turnRef.current(-1);
       else if (action === 'bars') setShowBars(v => !v);
@@ -214,6 +285,7 @@ export default function ReaderScreen({
     },
     onPanResponderTerminate: () => {
       if (longPressTimerRef.current) { clearTimeout(longPressTimerRef.current); longPressTimerRef.current = null; }
+      if (selectingRef.current) { selectingRef.current = false; setSelMenu('selection'); }
       Animated.timing(pageAnim, { toValue: 0, duration: 160, useNativeDriver: true }).start();
     },
   }), [pageAnim]);
@@ -303,6 +375,58 @@ export default function ReaderScreen({
     copyText(label, [item.excerpt, item.text].filter(Boolean).join('\n'));
   };
 
+  // ---- 选区/划线菜单动作（偏移定位持久化：章节+段落+起止偏移） ----
+  const activeNote = notes.find(n => n.id === activeNoteId) || null;
+  const createHighlight = async (colorKey, noteText = '') => {
+    const range = selectionRef.current;
+    if (!range) return;
+    const text = selectionText(ch.paragraphs, range);
+    const u = await addNote(book.id, {
+      kind: 'highlight', chapter,
+      paragraph: range.startPara, startOffset: range.startOffset,
+      endParagraph: range.endPara, endOffset: range.endOffset,
+      color: colorKey, excerpt: text.slice(0, 500), text: noteText,
+    });
+    if (u) onBookChange(u);
+    clearSelection();
+  };
+  const promptSelectionNote = () => {
+    const range = selectionRef.current;
+    if (!range) return;
+    Alert.prompt('写笔记', selectionText(ch.paragraphs, range).slice(0, 60), async noteText => {
+      if (noteText) await createHighlight('gold', noteText);
+    }, 'plain-text');
+  };
+  const recolorHighlight = async colorKey => {
+    if (!activeNote) return;
+    const u = await updateNote(book.id, activeNote.id, { color: colorKey });
+    if (u) onBookChange(u);
+  };
+  const promptHighlightNote = () => {
+    if (!activeNote) return;
+    Alert.prompt('笔记', (activeNote.excerpt || '').slice(0, 60), async noteText => {
+      const u = await updateNote(book.id, activeNote.id, { text: noteText || '' });
+      if (u) onBookChange(u);
+    }, 'plain-text', activeNote.text || '');
+  };
+  const deleteHighlight = async () => {
+    if (!activeNote) return;
+    const u = await deleteNote(book.id, activeNote.id);
+    if (u) onBookChange(u);
+    clearSelection();
+  };
+  // 手柄拖动：which='start'|'end'，拖动精确调整起止字（跨行跨段）
+  const dragHandle = (which, x, y) => {
+    const range = selectionRef.current;
+    if (!range) return;
+    const ctx = selCtxRef.current;
+    const pos = pointToOffset(ctx.pageItems, ctx.frames, ctx.selMetrics, x, y);
+    const other = which === 'start' ? rangeEnd(range) : rangeStart(range);
+    setSelection(normalizeSelection(pos, other));
+  };
+  const dragHandleRef = useRef(dragHandle);
+  dragHandleRef.current = dragHandle;
+
   const paragraphMenu = (index, text) => {
     const existing = notes.find(n => n.kind === 'highlight' && n.chapter === chapter && n.paragraph === index);
     const noteEntry = [...notes].reverse()
@@ -313,7 +437,8 @@ export default function ReaderScreen({
             const u = await deleteNote(book.id, existing.id); if (u) onBookChange(u); } }
         : { text: '划线标记', onPress: async () => {
             const u = await addNote(book.id, { kind: 'highlight', chapter, paragraph: index,
-              excerpt: text.slice(0, 120), text: '' }); if (u) onBookChange(u); } },
+              startOffset: 0, endParagraph: index, endOffset: text.length, color: 'gold',
+              excerpt: text.slice(0, 500), text: '' }); if (u) onBookChange(u); } },
       { text: '写笔记', onPress: () => {
           Alert.prompt('写笔记', text.slice(0, 60), async noteText => {
             if (!noteText) return;
@@ -361,7 +486,7 @@ export default function ReaderScreen({
     fontFamily: fontFamilyOf(settings),
     fontWeight: settings.fontWeight || '400',
     marginBottom: settings.paraSpacing ?? READER_LAYOUT.defaultParaSpacing,
-    backgroundColor: highlightedParas.has(index) ? 'rgba(196,154,76,0.35)' : 'transparent',
+    backgroundColor: readMode === 'scroll' && highlightedParas.has(index) ? 'rgba(196,154,76,0.35)' : 'transparent',
   }];
 
   // 颜色自定义：草稿即时预览，保存才落盘生效；非法十六进制不保存并提示
@@ -407,14 +532,50 @@ export default function ReaderScreen({
               <Text style={[styles.chapterTitle, { color: theme.text, marginBottom: 16 }]}
                 numberOfLines={2}>{ch.title}</Text>
             )}
-            {(pages[page]?.items || []).map((it, i) => (
-              <Text key={i}
-                onLayout={e => { itemFramesRef.current[i] = e.nativeEvent.layout; }}
+            {pageItems.map((it, i) => (
+              <Text key={page + '-' + i + '-' + it.para + '-' + it.start}
+                onLayout={e => {
+                  const f = e.nativeEvent.layout;
+                  const prev = itemFramesRef.current[i];
+                  if (!prev || Math.abs(prev.y - f.y) > 0.5 || Math.abs(prev.h - f.h) > 0.5) {
+                    const next = [...itemFramesRef.current];
+                    next[i] = f;
+                    itemFramesRef.current = next;
+                    setFrames(next);
+                  }
+                }}
                 style={[...paraTextStyle(it.para),
                   { marginBottom: it.last ? (settings.paraSpacing ?? READER_LAYOUT.defaultParaSpacing) : 0 }]}>
                 {it.text}
               </Text>
             ))}
+            {/* 已划线底纹（按偏移矩形渲染，跨页各显示本页部分） */}
+            {highlightRects.flatMap(h => h.rects.map((r, ri) => (
+              <View key={h.note.id + '-' + ri} pointerEvents="none"
+                style={[styles.hlRect, { left: r.x, top: r.y, width: r.w, height: r.h,
+                  backgroundColor: highlightColor(h.note.color).bg,
+                  borderBottomColor: highlightColor(h.note.color).dot }]} />
+            )))}
+            {/* 当前选区高亮 + 双手柄 */}
+            {selectionRects.map((r, ri) => (
+              <View key={'sel-' + ri} pointerEvents="none"
+                style={[styles.selRect, { left: r.x, top: r.y, width: r.w, height: r.h }]} />
+            ))}
+            {selection && selectionRects.length > 0 && selMenu !== 'highlight' && (
+              <>
+                <SelectionHandle x={selectionRects[0].x} y={selectionRects[0].y}
+                  color={theme.accent}
+                  onDrag={(x, y) => dragHandleRef.current('start', x, y)}
+                  onRelease={() => setSelMenu('selection')} />
+                <SelectionHandle
+                  x={selectionRects[selectionRects.length - 1].x + selectionRects[selectionRects.length - 1].w}
+                  y={selectionRects[selectionRects.length - 1].y +
+                     selectionRects[selectionRects.length - 1].h}
+                  color={theme.accent}
+                  onDrag={(x, y) => dragHandleRef.current('end', x, y)}
+                  onRelease={() => setSelMenu('selection')} />
+              </>
+            )}
           </Animated.View>
           <View style={[styles.pageFooter,
             { left: settings.marginH ?? READER_LAYOUT.marginH,
@@ -485,6 +646,47 @@ export default function ReaderScreen({
         />
       </View>
       )}
+
+          {/* 选区/划线菜单（松手或点已划线弹出） */}
+          {readMode === 'page' && selMenu && selection && (
+            <View style={[styles.selMenu, { backgroundColor: theme.bar, borderColor: theme.line }]}>
+              <View style={styles.selMenuRow}>
+                {HIGHLIGHT_COLORS.map(c => (
+                  <TouchableOpacity key={c.key} hitSlop={6}
+                    onPress={() => selMenu === 'highlight' ? recolorHighlight(c.key) : createHighlight(c.key)}
+                    style={[styles.hlDot, { backgroundColor: c.dot },
+                      selMenu === 'highlight' && activeNote?.color === c.key && styles.hlDotOn]} />
+                ))}
+                <Text style={[styles.selMenuHint, { color: theme.sub }]}>
+                  {selMenu === 'highlight' ? '改色' : '划线'}
+                </Text>
+              </View>
+              {!!(selMenu === 'highlight' && activeNote?.text) && (
+                <Text style={[styles.selMenuNote, { color: theme.text }]} numberOfLines={3}>
+                  笔记：{activeNote.text}
+                </Text>
+              )}
+              <View style={styles.selMenuRow}>
+                {selMenu === 'selection' ? (
+                  <>
+                    <SelMenuBtn label="笔记" theme={theme} onPress={promptSelectionNote} />
+                    <SelMenuBtn label="复制" theme={theme}
+                      onPress={() => { copyText('选中文字', selectionText(ch.paragraphs, selection)); clearSelection(); }} />
+                    <SelMenuBtn label="AI解释" theme={theme}
+                      onPress={() => { const t = selectionText(ch.paragraphs, selection); clearSelection(); onAiExplain && onAiExplain(t); }} />
+                  </>
+                ) : (
+                  <>
+                    <SelMenuBtn label={activeNote?.text ? '看/改笔记' : '写笔记'} theme={theme} onPress={promptHighlightNote} />
+                    <SelMenuBtn label="复制" theme={theme}
+                      onPress={() => copyText('划线内容', activeNote?.excerpt || selectionText(ch.paragraphs, selection))} />
+                    <SelMenuBtn label="删划线" theme={theme} danger onPress={deleteHighlight} />
+                  </>
+                )}
+                <SelMenuBtn label="关闭" theme={theme} onPress={clearSelection} />
+              </View>
+            </View>
+          )}
 
       {/* 顶部页眉（微信读书式）：章节标题左、书名右，小字不挤占正文；工具栏弹出时被其覆盖 */}
       <View pointerEvents="none" style={[styles.pageHeader,
@@ -885,6 +1087,35 @@ export default function ReaderScreen({
   );
 }
 
+/** 选区手柄：圆点+竖线，可拖动精确调整起止字；拒绝父级手势抢占 */
+function SelectionHandle({ x, y, color, onDrag, onRelease }) {
+  const cbRef = useRef({});
+  cbRef.current = { onDrag, onRelease };
+  const responder = useMemo(() => PanResponder.create({
+    onStartShouldSetPanResponder: () => true,
+    onMoveShouldSetPanResponder: () => true,
+    onPanResponderTerminationRequest: () => false,
+    onPanResponderMove: (_, g) => cbRef.current.onDrag(g.moveX, g.moveY),
+    onPanResponderRelease: () => cbRef.current.onRelease(),
+    onPanResponderTerminate: () => cbRef.current.onRelease(),
+  }), []);
+  return (
+    <View {...responder.panHandlers} hitSlop={14}
+      style={[styles.selHandle, { left: x - 11, top: y - 11 }]}>
+      <View style={[styles.selHandleDot, { backgroundColor: color }]} />
+    </View>
+  );
+}
+
+function SelMenuBtn({ label, theme, onPress, danger }) {
+  return (
+    <TouchableOpacity onPress={onPress} hitSlop={6} style={styles.selMenuBtn}>
+      <Text style={{ color: danger ? '#B3402E' : theme.accent, fontSize: 15, lineHeight: 21,
+        fontWeight: '600' }}>{label}</Text>
+    </TouchableOpacity>
+  );
+}
+
 function BarAction({ icon, label, theme, onPress }) {
   return (
     <TouchableOpacity onPress={onPress} hitSlop={8} style={styles.barAction}>
@@ -1002,4 +1233,19 @@ const styles = StyleSheet.create({
   colorSaveBtnDirty: { shadowColor: '#C49A4C', shadowOpacity: 0.55, shadowRadius: 8,
                         shadowOffset: { width: 0, height: 2 }, elevation: 3 },
   colorSaveText: { color: '#fff', fontSize: 15, lineHeight: 21, fontWeight: '700' },
+  hlRect: { position: 'absolute', borderBottomWidth: 2, borderRadius: 2 },
+  selRect: { position: 'absolute', backgroundColor: 'rgba(26,60,52,0.22)', borderRadius: 2 },
+  selHandle: { position: 'absolute', width: 22, height: 22, alignItems: 'center',
+               justifyContent: 'center', zIndex: 5 },
+  selHandleDot: { width: 14, height: 14, borderRadius: 7, borderWidth: 2, borderColor: '#fff' },
+  selMenu: { position: 'absolute', left: 22, right: 22, bottom: 86, borderWidth: 0.5,
+             borderRadius: 16, paddingHorizontal: 18, paddingVertical: 14,
+             shadowColor: '#000', shadowOpacity: 0.14, shadowRadius: 12,
+             shadowOffset: { width: 0, height: 4 }, elevation: 6, zIndex: 10 },
+  selMenuRow: { flexDirection: 'row', alignItems: 'center', gap: 14, flexWrap: 'wrap' },
+  selMenuHint: { fontSize: 13, lineHeight: 18 },
+  selMenuNote: { fontSize: 14, lineHeight: 21, marginTop: 10 },
+  selMenuBtn: { paddingVertical: 8, paddingHorizontal: 4, marginTop: 6 },
+  hlDot: { width: 26, height: 26, borderRadius: 13 },
+  hlDotOn: { borderWidth: 2.5, borderColor: '#26221C' },
 });

@@ -135,6 +135,15 @@ export async function addNote(bookId, note) {
   return updateBook(bookId, { notes });
 }
 
+/** 更新一条笔记/划线（如改色、补笔记），patch 合并 */
+export async function updateNote(bookId, noteId, patch) {
+  const books = await listBooks();
+  const book = books.find(b => b.id === bookId);
+  if (!book) return null;
+  const notes = (book.notes || []).map(n => (n.id === noteId ? { ...n, ...patch } : n));
+  return updateBook(bookId, { notes });
+}
+
 export async function deleteNote(bookId, noteId) {
   const books = await listBooks();
   const book = books.find(b => b.id === bookId);

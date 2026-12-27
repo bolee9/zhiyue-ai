@@ -10,7 +10,53 @@
  * / OPDS 自定义。未来接入获授权服务时在此新增来源实现即可，UI 不用改。
  * 不实现绕过授权限制的下载：无开放全文的条目标注「无开放下载」并给官方页面入口。
  */
-const { gutendexUrl, normalizeGutenbergBook, parseOpds } = require('./discover');
+const {
+  gutendexUrl, normalizeGutenbergBook, parseOpds,
+  parseOpenSearchTemplate, opdsSearchUrl, knownOpdsSearchTemplate,
+} = require('./discover');
+
+/**
+ * 解析 OPDS 目录的搜索模板（真实请求）：
+ * feed 已解析时传 parsedFeed 可省一次请求。顺序：
+ * 1) feed 的 rel="search" 若本身带 {searchTerms} 直接用；
+ * 2) 若指向 OpenSearch 描述文档，抓取并解析 Url template；
+ * 3) 描述文档不可用时用已知域名回退模板（Gutenberg osd 实测 404）。
+ * 返回模板字符串；该源不支持搜索时返回 ''。
+ */
+async function fetchOpdsSearchTemplate(catalogUrl, headers, parsedFeed) {
+  let feed = parsedFeed;
+  if (!feed) {
+    const res = await fetch(catalogUrl, { headers });
+    if (!res.ok) throw new Error('书源服务返回 ' + res.status);
+    feed = parseOpds(await res.text(), catalogUrl);
+  }
+  const link = feed.searchLink;
+  if (link && link.href.includes('{searchTerms}')) return link.href;
+  if (link) {
+    try {
+      const res = await fetch(link.href, { headers });
+      if (res.ok) {
+        const template = parseOpenSearchTemplate(await res.text());
+        if (template) return template;
+      }
+    } catch (e) { /* 描述文档不可达，走回退 */ }
+  }
+  return knownOpdsSearchTemplate(catalogUrl) || knownOpdsSearchTemplate(link && link.href);
+}
+
+/** 用搜索模板真实搜索 OPDS 源，返回归一化条目；不支持搜索时抛 OPDS_NO_SEARCH */
+async function searchOpdsSource(catalogUrl, query, headers, parsedFeed) {
+  const template = await fetchOpdsSearchTemplate(catalogUrl, headers, parsedFeed);
+  if (!template) {
+    const err = new Error('该源不支持搜索，仅浏览目录');
+    err.code = 'OPDS_NO_SEARCH';
+    throw err;
+  }
+  const url = opdsSearchUrl(template, query);
+  const res = await fetch(url, { headers });
+  if (!res.ok) throw new Error('书源服务返回 ' + res.status);
+  return parseOpds(await res.text(), url).entries;
+}
 
 const SOURCE_DEFS = [
   { key: 'gutenberg', name: '公版书库', type: 'Gutendex API', formats: 'EPUB/TXT',
@@ -541,6 +587,8 @@ function toggleWishlist(list, item) {
 module.exports = {
   SOURCE_DEFS, DISCOVER_CATEGORIES, PRESET_OPDS,
   gutendexUrl, parseOpds,
+  parseOpenSearchTemplate, opdsSearchUrl, knownOpdsSearchTemplate,
+  fetchOpdsSearchTemplate, searchOpdsSource,
   openLibraryUrl, normalizeOpenLibraryDoc, pickIaDownload, iaMetadataUrl,
   normalizeGutenbergItem, normalizeOpdsEntry,
   wikisourceSearchUrl, WIKISOURCE_DEFAULT_QUERY, normalizeWikisourceHit,

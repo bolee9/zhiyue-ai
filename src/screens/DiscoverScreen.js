@@ -17,6 +17,7 @@ import {
   SOURCE_LABELS, availabilityOf, googleBooksUrl, normalizeGoogleBook,
   gutenbergOpdsSearchUrl, normalizeGutenbergOpdsEntry,
   parseRestResults, restSearchUrl, sortByPriority,
+  fetchOpdsSearchTemplate, searchOpdsSource, opdsSearchUrl,
 } from '../core/sources';
 
 const SOURCE_HINTS = {
@@ -50,6 +51,10 @@ export default function DiscoverScreen({ settings, onSettingsChange, onImported,
   const [downloadingId, setDownloadingId] = useState(null);
   const [opdsInput, setOpdsInput] = useState(settings.opdsUrl || '');
   const [opdsTitle, setOpdsTitle] = useState('');
+  const [opdsQuery, setOpdsQuery] = useState('');
+  // null=尚未检测, ''=该源不支持搜索, 字符串=搜索模板
+  const [opdsTemplate, setOpdsTemplate] = useState(null);
+  const [opdsCatalogUrl, setOpdsCatalogUrl] = useState('');
   const [webUrl, setWebUrl] = useState('');
   const [wishlist, setWishlist] = useState([]);
   const [history, setHistory] = useState([]);
@@ -134,9 +139,29 @@ export default function DiscoverScreen({ settings, onSettingsChange, onImported,
           summary: custom.url, download: null, iaIds: [], pageUrl: custom.url,
           downloadable: true, webImportUrl: custom.url, note: '网页正文导入' }];
       }
-      const res = await fetch(custom.url, { headers });
-      if (!res.ok) throw new Error('服务返回 ' + res.status);
-      return parseOpds(await res.text(), custom.url).entries.map(e => ({
+      let entries;
+      if (q && q.trim()) {
+        try {
+          entries = await searchOpdsSource(custom.url, q, headers);
+        } catch (e) {
+          if (e.code !== 'OPDS_NO_SEARCH') throw e;
+          // 该源不支持搜索：浏览目录并按书名/作者本地过滤（明确标注）
+          const res = await fetch(custom.url, { headers });
+          if (!res.ok) throw new Error('服务返回 ' + res.status);
+          const kw = q.trim().toLowerCase();
+          entries = parseOpds(await res.text(), custom.url).entries
+            .filter(e => (e.title + ' ' + e.author).toLowerCase().includes(kw));
+          return entries.map(e => ({
+            ...normalizeOpdsEntry(e), id: key + '-' + e.id, source: key, sourceName: custom.name,
+            note: '该源不支持搜索，仅浏览目录（本地过滤）',
+          }));
+        }
+      } else {
+        const res = await fetch(custom.url, { headers });
+        if (!res.ok) throw new Error('服务返回 ' + res.status);
+        entries = parseOpds(await res.text(), custom.url).entries;
+      }
+      return entries.map(e => ({
         ...normalizeOpdsEntry(e), id: key + '-' + e.id, source: key, sourceName: custom.name,
       }));
     }
@@ -215,12 +240,54 @@ export default function DiscoverScreen({ settings, onSettingsChange, onImported,
       if (!res.ok) throw new Error('书源服务返回 ' + res.status);
       const feed = parseOpds(await res.text(), target);
       setOpdsTitle(feed.title);
+      setOpdsCatalogUrl(target);
+      setOpdsTemplate(null);
       setResults(feed.entries.map(normalizeOpdsEntry));
+      // 异步解析 rel="search" 模板，决定是否显示搜索框
+      fetchOpdsSearchTemplate(target, undefined, feed)
+        .then(t => setOpdsTemplate(t || ''))
+        .catch(() => setOpdsTemplate(''));
       if (!feed.entries.length) setError('这个目录下没有书籍条目');
       if (target !== settings.opdsUrl) onSettingsChange({ ...settings, opdsUrl: target });
     } catch (e) {
       setResults([]);
       setError('拉取 OPDS 目录失败：' + e.message);
+    } finally { setLoading(false); }
+  };
+
+  /** OPDS 源内搜索：用目录 rel="search" 解析出的模板真实搜索 */
+  const searchOpds = async () => {
+    const q = opdsQuery.trim();
+    if (!q) { loadOpds(opdsCatalogUrl || opdsInput); return; }
+    if (opdsTemplate === '') {
+      Alert.alert('该源不支持搜索', '这个 OPDS 目录没有提供搜索接口，仅浏览目录。');
+      return;
+    }
+    setLoading(true); setError('');
+    try {
+      const catalog = opdsCatalogUrl || opdsInput.trim();
+      let template = opdsTemplate;
+      if (!template) template = await fetchOpdsSearchTemplate(catalog);
+      setOpdsTemplate(template || '');
+      if (!template) {
+        setError('该源不支持搜索，仅浏览目录');
+        return;
+      }
+      const url = opdsSearchUrl(template, q);
+      const res = await fetch(url);
+      if (!res.ok) throw new Error('书源服务返回 ' + res.status);
+      const feed = parseOpds(await res.text(), url);
+      setResults(feed.entries.map(e => {
+        const n = normalizeOpdsEntry(e);
+        // 搜索结果常为单书目录导航链接（如 Gutenberg），下载时再解析 epub
+        return n.navUrl && !n.download
+          ? { ...n, downloadable: true, note: '可下载（打开单书目录解析）' } : n;
+      }));
+      if (!feed.entries.length) setError('没有找到相关书籍，换个关键词试试');
+      recordHistory(q);
+    } catch (e) {
+      setResults([]);
+      setError('OPDS 搜索失败：' + e.message);
     } finally { setLoading(false); }
   };
 
@@ -327,7 +394,20 @@ export default function DiscoverScreen({ settings, onSettingsChange, onImported,
       return;
     }
     if (item.navUrl && !item.download) {
-      setOpdsInput(item.navUrl); loadOpds(item.navUrl); return;
+      // 先尝试把导航链接当单书目录解析下载文件；没有则作为子目录浏览
+      setDownloadingId(item.id);
+      try {
+        const res = await fetch(item.navUrl);
+        if (res.ok) {
+          const entry = parseOpds(await res.text(), item.navUrl).entries.find(e => e.download);
+          if (entry) {
+            await downloadAndImport({ ...item, download: entry.download, navUrl: '' });
+            return;
+          }
+        }
+      } catch (e) { /* 落到子目录浏览 */ }
+      finally { setDownloadingId(null); }
+      setSegment('opds'); setOpdsInput(item.navUrl); loadOpds(item.navUrl); return;
     }
     setDownloadingId(item.id);
     try {
@@ -443,7 +523,7 @@ export default function DiscoverScreen({ settings, onSettingsChange, onImported,
             <Text style={styles.coverPlaceholderText}>{(item.title || '书').slice(0, 1)}</Text>
           </View>
         )}
-        <View style={{ flex: 1, marginLeft: 14 }}>
+        <View style={{ flex: 1, minWidth: 0, marginLeft: 14 }}>
           <Text style={styles.itemTitle} numberOfLines={2}>{item.title}</Text>
           <Text style={styles.itemMeta} numberOfLines={2}>
             {[item.author, item.year,
@@ -457,7 +537,7 @@ export default function DiscoverScreen({ settings, onSettingsChange, onImported,
               {availabilityOf(item).label}
             </Text>
           </View>
-          {!!item.note && <Text style={styles.itemNote}>{item.note}</Text>}
+          {!!item.note && <Text style={styles.itemNote} numberOfLines={2}>{item.note}</Text>}
           <View style={styles.itemActions}>
             <TouchableOpacity onPress={() => toggleWish(item)} hitSlop={6}>
               <Text style={[styles.wishBtn, wished && styles.wishBtnOn]}>
@@ -530,7 +610,7 @@ export default function DiscoverScreen({ settings, onSettingsChange, onImported,
           {history.length > 0 && (
             <View style={styles.historyRow}>
               <Text style={styles.historyLabel}>搜索历史</Text>
-              <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ height: 38, flexGrow: 0, flexShrink: 0 }} contentContainerStyle={{ alignItems: 'center', paddingRight: 20 }}>
                 {history.map(h => (
                   <TouchableOpacity key={h} style={styles.historyChip}
                     onPress={() => { setQuery(h); search(h); }}>
@@ -544,7 +624,7 @@ export default function DiscoverScreen({ settings, onSettingsChange, onImported,
               </ScrollView>
             </View>
           )}
-          <Text style={styles.hint}>{SOURCE_HINTS[segment]}</Text>
+          <Text style={styles.hint} numberOfLines={1}>{SOURCE_HINTS[segment]}</Text>
         </>
       )}
 
@@ -567,7 +647,19 @@ export default function DiscoverScreen({ settings, onSettingsChange, onImported,
               </TouchableOpacity>
             ))}
           </ScrollView>
-          <Text style={styles.hint}>
+          {opdsTemplate === '' ? (
+            <Text style={styles.hint}>该源不支持搜索，仅浏览目录（点条目进入子目录）</Text>
+          ) : (
+            <View style={[styles.searchWrap, { marginTop: 10 }]}>
+              <TextInput style={styles.search} placeholder="在此 OPDS 源内搜索书名/作者"
+                placeholderTextColor={COLORS.faint} value={opdsQuery} onChangeText={setOpdsQuery}
+                returnKeyType="search" onSubmitEditing={searchOpds} />
+              <TouchableOpacity onPress={searchOpds}>
+                <Text style={styles.searchBtn}>搜索</Text>
+              </TouchableOpacity>
+            </View>
+          )}
+          <Text style={styles.hint} numberOfLines={1}>
             {opdsTitle ? '当前目录：' + opdsTitle : '预置 Gutenberg 公版目录，也可粘贴你自己的 OPDS 地址（会保存）'}
           </Text>
         </>
@@ -607,6 +699,7 @@ export default function DiscoverScreen({ settings, onSettingsChange, onImported,
         </View>
       ) : (
         <FlatList
+          style={{ flex: 1 }}
           data={shownResults}
           ListHeaderComponent={segment === 'all' && sourceErrors.length ? (
             <Text style={styles.sourceErrorText}>
@@ -648,7 +741,7 @@ const styles = StyleSheet.create({
   sourceErrorText: { fontSize: 12, lineHeight: 18, color: COLORS.gold, marginBottom: 12 },
   loadMoreBtn: { alignItems: 'center', paddingVertical: 14 },
   loadMoreText: { fontSize: 15, lineHeight: 21, color: COLORS.accent, fontWeight: '600' },
-  segmentRow: { marginTop: 16, flexGrow: 0 },
+  segmentRow: { marginTop: 14, height: 50, flexGrow: 0, flexShrink: 0 },
   chipRowContent: { paddingHorizontal: 20, paddingVertical: 3, alignItems: 'center' },
   segment: { paddingHorizontal: 16, paddingVertical: 9, borderRadius: 19, marginRight: 8, justifyContent: 'center',
              backgroundColor: '#EFE9DA' },
@@ -659,21 +752,21 @@ const styles = StyleSheet.create({
                 backgroundColor: '#EFE9DA', borderRadius: 12, paddingHorizontal: 14 },
   search: { flex: 1, paddingVertical: 12, fontSize: 15, color: COLORS.ink },
   searchBtn: { color: COLORS.accent, fontSize: 15, lineHeight: 21, fontWeight: '700', paddingLeft: 10, paddingVertical: 8 },
-  chipRow: { marginTop: 12, flexGrow: 0 },
+  chipRow: { marginTop: 10, height: 46, flexGrow: 0, flexShrink: 0 },
   chip: { paddingHorizontal: 13, paddingVertical: 8, borderRadius: 16, marginRight: 8, justifyContent: 'center',
           backgroundColor: '#FFFDF7', borderWidth: 0.5, borderColor: COLORS.line },
   chipText: { fontSize: 13, lineHeight: 19, color: COLORS.accent },
-  historyRow: { flexDirection: 'row', alignItems: 'center', paddingLeft: 20, marginTop: 10 },
+  historyRow: { flexDirection: 'row', alignItems: 'center', paddingLeft: 20, marginTop: 6, height: 38, flexShrink: 0 },
   historyLabel: { fontSize: 12, lineHeight: 17, color: COLORS.faint, marginRight: 8 },
   historyChip: { paddingHorizontal: 10, paddingVertical: 6, borderRadius: 13, marginRight: 6, justifyContent: 'center',
                  backgroundColor: '#EFE9DA' },
   historyText: { fontSize: 12, lineHeight: 17, color: COLORS.sub },
   hint: { fontSize: 12, lineHeight: 17, color: COLORS.faint, paddingHorizontal: 22, marginTop: 10 },
-  list: { paddingHorizontal: 20, paddingTop: 14, paddingBottom: 30 },
+  list: { paddingHorizontal: 20, paddingTop: 14, paddingBottom: 120 },
   item: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#FFFDF7',
           borderRadius: 14, borderWidth: 0.5, borderColor: COLORS.line,
           padding: 14, marginBottom: 12 },
-  cover: { width: 48, height: 68, borderRadius: 4, backgroundColor: '#EFE9DA' },
+  cover: { flexShrink: 0, width: 48, height: 68, borderRadius: 4, backgroundColor: '#EFE9DA' },
   coverPlaceholder: { alignItems: 'center', justifyContent: 'center', backgroundColor: COLORS.accentSoft },
   coverPlaceholderText: { fontSize: 20, lineHeight: 28, fontWeight: '700', color: COLORS.accent },
   itemTitle: { fontSize: 16, fontWeight: '600', color: COLORS.ink, lineHeight: 22 },
@@ -683,7 +776,7 @@ const styles = StyleSheet.create({
   wishBtn: { fontSize: 13, lineHeight: 19, color: COLORS.sub },
   wishBtnOn: { color: COLORS.danger, fontWeight: '600' },
   pageBtn: { fontSize: 13, lineHeight: 19, color: COLORS.accent },
-  dlBtn: { backgroundColor: COLORS.accent, borderRadius: 19, paddingHorizontal: 16,
+  dlBtn: { flexShrink: 0, backgroundColor: COLORS.accent, borderRadius: 19, paddingHorizontal: 16,
            paddingVertical: 10, justifyContent: 'center', marginLeft: 12, minWidth: 64, alignItems: 'center' },
   dlBtnOff: { backgroundColor: COLORS.faint },
   dlText: { color: '#fff', fontSize: 14, lineHeight: 20, fontWeight: '600' },

@@ -199,7 +199,7 @@ export default function BookshelfScreen({ settings, onSettingsChange, onOpen, on
       </View>
 
       <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.chipRow}
-        contentContainerStyle={{ paddingHorizontal: 20, paddingVertical: 3 }}>
+        contentContainerStyle={{ paddingHorizontal: 20, paddingVertical: 3, alignItems: 'center' }}>
         {STATUS_FILTERS.map(s => (
           <TouchableOpacity key={s.key} onPress={() => setStatus(s.key)}
             style={[styles.catChip, status === s.key && styles.catChipOn]}>
@@ -288,18 +288,18 @@ const styles = StyleSheet.create({
                 backgroundColor: '#EFE9DA', borderRadius: 12, paddingHorizontal: 12 },
   searchIcon: { fontSize: 17, lineHeight: 24, color: COLORS.faint, marginRight: 6 },
   search: { flex: 1, paddingVertical: 11, fontSize: 15, lineHeight: 21, color: COLORS.ink },
-  chipRow: { marginTop: 14, flexGrow: 0 },
+  chipRow: { marginTop: 12, height: 48, flexGrow: 0, flexShrink: 0 },
   catChip: { paddingHorizontal: 14, paddingVertical: 8, borderRadius: 16, marginRight: 8,
              backgroundColor: '#EFE9DA' },
   catChipOn: { backgroundColor: COLORS.accent },
   catText: { fontSize: 13, lineHeight: 18, color: COLORS.sub },
   catTextOn: { color: '#fff', fontWeight: '600' },
   chipDivider: { width: 1, height: 20, backgroundColor: COLORS.line, marginRight: 8, alignSelf: 'center' },
-  grid: { paddingHorizontal: 14, paddingTop: 18, paddingBottom: 30 },
+  grid: { paddingHorizontal: 14, paddingTop: 18, paddingBottom: 120 },
   cell: { width: '33.3%', paddingHorizontal: 7, marginBottom: 22 },
   bookTitle: { marginTop: 8, fontSize: 13, lineHeight: 18, color: COLORS.ink },
   progress: { fontSize: 11, lineHeight: 15, color: COLORS.faint, marginTop: 2 },
-  list: { paddingHorizontal: 20, paddingTop: 16, paddingBottom: 30 },
+  list: { paddingHorizontal: 20, paddingTop: 16, paddingBottom: 120 },
   listItem: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#FFFDF7',
               borderRadius: 14, borderWidth: 0.5, borderColor: COLORS.line,
               padding: 14, marginBottom: 12 },

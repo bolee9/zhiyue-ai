@@ -113,7 +113,7 @@ export default function AiScreen({ settings, book, content, position, pendingExp
       )}
 
       <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.quickRow}
-        contentContainerStyle={{ paddingHorizontal: 20, paddingVertical: 3 }}>
+        contentContainerStyle={{ paddingHorizontal: 20, paddingVertical: 3, alignItems: 'center' }}>
         {QUICK_ACTIONS.map(a => (
           <TouchableOpacity key={a.key} style={styles.quickChip} disabled={busy}
             onPress={() => {
@@ -187,11 +187,11 @@ const styles = StyleSheet.create({
                 borderWidth: 0.5, borderColor: '#E8C87E', padding: 16 },
   configTitle: { fontSize: 16, lineHeight: 22, fontWeight: '700', color: '#8A683C' },
   configHint: { fontSize: 13, lineHeight: 20, color: '#8A683C', marginTop: 6 },
-  quickRow: { marginTop: 16, flexGrow: 0 },
+  quickRow: { marginTop: 14, height: 50, flexGrow: 0, flexShrink: 0 },
   quickChip: { paddingHorizontal: 15, paddingVertical: 8, borderRadius: 17, marginRight: 8,
                backgroundColor: COLORS.accentSoft },
   quickText: { fontSize: 14, lineHeight: 20, color: COLORS.accent, fontWeight: '600' },
-  list: { paddingHorizontal: 20, paddingTop: 16, paddingBottom: 20 },
+  list: { paddingHorizontal: 20, paddingTop: 16, paddingBottom: 60 },
   emptyText: { fontSize: 14, lineHeight: 22, color: COLORS.faint, textAlign: 'center',
                marginTop: 50, paddingHorizontal: 20 },
   bubbleWrap: { alignItems: 'flex-start', marginBottom: 14 },

@@ -61,6 +61,16 @@ function resolveUrl(href, baseUrl) {
  */
 function parseOpds(xml, baseUrl) {
   const feedTitle = decodeEntities((/<title[^>]*>([^<]*)<\/title>/.exec(xml || '') || [])[1] || 'OPDS 书源');
+  // feed 级 link（entry 之外）：rel="search" 指向 OpenSearch 描述文档或直接的搜索模板
+  const feedHead = String(xml || '').split(/<entry[\s>]/i)[0];
+  let searchLink = null;
+  for (const m of feedHead.matchAll(/<link\s+[^>]*>/gi)) {
+    const rel = attr(m[0], 'rel');
+    if (rel === 'search' || rel.split(/\s+/).includes('search')) {
+      const href = resolveUrl(attr(m[0], 'href'), baseUrl);
+      if (href) searchLink = { href, type: attr(m[0], 'type') };
+    }
+  }
   const entries = [];
   const entryBlocks = String(xml || '').match(/<entry[\s>][\s\S]*?<\/entry>/gi) || [];
   for (const block of entryBlocks) {
@@ -86,7 +96,56 @@ function parseOpds(xml, baseUrl) {
     }
     entries.push({ id: 'opds-' + entries.length + '-' + title, title, author, summary, download, navUrl });
   }
-  return { title: feedTitle, entries };
+  return { title: feedTitle, entries, searchLink };
 }
 
-module.exports = { gutendexUrl, pickGutenbergFormat, normalizeGutenbergBook, parseOpds, resolveUrl };
+/**
+ * 解析 OpenSearch Description 文档，取可用的 Url template。
+ * 优先 type 含 atom/opds 的 Url（OPDS 搜索结果），其次任意带 {searchTerms} 的 Url。
+ * 返回模板字符串或 ''。
+ */
+function parseOpenSearchTemplate(xml) {
+  const urls = [];
+  for (const m of String(xml || '').matchAll(/<Url\s+[^>]*>/gi)) {
+    const template = attr(m[0], 'template');
+    if (template) urls.push({ template, type: attr(m[0], 'type') });
+  }
+  const withTerms = urls.filter(u => u.template.includes('{searchTerms}'));
+  const pick = withTerms.find(u => /atom|opds/i.test(u.type)) || withTerms[0];
+  return pick ? decodeEntities(pick.template) : '';
+}
+
+/**
+ * 把搜索词填入 OpenSearch 模板：{searchTerms} 必填替换；
+ * 其余 {xxx} / {xxx?} 可选参数（count/startPage/language 等）整体去掉，
+ * 并清理因此产生的空参数与多余分隔符。
+ */
+function opdsSearchUrl(template, query) {
+  if (!template || !template.includes('{searchTerms}')) return '';
+  let url = template.replace(/\{searchTerms\??\}/g, encodeURIComponent(String(query || '').trim()));
+  url = url.replace(/\{[^}]*\}/g, '');
+  let prev;
+  do { // 逐个清掉变空的参数（count=/lang= 等）
+    prev = url;
+    url = url.replace(/([?&])[^=&]*=(&|$)/g, (m, sep, tail) => (tail === '&' ? sep : ''));
+  } while (url !== prev);
+  url = url.replace(/\?&/, '?').replace(/[?&]$/, '');
+  return url;
+}
+
+/**
+ * 已知目录的搜索模板回退：Gutenberg 的 rel="search" 指向
+ * https://www.gutenberg.org/catalog/osd-books.xml，2026-12-27 实测该地址 404，
+ * 但其 OPDS 搜索端点 /ebooks/search.opds/?query= 实测可用，故对该域名回退到已知模板。
+ */
+function knownOpdsSearchTemplate(url) {
+  if (/^https?:\/\/(www\.)?gutenberg\.org\//i.test(String(url || ''))) {
+    return 'https://www.gutenberg.org/ebooks/search.opds/?query={searchTerms}';
+  }
+  return '';
+}
+
+module.exports = {
+  gutendexUrl, pickGutenbergFormat, normalizeGutenbergBook, parseOpds, resolveUrl,
+  parseOpenSearchTemplate, opdsSearchUrl, knownOpdsSearchTemplate,
+};

@@ -41,7 +41,7 @@ export default function StatsScreen({ settings, onSettingsChange, onBack, refres
   );
 
   return (
-    <ScrollView style={styles.root} contentContainerStyle={{ paddingBottom: 50 }}>
+    <ScrollView style={styles.root} contentContainerStyle={{ paddingBottom: 120 }}>
       <View style={styles.header}>
         <TouchableOpacity onPress={onBack} hitSlop={10}>
           <Text style={styles.back}>‹ 我的</Text>

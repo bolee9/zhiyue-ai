@@ -236,8 +236,8 @@ export default function SourcesScreen({ settings, onSettingsChange, onBack }) {
           <View style={styles.addCard}>
             <Text style={styles.addTitle}>{editingId ? '编辑书源' : '手动添加书源'}</Text>
             <ScrollView horizontal showsHorizontalScrollIndicator={false}
-              style={{ flexGrow: 0, marginBottom: 12 }}
-              contentContainerStyle={{ paddingVertical: 3 }}>
+              style={{ height: 48, flexGrow: 0, flexShrink: 0, marginBottom: 12 }}
+              contentContainerStyle={{ paddingVertical: 3, alignItems: 'center' }}>
               {KIND_OPTIONS.map(o => (
                 <TouchableOpacity key={o.key}
                   onPress={() => setForm(f => ({ ...f, kind: o.key }))}
@@ -289,7 +289,7 @@ const styles = StyleSheet.create({
   title: { fontSize: 22, lineHeight: 31, fontWeight: '700', color: COLORS.ink },
   hint: { fontSize: 12, lineHeight: 18, color: COLORS.faint, paddingHorizontal: 22, marginTop: 10 },
   topActions: { flexDirection: 'row', gap: 10, paddingHorizontal: 20, marginTop: 14, flexWrap: 'wrap' },
-  list: { paddingHorizontal: 20, paddingTop: 16, paddingBottom: 40 },
+  list: { paddingHorizontal: 20, paddingTop: 16, paddingBottom: 120 },
   card: { backgroundColor: '#FFFDF7', borderRadius: 14, borderWidth: 0.5,
           borderColor: COLORS.line, padding: 16, marginBottom: 12 },
   cardHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },

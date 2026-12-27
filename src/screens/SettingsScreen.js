@@ -102,7 +102,7 @@ export default function SettingsScreen({ settings, onChange, onBack, onDataResto
   };
 
   return (
-    <ScrollView style={styles.root} contentContainerStyle={{ paddingBottom: 50 }}>
+    <ScrollView style={styles.root} contentContainerStyle={{ paddingBottom: 120 }}>
       <View style={styles.header}>
         {onBack ? (
           <TouchableOpacity onPress={onBack} hitSlop={10}>
@@ -252,7 +252,7 @@ export default function SettingsScreen({ settings, onChange, onBack, onDataResto
 
       <Card title="关于">
         <Row label="知阅 AI" last>
-          <Text style={styles.version}>v0.3.1</Text>
+          <Text style={styles.version}>v0.3.2</Text>
         </Row>
       </Card>
       <Text style={styles.hint}>个人本地 AI 阅读器：书架、发现、沉浸阅读、AI 朗读与助手。</Text>

@@ -24,7 +24,7 @@ export default function ContinueScreen({ settings, onOpen, onListen, onGoShelf, 
   const goalRatio = goalSec ? Math.min(1, todaySec / goalSec) : 0;
 
   return (
-    <ScrollView style={styles.root} contentContainerStyle={{ paddingBottom: 40 }}>
+    <ScrollView style={styles.root} contentContainerStyle={{ paddingBottom: 120 }}>
       <Text style={styles.title}>阅读</Text>
 
       <View style={styles.goalCard}>

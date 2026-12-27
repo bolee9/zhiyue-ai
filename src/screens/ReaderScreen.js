@@ -29,6 +29,13 @@ export default function ReaderScreen({
   const [layout, setLayout] = useState({ w: SCREEN_W, h: SCREEN_H });
   const [page, setPage] = useState(0);
   const pageAnim = useRef(new Animated.Value(0)).current;
+  const barAnim = useRef(new Animated.Value(1)).current; // 工具栏滑入滑出
+  const itemFramesRef = useRef([]); // 分页模式各段落布局，用于长按定位段落
+  const viewableRef = useRef([]); // 滚动模式可见段落
+  const longPressTimerRef = useRef(null);
+  useEffect(() => {
+    Animated.timing(barAnim, { toValue: showBars ? 1 : 0, duration: 220, useNativeDriver: true }).start();
+  }, [showBars, barAnim]);
 
   const pages = useMemo(() => {
     const marginH = settings.marginH ?? 24;
@@ -110,15 +117,47 @@ export default function ReaderScreen({
   const turnRef = useRef(turnPage);
   turnRef.current = turnPage;
 
+  // 手势统一判定（分页模式）：短按<300ms且位移小=点按（左/右翻页、中央40%呼出工具栏）；
+  // 横向滑动=翻页；长按450ms=段落菜单。段落 Text 不挂 onPress/onLongPress，
+  // 否则它会抢占 responder，父级收不到点按（旧版「点击不容易弹出设置」的根因）。
+  const paraAtY = y => {
+    const items = pages[page]?.items || [];
+    const relY = y - 84; // 扣除正文 paddingTop
+    for (let i = 0; i < items.length; i++) {
+      const f = itemFramesRef.current[i];
+      if (f && relY >= f.y && relY <= f.y + f.h) return items[i].para;
+    }
+    return paragraph;
+  };
+  const paraAtYRef = useRef(paraAtY);
+  paraAtYRef.current = paraAtY;
+  const menuRef = useRef(null);
+
   const panResponder = useMemo(() => PanResponder.create({
     onStartShouldSetPanResponder: () => true,
-    onMoveShouldSetPanResponder: (_, g) => Math.abs(g.dx) > 14 && Math.abs(g.dx) > Math.abs(g.dy) * 1.4,
-    onPanResponderMove: (_, g) => pageAnim.setValue(Math.max(-90, Math.min(90, g.dx * 0.55))),
+    onMoveShouldSetPanResponder: () => true,
+    onPanResponderGrant: (_, g) => {
+      if (longPressTimerRef.current) clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = setTimeout(() => {
+        longPressTimerRef.current = null;
+        if (menuRef.current) menuRef.current(paraAtYRef.current(g.y0));
+      }, 450);
+    },
+    onPanResponderMove: (_, g) => {
+      if (Math.abs(g.dx) > 12 || Math.abs(g.dy) > 12) {
+        if (longPressTimerRef.current) { clearTimeout(longPressTimerRef.current); longPressTimerRef.current = null; }
+      }
+      if (Math.abs(g.dx) > Math.abs(g.dy)) {
+        pageAnim.setValue(Math.max(-90, Math.min(90, g.dx * 0.55)));
+      }
+    },
     onPanResponderRelease: (_, g) => {
+      const wasLong = !longPressTimerRef.current;
+      if (longPressTimerRef.current) { clearTimeout(longPressTimerRef.current); longPressTimerRef.current = null; }
       const quick = Math.abs(g.vx) > 0.35;
       if (g.dx < -46 || (quick && g.vx < 0 && g.dx < -14)) turnRef.current(1);
       else if (g.dx > 46 || (quick && g.vx > 0 && g.dx > 14)) turnRef.current(-1);
-      else if (Math.abs(g.dx) < 12 && Math.abs(g.dy) < 12) {
+      else if (!wasLong && Math.abs(g.dx) < 12 && Math.abs(g.dy) < 12) {
         const x = g.x0;
         if (x < SCREEN_W * 0.3) turnRef.current(-1);
         else if (x > SCREEN_W * 0.7) turnRef.current(1);
@@ -127,20 +166,43 @@ export default function ReaderScreen({
       Animated.timing(pageAnim, { toValue: 0, duration: 160, useNativeDriver: true }).start();
     },
     onPanResponderTerminate: () => {
+      if (longPressTimerRef.current) { clearTimeout(longPressTimerRef.current); longPressTimerRef.current = null; }
       Animated.timing(pageAnim, { toValue: 0, duration: 160, useNativeDriver: true }).start();
     },
   }), [pageAnim]);
 
-  // 点按区域：左 30% 上滚一屏，右 30% 下滚一屏，中央呼出/隐藏工具栏
+  // 滚动模式点按：短按<300ms、位移<12 才判定；中央40%呼出/隐藏工具栏，左右滚一屏；
+  // 长按450ms出段落菜单；滑动阅读时取消判定。段落 Text 不挂 onPress/onLongPress 防抢 responder。
   const onTouchStart = e => {
-    touchRef.current = { x: e.nativeEvent.pageX, y: e.nativeEvent.pageY, t: Date.now() };
+    const { pageX, pageY } = e.nativeEvent;
+    touchRef.current = { x: pageX, y: pageY, t: Date.now(), moved: false };
+    if (longPressTimerRef.current) clearTimeout(longPressTimerRef.current);
+    longPressTimerRef.current = setTimeout(() => {
+      longPressTimerRef.current = null;
+      const vis = viewableRef.current;
+      let para = paragraph;
+      if (vis.length) {
+        const idx = Math.min(vis.length - 1, Math.max(0, Math.floor((pageY / SCREEN_H) * vis.length)));
+        para = vis[idx];
+      }
+      if (menuRef.current) menuRef.current(para);
+    }, 450);
+  };
+  const onTouchMove = e => {
+    const s0 = touchRef.current;
+    if (!s0) return;
+    if (Math.abs(e.nativeEvent.pageX - s0.x) > 12 || Math.abs(e.nativeEvent.pageY - s0.y) > 12) {
+      s0.moved = true;
+      if (longPressTimerRef.current) { clearTimeout(longPressTimerRef.current); longPressTimerRef.current = null; }
+    }
   };
   const onTouchEnd = e => {
-    const s = touchRef.current;
-    if (!s) return;
-    const dx = Math.abs(e.nativeEvent.pageX - s.x);
-    const dy = Math.abs(e.nativeEvent.pageY - s.y);
-    if (dx > 12 || dy > 12 || Date.now() - s.t > 350) return; // 滑动手势不处理
+    const s0 = touchRef.current;
+    touchRef.current = null;
+    const wasLong = !longPressTimerRef.current;
+    if (longPressTimerRef.current) { clearTimeout(longPressTimerRef.current); longPressTimerRef.current = null; }
+    if (!s0 || s0.moved || wasLong) return;
+    if (Date.now() - s0.t > 300) return;
     const x = e.nativeEvent.pageX;
     if (x < SCREEN_W * 0.3) {
       listRef.current?.scrollToOffset({ offset: Math.max(0, offsetRef.current - SCREEN_H * 0.8), animated: true });
@@ -149,6 +211,10 @@ export default function ReaderScreen({
     } else {
       setShowBars(v => !v);
     }
+  };
+  const onTouchCancel = () => {
+    touchRef.current = null;
+    if (longPressTimerRef.current) { clearTimeout(longPressTimerRef.current); longPressTimerRef.current = null; }
   };
 
   const addBookmark = async () => {
@@ -200,6 +266,8 @@ export default function ReaderScreen({
     ]);
   };
 
+  menuRef.current = idx => paragraphMenu(idx, ch.paragraphs[idx] || '');
+
   const searchResults = useMemo(() => {
     const q = query.trim();
     if (q.length < 2) return [];
@@ -240,7 +308,7 @@ export default function ReaderScreen({
             )}
             {(pages[page]?.items || []).map((it, i) => (
               <Text key={i}
-                onLongPress={() => paragraphMenu(it.para, ch.paragraphs[it.para])}
+                onLayout={e => { itemFramesRef.current[i] = e.nativeEvent.layout; }}
                 style={[...paraTextStyle(it.para),
                   { marginBottom: it.first ? (settings.paraSpacing ?? 16) : 0 }]}>
                 {it.text}
@@ -257,7 +325,7 @@ export default function ReaderScreen({
           </View>
         </View>
       ) : (
-      <View style={{ flex: 1 }} onTouchStart={onTouchStart} onTouchEnd={onTouchEnd}>
+      <View style={{ flex: 1 }} onTouchStart={onTouchStart} onTouchMove={onTouchMove} onTouchEnd={onTouchEnd} onTouchCancel={onTouchCancel}>
         <FlatList
           key={'chapter-' + chapter}
           ref={listRef}
@@ -266,6 +334,10 @@ export default function ReaderScreen({
           contentContainerStyle={[styles.body, { paddingHorizontal: settings.marginH ?? 24 }]}
           onScroll={e => { if (Date.now() > programmaticRef.current) offsetRef.current = e.nativeEvent.contentOffset.y; }}
           scrollEventThrottle={64}
+          onViewableItemsChanged={({ viewableItems }) => {
+            viewableRef.current = viewableItems.map(v => v.index).filter(i => i != null);
+          }}
+          viewabilityConfig={{ itemVisiblePercentThreshold: 10 }}
           onScrollToIndexFailed={info => {
             // 未测量的段落先按估算高度跳近，再重试精确定位（无动画）
             listRef.current?.scrollToOffset({
@@ -295,8 +367,6 @@ export default function ReaderScreen({
           }
           renderItem={({ item, index }) => (
             <Text
-              onPress={() => jump(chapter, index)}
-              onLongPress={() => paragraphMenu(index, item)}
               style={[styles.para, {
                 color: theme.text,
                 fontSize: settings.fontSize,
@@ -314,9 +384,11 @@ export default function ReaderScreen({
       </View>
       )}
 
-      {showBars && (
-        <>
-          <View style={[styles.topBar, { backgroundColor: theme.bar, borderBottomColor: theme.line }]}>
+      <>
+          <Animated.View pointerEvents={showBars ? 'auto' : 'none'}
+            style={[styles.topBar, { backgroundColor: theme.bar + 'F2', borderBottomColor: theme.line,
+              opacity: barAnim,
+              transform: [{ translateY: barAnim.interpolate({ inputRange: [0, 1], outputRange: [-110, 0] }) }] }]}>
             <TouchableOpacity onPress={onBack} hitSlop={10}>
               <Text style={[styles.topBtn, { color: theme.accent }]}>‹ 书架</Text>
             </TouchableOpacity>
@@ -329,9 +401,12 @@ export default function ReaderScreen({
                 <Text style={[styles.topBtn, { color: theme.accent }]}>书签</Text>
               </TouchableOpacity>
             </View>
-          </View>
+          </Animated.View>
 
-          <View style={[styles.bottomBar, { backgroundColor: theme.bar, borderTopColor: theme.line }]}>
+          <Animated.View pointerEvents={showBars ? 'auto' : 'none'}
+            style={[styles.bottomBar, { backgroundColor: theme.bar + 'F2', borderTopColor: theme.line,
+              opacity: barAnim,
+              transform: [{ translateY: barAnim.interpolate({ inputRange: [0, 1], outputRange: [170, 0] }) }] }]}>
             <View style={styles.progressRow}>
               <TouchableOpacity onPress={prevChapter} disabled={chapter === 0}>
                 <Text style={{ color: chapter === 0 ? theme.sub : theme.accent, fontSize: 13 }}>上一章</Text>
@@ -350,17 +425,13 @@ export default function ReaderScreen({
               {ch.title} · {readMode === 'page' ? `第 ${page + 1}/${pages.length} 页` : `第 ${paragraph + 1}/${ch.paragraphs.length} 段`} · 全书 {percent}%
             </Text>
             <View style={styles.actionRow}>
-              <BarAction label="目录" theme={theme} onPress={() => setPanel('toc')} />
-              <BarAction label="书签" theme={theme} onPress={() => setPanel('bookmarks')} />
-              <BarAction label="笔记" theme={theme} onPress={() => setPanel('notes')} />
-              <BarAction label="设置" theme={theme} onPress={() => setPanel('settings')} />
-              <TouchableOpacity style={[styles.listenBtn, { backgroundColor: theme.accent }]} onPress={onListen}>
-                <Text style={styles.listenText}>{playing ? '▶ 听书中' : '▶ 听书'}</Text>
-              </TouchableOpacity>
+              <BarAction icon="☰" label="目录" theme={theme} onPress={() => setPanel('toc')} />
+              <BarAction icon="✎" label="笔记" theme={theme} onPress={() => setPanel('notes')} />
+              <BarAction icon="Aa" label="设置" theme={theme} onPress={() => setPanel('settings')} />
+              <BarAction icon="▶" label={playing ? '听书中' : '听书'} theme={theme} onPress={onListen} />
             </View>
-          </View>
-        </>
-      )}
+          </Animated.View>
+      </>
 
       {/* 目录 */}
       <Sheet visible={panel === 'toc'} theme={theme} title={`目录 · 共 ${content.chapters.length} 章`}
@@ -442,17 +513,36 @@ export default function ReaderScreen({
         )}
       </Sheet>
 
-      {/* 笔记与划线 */}
-      <Sheet visible={panel === 'notes'} theme={theme} title="笔记与划线" onClose={() => setPanel(null)}>
-        {notes.length === 0 ? (
+      {/* 笔记与划线（含书签） */}
+      <Sheet visible={panel === 'notes'} theme={theme} title="笔记与书签" onClose={() => setPanel(null)}>
+        {notes.length === 0 && !(book.bookmarks || []).length ? (
           <Text style={[styles.emptyHint, { color: theme.sub }]}>
-            还没有笔记。长按任意段落即可划线、写笔记或让 AI 解释。
+            还没有笔记。长按任意段落即可划线、写笔记或让 AI 解释；顶部「书签」可收藏当前位置。
           </Text>
         ) : (
           <FlatList
-            data={[...notes].reverse()}
+            data={[
+              ...(book.bookmarks || []).map((m, i) => ({ ...m, id: 'mark-' + (m.at || i), kind: 'bookmark', markIndex: i })),
+              ...[...notes].reverse(),
+            ]}
             keyExtractor={n => n.id}
-            renderItem={({ item }) => (
+            renderItem={({ item }) => item.kind === 'bookmark' ? (
+              <View style={styles.resultItem}>
+                <TouchableOpacity style={{ flex: 1 }}
+                  onPress={() => { setPanel(null); jump(item.chapter, item.paragraph); }}>
+                  <Text style={{ color: theme.accent, fontSize: 13, fontWeight: '600' }}>
+                    书签 · {content.chapters[item.chapter]?.title || '第 ' + (item.chapter + 1) + ' 章'} · 第 {item.paragraph + 1} 段
+                  </Text>
+                  {!!item.excerpt && (
+                    <Text style={{ color: theme.text, fontSize: 14, lineHeight: 21, marginTop: 4 }}
+                      numberOfLines={2}>{item.excerpt}…</Text>
+                  )}
+                </TouchableOpacity>
+                <TouchableOpacity onPress={() => deleteBookmark(item.markIndex)} hitSlop={8}>
+                  <Text style={{ color: '#B3402E', fontSize: 14, marginLeft: 12 }}>删除</Text>
+                </TouchableOpacity>
+              </View>
+            ) : (
               <View style={styles.resultItem}>
                 <TouchableOpacity style={{ flex: 1 }}
                   onPress={() => { setPanel(null); jump(item.chapter, item.paragraph); }}>
@@ -482,6 +572,7 @@ export default function ReaderScreen({
 
       {/* 阅读设置面板 */}
       <Sheet visible={panel === 'settings'} theme={theme} title="阅读设置" onClose={() => setPanel(null)} compact>
+        <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 8 }}>
         <View style={styles.settingRow}>
           <Text style={[styles.settingLabel, { color: theme.text }]}>翻页方式</Text>
           <View style={styles.chips}>
@@ -601,15 +692,17 @@ export default function ReaderScreen({
             ))}
           </View>
         </View>
+        </ScrollView>
       </Sheet>
     </View>
   );
 }
 
-function BarAction({ label, theme, onPress }) {
+function BarAction({ icon, label, theme, onPress }) {
   return (
-    <TouchableOpacity onPress={onPress} hitSlop={8} style={{ paddingHorizontal: 6 }}>
-      <Text style={{ color: theme.text, fontSize: 15 }}>{label}</Text>
+    <TouchableOpacity onPress={onPress} hitSlop={8} style={styles.barAction}>
+      <Text style={{ color: theme.text, fontSize: 19, lineHeight: 26, fontWeight: '600' }}>{icon}</Text>
+      <Text style={{ color: theme.sub, fontSize: 12, lineHeight: 17, marginTop: 2 }}>{label}</Text>
     </TouchableOpacity>
   );
 }
@@ -671,12 +764,13 @@ const styles = StyleSheet.create({
   sliderFill: { height: 3 },
   sliderThumb: { position: 'absolute', width: 14, height: 14, borderRadius: 7 },
   percent: { textAlign: 'center', fontSize: 12, lineHeight: 17, marginTop: 6 },
-  actionRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 14 },
+  actionRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-around', marginTop: 10 },
+  barAction: { alignItems: 'center', minWidth: 64, paddingVertical: 4 },
   listenBtn: { borderRadius: 22, paddingHorizontal: 30, paddingVertical: 11 },
   listenText: { color: '#fff', fontSize: 15, lineHeight: 21, fontWeight: '700' },
   sheetMask: { flex: 1, backgroundColor: 'rgba(30,26,20,0.35)' },
   sheet: { height: '78%', borderTopLeftRadius: 20, borderTopRightRadius: 20, paddingBottom: 26 },
-  sheetCompact: { height: 'auto', paddingBottom: 36 },
+  sheetCompact: { height: 'auto', maxHeight: '86%', paddingBottom: 30 },
   sheetHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',
                  paddingHorizontal: 22, paddingVertical: 18 },
   sheetTitle: { fontSize: 18, lineHeight: 25, fontWeight: '700' },
@@ -687,7 +781,7 @@ const styles = StyleSheet.create({
   resultItem: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 22, paddingVertical: 13 },
   emptyHint: { fontSize: 14, lineHeight: 22, paddingHorizontal: 22, paddingTop: 20 },
   settingRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',
-                paddingHorizontal: 22, paddingVertical: 14 },
+                paddingHorizontal: 22, paddingVertical: 10 },
   settingLabel: { fontSize: 16, lineHeight: 22 },
   stepper: { flexDirection: 'row', alignItems: 'center', gap: 16 },
   stepBtn: { borderWidth: 1, borderRadius: 19, width: 56, height: 40,
@@ -695,7 +789,7 @@ const styles = StyleSheet.create({
   stepValue: { fontSize: 17, lineHeight: 24, fontWeight: '600', minWidth: 28, textAlign: 'center' },
   chips: { flexDirection: 'row', gap: 10 },
   chip: { borderWidth: 1, borderRadius: 17, paddingHorizontal: 16, paddingVertical: 9, justifyContent: 'center' },
-  pageFooter: { position: 'absolute', bottom: 26, left: 24, right: 24, flexDirection: 'row', justifyContent: 'space-between', gap: 16 },
+  pageFooter: { position: 'absolute', bottom: 30, left: 24, right: 24, flexDirection: 'row', justifyContent: 'space-between', gap: 16 },
   pageFooterText: { fontSize: 12, lineHeight: 17, flexShrink: 1 },
   swatch: { borderWidth: 1, borderRadius: 10, width: 62, height: 44,
             alignItems: 'center', justifyContent: 'center' },

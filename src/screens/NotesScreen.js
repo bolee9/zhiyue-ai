@@ -64,7 +64,7 @@ const styles = StyleSheet.create({
             paddingHorizontal: 22 },
   back: { fontSize: 16, lineHeight: 22, color: COLORS.accent, width: 52 },
   title: { fontSize: 22, lineHeight: 31, fontWeight: '700', color: COLORS.ink },
-  list: { paddingHorizontal: 20, paddingTop: 18, paddingBottom: 40 },
+  list: { paddingHorizontal: 20, paddingTop: 18, paddingBottom: 120 },
   item: { flexDirection: 'row', backgroundColor: '#FFFDF7', borderRadius: 14,
           borderWidth: 0.5, borderColor: COLORS.line, padding: 16, marginBottom: 12 },
   itemHead: { fontSize: 13, lineHeight: 18, fontWeight: '700', color: COLORS.accent },

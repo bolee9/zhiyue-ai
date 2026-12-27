@@ -29,7 +29,7 @@ export default function MineScreen({ settings, onOpenStats, onOpenNotes, onOpenW
   );
 
   return (
-    <ScrollView style={styles.root} contentContainerStyle={{ paddingBottom: 50 }}>
+    <ScrollView style={styles.root} contentContainerStyle={{ paddingBottom: 120 }}>
       <Text style={styles.title}>我的</Text>
       <Text style={styles.subTitle}>个人本地阅读 · 无账号 · 数据只存本机</Text>
 
@@ -61,7 +61,7 @@ export default function MineScreen({ settings, onOpenStats, onOpenNotes, onOpenW
       </View>
 
       <View style={styles.card}>
-        <Entry label="知阅 AI" value="v0.3.1" onPress={onOpenSettings} last />
+        <Entry label="知阅 AI" value="v0.3.2" onPress={onOpenSettings} last />
       </View>
       <Text style={styles.hint}>
         书籍、进度、笔记与阅读记录只保存在本地。云端朗读与 AI 助手仅在你配置后，

@@ -20,10 +20,10 @@ const PLATFORMS = [
 ];
 
 const AZURE_VOICES = [
-  { id: 'zh-CN-XiaoxiaoNeural', name: '晓晓 · 温暖女声' },
-  { id: 'zh-CN-YunxiNeural', name: '云希 · 清朗男声' },
+  { id: 'zh-CN-XiaoxiaoNeural', name: '晓晓 · 温暖女声（推荐朗读）' },
+  { id: 'zh-CN-YunxiNeural', name: '云希 · 清朗男声（推荐朗读）' },
+  { id: 'zh-CN-XiaoyiNeural', name: '晓伊 · 活泼女声（推荐小说）' },
   { id: 'zh-CN-YunjianNeural', name: '云健 · 沉稳男声' },
-  { id: 'zh-CN-XiaoyiNeural', name: '晓伊 · 活泼女声' },
   { id: 'zh-CN-YunyangNeural', name: '云扬 · 播音男声' },
 ];
 
@@ -57,6 +57,7 @@ function normalizeConfig(c) {
     token: String(c.token || ''),
     model: String(c.model || '').trim() || (platform === 'openai' ? 'tts-1' : ''),
     voice: voices.some(v => v.id === c.voice) ? c.voice : defaultVoiceFor(platform),
+    style: String(c.style || ''),
   };
 }
 
@@ -144,8 +145,20 @@ function setActiveVoice(settings, voiceId) {
   return syncLegacy(s);
 }
 
+/** 设置当前配置朗读风格（立即生效） */
+function setActiveStyle(settings, style) {
+  const s = migrateTtsSettings(settings);
+  const active = resolveActiveConfig(s);
+  if (!active) return s;
+  const i = s.ttsConfigs.findIndex(c => c.id === active.id);
+  s.ttsConfigs[i] = normalizeConfig({ ...active, style });
+  return syncLegacy(s);
+}
+
 /** 构造合成请求 {url, headers, body(JSON 字符串)} */
+const { normalizeSpeechText } = require('./speechText');
 function buildTtsRequest(config, text, speed) {
+  text = normalizeSpeechText(text);
   const cfg = normalizeConfig(config);
   if (!cfg.url) throw new Error('语音配置缺少地址，请先填写并保存');
   const rate = Math.min(2.5, Math.max(0.8, Number(speed) || 1));
@@ -170,14 +183,14 @@ function buildTtsRequest(config, text, speed) {
       'Content-Type': 'application/json',
       ...(cfg.token ? { 'X-Proxy-Token': cfg.token } : {}),
     },
-    body: JSON.stringify({ text, voice: cfg.voice, speed: rate }),
+    body: JSON.stringify({ text, voice: cfg.voice, speed: rate, style: cfg.style || '' }),
   };
 }
 
 /** 缓存键：配置(平台/地址/音色/模型)+语速+文本 全区分，切换音色绝不命中旧缓存 */
 function ttsCacheKey(config, text, speed) {
   const cfg = normalizeConfig(config || {});
-  const raw = [cfg.platform, cfg.url, cfg.voice, cfg.model || '',
+  const raw = [cfg.platform, cfg.url, cfg.voice, cfg.model || '', cfg.style || '',
     String(Number(speed) || 1), String(text || '')].join('|');
   let h1 = 0xdeadbeef, h2 = 0x41c6ce57;
   for (let i = 0; i < raw.length; i++) {
@@ -194,12 +207,12 @@ function playbackFingerprint(settings) {
   const active = resolveActiveConfig(settings || {});
   if (!active) return 'system|' + (settings?.ttsSpeed || 1);
   return [active.id, active.platform, active.url, active.token || '',
-    active.voice, active.model || '', settings?.ttsSpeed || 1].join('|');
+    active.voice, active.model || '', active.style || '', settings?.ttsSpeed || 1].join('|');
 }
 
 module.exports = {
   PLATFORMS, AZURE_VOICES, OPENAI_VOICES, voicesForPlatform, defaultVoiceFor,
   normalizeConfig, migrateTtsSettings, resolveActiveConfig, isSystemVoice,
-  setActiveConfig, upsertConfig, removeConfig, setActiveVoice,
+  setActiveConfig, upsertConfig, removeConfig, setActiveVoice, setActiveStyle,
   buildTtsRequest, ttsCacheKey, playbackFingerprint,
 };

@@ -100,3 +100,21 @@ async function main() {
 }
 
 main().catch(e => { console.error(e); process.exit(1); });
+
+// ---- SSML 自然度 + 朗读文本规范化 ----
+{
+  const { buildSsml, punctuatedSsml } = require('../src/core/ssml');
+  const { normalizeSpeechText } = require('../src/core/speechText');
+  const ssml = buildSsml({ text: '他说：“走吧。”然后出发了，好吗？', voice: 'zh-CN-XiaoxiaoNeural', speed: 1.25, style: 'narration-relaxed' });
+  ok(ssml.includes('express-as style="narration-relaxed"'), 'SSML 风格');
+  ok(ssml.includes('rate="+25%"'), 'SSML 语速');
+  ok(ssml.includes('pitch="+4%"'), '对话语气区分');
+  ok((ssml.match(/break time=/g) || []).length >= 3, '标点停顿');
+  ok(punctuatedSsml('好，真的。').includes('160ms') && punctuatedSsml('好，真的。').includes('420ms'),
+    '逗号句号差异化停顿');
+  const noStyle = buildSsml({ text: '测试', voice: 'zh-CN-YunjianNeural', speed: 1, style: 'lyrical' });
+  ok(!noStyle.includes('express-as'), '音色不支持的风格不下发');
+  ok(normalizeSpeechText('2026年增长了15.5%，共1234人') === '二零二六年增长了百分之十五点五，共一千二百三十四人',
+    '数字读法规范化: ' + normalizeSpeechText('2026年增长了15.5%，共1234人'));
+  console.log('SSML/规范化断言通过，累计 ' + n + ' 项');
+}

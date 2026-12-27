@@ -3,7 +3,10 @@
 function splitLongParagraph(text, maxLen = 280) {
   const t = String(text || '');
   if (t.length <= maxLen) return [t];
-  const sentences = t.match(/[^。！？；…]+[。！？；…]?/g) || [t];
+  // 长句先按句号切，超长单句再按逗号/分号分句，避免一口气读完
+  let sentences = t.match(/[^。！？；…]+[。！？；…]?/g) || [t];
+  sentences = sentences.flatMap(sen => sen.length > maxLen
+    ? (sen.match(/[^，,、：:]+[，,、：:]?/g) || [sen]) : [sen]);
   const chunks = [];
   let cur = '';
   for (const s of sentences) {

@@ -7,9 +7,10 @@ import * as DocumentPicker from 'expo-document-picker';
 import { testVoiceConfig, ttsCacheStats, clearTtsCache } from '../core/tts';
 import {
   PLATFORMS, voicesForPlatform, migrateTtsSettings, resolveActiveConfig,
-  setActiveConfig, upsertConfig, removeConfig, setActiveVoice, defaultVoiceFor,
+  setActiveConfig, upsertConfig, removeConfig, setActiveVoice, setActiveStyle, defaultVoiceFor,
 } from '../core/ttsConfig';
 import { exportBackup, importBackup, cacheSize, clearCache } from '../core/store';
+import { STYLE_OPTIONS } from '../core/ssml';
 import { COLORS, THEMES, FONT_OPTIONS } from '../theme';
 
 function Card({ title, children }) {
@@ -283,6 +284,16 @@ export default function SettingsScreen({ settings, onChange, onBack, onDataResto
                     onPress={() => applySettings(setActiveVoice(migrated, v.id), '音色已切换为「' + v.name + '」')}
                     style={[styles.chip, activeConfig.voice === v.id && styles.chipOn]}>
                     <Text style={[styles.chipText, activeConfig.voice === v.id && styles.chipTextOn]}>{v.name}</Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+              <Text style={[styles.inputLabel, { marginTop: 12 }]}>朗读风格（Azure 神经语音）</Text>
+              <View style={[styles.chips, { justifyContent: 'flex-start' }]}>
+                {STYLE_OPTIONS.map(o => (
+                  <TouchableOpacity key={o.key || 'default'}
+                    onPress={() => applySettings(setActiveStyle(migrated, o.key), '朗读风格已切换为「' + o.label + '」')}
+                    style={[styles.chip, (activeConfig.style || '') === o.key && styles.chipOn]}>
+                    <Text style={[styles.chipText, (activeConfig.style || '') === o.key && styles.chipTextOn]}>{o.label}</Text>
                   </TouchableOpacity>
                 ))}
               </View>

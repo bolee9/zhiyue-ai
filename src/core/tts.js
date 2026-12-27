@@ -5,6 +5,7 @@ import {
   AZURE_VOICES, resolveActiveConfig, buildTtsRequest, ttsCacheKey,
 } from './ttsConfig';
 import { chapterChunks } from './textChunks';
+import { normalizeSpeechText } from './speechText';
 
 /**
  * TTS 多平台：
@@ -99,7 +100,7 @@ export function speakParagraph(text, settings, { onDone, onError }) {
           if (st.didJustFinish && !stopped && token === playToken) onDone && onDone();
         });
       } else {
-        Speech.speak(text, {
+        Speech.speak(normalizeSpeechText(text), {
           language: 'zh-CN',
           rate: Math.min(2.5, Math.max(0.8, settings.ttsSpeed)) * 0.95,
           onDone: () => { if (!stopped && token === playToken) onDone && onDone(); },

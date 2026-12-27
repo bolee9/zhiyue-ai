@@ -1,4 +1,4 @@
-import { speakParagraph, pauseCloud, resumeCloud, initAudioMode } from './tts';
+import { speakParagraph, pauseCloud, resumeCloud, initAudioMode, prefetchParagraph } from './tts';
 import { playbackFingerprint, isSystemVoice } from './ttsConfig';
 import { saveProgress } from './store';
 import { splitLongParagraph } from './textChunks';
@@ -99,7 +99,33 @@ export class Player {
     this.speakChunk(chunks[0]);
   }
 
+  /** 预取下两段音频（本段剩余片段 + 后续段落），消除段间合成等待停顿 */
+  prefetchAhead() {
+    const upcoming = [...this.chunkQueue];
+    const ch = this.content.chapters[this.chapter];
+    if (ch) {
+      for (let p = this.paragraph + 1; p < ch.paragraphs.length && upcoming.length < 4; p++) {
+        const t = ch.paragraphs[p];
+        if (typeof t === 'string' && t.startsWith('\u0001IMG:')) continue;
+        upcoming.push(...splitLongParagraph(t));
+      }
+      // 章末预取下一章开头
+      if (upcoming.length < 2) {
+        const next = this.content.chapters[this.chapter + 1];
+        if (next) {
+          for (const t of next.paragraphs) {
+            if (typeof t === 'string' && t.startsWith('\u0001IMG:')) continue;
+            upcoming.push(...splitLongParagraph(t));
+            break;
+          }
+        }
+      }
+    }
+    upcoming.slice(0, 3).forEach(t => prefetchParagraph(t, this.settings));
+  }
+
   speakChunk(text, isTitle = false) {
+    this.prefetchAhead();
     this.stopCurrent = speakParagraph(text, this.settings, {
       onDone: () => {
         if (!this.playing) return;

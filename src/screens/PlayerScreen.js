@@ -44,6 +44,8 @@ export default function PlayerScreen({
   const [recording, setRecording] = useState(false);
   const [companionText, setCompanionText] = useState('');
   const [companionAnswer, setCompanionAnswer] = useState('');
+  const [showText, setShowText] = useState(true); // 正文段落可折叠隐藏
+  const [showMore, setShowMore] = useState(false); // 次级功能收纳
 
   useEffect(() => () => {
     if (sleepTimerRef.current) clearInterval(sleepTimerRef.current);
@@ -246,10 +248,24 @@ export default function PlayerScreen({
           <Text style={styles.title} numberOfLines={2}>{book.title}</Text>
           <Text style={styles.chapter} numberOfLines={1}>{ch?.title}</Text>
 
-          <View style={styles.nowCard}>
-            <Text style={styles.nowLabel}>{playing ? '正在朗读' : '当前段落'}</Text>
-            <Text style={styles.nowText}>{ch?.paragraphs[paragraph] || ''}</Text>
-          </View>
+          <TouchableOpacity style={styles.textToggle} onPress={() => setShowText(v => !v)}>
+            <Text style={styles.textToggleText}>{showText ? '收起正文 ⌃' : '展开正文 ⌄'}</Text>
+          </TouchableOpacity>
+          {showText && (
+            <View style={styles.nowCard}>
+              {!!ch?.paragraphs[paragraph - 1] && !String(ch.paragraphs[paragraph - 1]).startsWith('\u0001IMG:') && (
+                <Text style={styles.contextText} numberOfLines={2}>{ch.paragraphs[paragraph - 1]}</Text>
+              )}
+              <Text style={styles.nowLabel}>{playing ? '正在朗读' : '当前段落'}</Text>
+              <Text style={styles.nowText}>
+                {String(ch?.paragraphs[paragraph] || '').startsWith('\u0001IMG:')
+                  ? '（图片段，已跳过朗读）' : (ch?.paragraphs[paragraph] || '')}
+              </Text>
+              {!!ch?.paragraphs[paragraph + 1] && !String(ch.paragraphs[paragraph + 1]).startsWith('\u0001IMG:') && (
+                <Text style={styles.contextText} numberOfLines={2}>{ch.paragraphs[paragraph + 1]}</Text>
+              )}
+            </View>
+          )}
 
           <View style={styles.progressTrack}>
             <View style={[styles.progressFill, { width: percent + '%' }]} />
@@ -282,6 +298,10 @@ export default function PlayerScreen({
             ))}
           </View>
 
+          <TouchableOpacity style={styles.textToggle} onPress={() => setShowMore(v => !v)}>
+            <Text style={styles.textToggleText}>{showMore ? '收起更多功能 ⌃' : '更多功能（定时/缓存/导出等）⌄'}</Text>
+          </TouchableOpacity>
+          {showMore && (<>
           <View style={styles.sleepWrap}>
             <Text style={styles.sleepLabel}>定时关闭</Text>
             <View style={styles.speedRow}>
@@ -363,6 +383,7 @@ export default function PlayerScreen({
               {!!companionAnswer && <Text style={styles.companionAnswer}>{companionAnswer}</Text>}
             </View>
           )}
+          </>)}
           {!!advMsg && <Text style={styles.hint}>{advMsg}</Text>}
           <Text style={styles.hint}>
             {activeConfig
@@ -388,9 +409,13 @@ const styles = StyleSheet.create({
   closeIcon: { fontSize: 30, lineHeight: 42, color: COLORS.sub, width: 32 },
   headerTitle: { fontSize: 16, lineHeight: 22, fontWeight: '600', color: COLORS.ink },
   body: { alignItems: 'center', paddingHorizontal: 28, paddingBottom: 50 },
-  coverWrap: { marginTop: 18, marginBottom: 26 },
+  coverWrap: { marginTop: 10, marginBottom: 20 },
   title: { fontSize: 21, fontWeight: '700', color: COLORS.ink, textAlign: 'center', lineHeight: 29 },
   chapter: { fontSize: 14, lineHeight: 20, color: COLORS.sub, marginTop: 8 },
+  textToggle: { marginTop: 18, paddingHorizontal: 16, paddingVertical: 7,
+                borderRadius: 15, backgroundColor: '#EFE9DA' },
+  textToggleText: { fontSize: 13, color: COLORS.sub, fontWeight: '600' },
+  contextText: { fontSize: 13, lineHeight: 20, color: COLORS.faint, marginVertical: 6 },
   nowCard: { alignSelf: 'stretch', backgroundColor: '#FFFDF7', borderRadius: 16,
              borderWidth: 0.5, borderColor: COLORS.line, padding: 18, marginTop: 26 },
   nowLabel: { fontSize: 12, lineHeight: 17, color: COLORS.accent, fontWeight: '700', marginBottom: 8 },

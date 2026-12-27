@@ -114,6 +114,13 @@ export function speakParagraph(text, settings, { onDone, onError }) {
   return stop;
 }
 
+/** 预取合成（只缓存不播放）：段间无缝衔接，失败静默（正式播放时会再试并报错） */
+export function prefetchParagraph(text, settings) {
+  const config = resolveActiveConfig(settings);
+  if (!config || !text || !String(text).trim()) return;
+  synthesizeWithConfig(text, config, settings.ttsSpeed).catch(() => {});
+}
+
 export async function pauseCloud() { if (sound) await sound.pauseAsync(); }
 export async function resumeCloud() { if (sound) await sound.playAsync(); }
 

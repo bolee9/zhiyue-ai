@@ -28,5 +28,5 @@
     "start": "expo start",
     "test": "node test/parsers.test.js && node test/discover.test.js && node test/v03.test.js && node test/v031.test.js && node test/v032.test.js && node test/v034.test.js && node test/v035.test.js && node test/sync.test.js && node test/v041.test.js && node test/v042.test.js && node test/v043.test.js"
   },
-  "version": "0.4.3"
+  "version": "0.4.4"
 }

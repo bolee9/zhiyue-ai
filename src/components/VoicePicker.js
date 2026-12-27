@@ -1,5 +1,5 @@
 import React from 'react';
-import { View, Text, TouchableOpacity, StyleSheet, Modal, ScrollView } from 'react-native';
+import { View, Text, TouchableOpacity, StyleSheet, ScrollView } from 'react-native';
 import { COLORS } from '../theme';
 import {
   PLATFORMS, voicesForPlatform, resolveActiveConfig,
@@ -18,8 +18,10 @@ export default function VoicePicker({ visible, settings, onSettingsChange, onClo
   const pickConfig = id => onSettingsChange(setActiveConfig(s, id));
   const pickVoice = id => onSettingsChange(setActiveVoice(s, id));
 
+  if (!visible) return null;
+  // 用绝对定位弹层而非 Modal：播放页本身是 Modal，iOS 内嵌 Modal 可能不弹出
   return (
-    <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
+    <View style={styles.overlay}>
       <TouchableOpacity style={styles.mask} activeOpacity={1} onPress={onClose} />
       <View style={styles.sheet}>
         <View style={styles.header}>
@@ -57,7 +59,7 @@ export default function VoicePicker({ visible, settings, onSettingsChange, onClo
           )}
         </ScrollView>
       </View>
-    </Modal>
+    </View>
   );
 }
 
@@ -74,6 +76,7 @@ function Option({ label, sub, selected, onPress }) {
 }
 
 const styles = StyleSheet.create({
+  overlay: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 50 },
   mask: { flex: 1, backgroundColor: 'rgba(30,26,20,0.35)' },
   sheet: { maxHeight: '78%', backgroundColor: COLORS.paper, borderTopLeftRadius: 20,
            borderTopRightRadius: 20, paddingBottom: 30 },

@@ -52,7 +52,7 @@ jobs:
       - name: Patch fmt consteval (Xcode 26 clang incompatibility)
         run: |
           grep -rl "define FMT_CONSTEVAL consteval" ios/Pods/fmt/include/ || true
-          sed -i '' 's/#define FMT_CONSTEVAL consteval/#define FMT_CONSTEVAL/' ios/Pods/fmt/include/fmt/base.h || true
+          sed -i '' 's/define FMT_CONSTEVAL consteval/define FMT_CONSTEVAL/' ios/Pods/fmt/include/fmt/base.h || true
           grep -n "define FMT_CONSTEVAL" ios/Pods/fmt/include/fmt/base.h | head -3
       - name: Build unsigned app
         run: |

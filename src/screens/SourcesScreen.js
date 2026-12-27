@@ -23,6 +23,10 @@ export default function SourcesScreen({ settings, onSettingsChange, onBack }) {
   const [form, setForm] = useState({ name: '', kind: 'opds', url: '', headerName: '', headerValue: '',
     listPath: '', titleField: '', authorField: '', coverField: '', downloadField: '' });
   const [editingId, setEditingId] = useState(null);
+  const [formBase, setFormBase] = useState(null); // 表单打开时的快照，用于未保存判定
+  const formDirty = formBase !== null &&
+    JSON.stringify(form) !== JSON.stringify(formBase);
+  const formTouched = !editingId && Object.values(form).some(v => v && v !== 'opds');
   const [testing, setTesting] = useState(null);
   const [autoTesting, setAutoTesting] = useState(false);
   const settingsRef = useRef(settings);
@@ -101,6 +105,7 @@ export default function SourcesScreen({ settings, onSettingsChange, onBack }) {
       Alert.alert('已添加', '书源已加入统一搜索范围，可点「测试连接」验证');
     }
     setEditingId(null);
+    setFormBase(null);
     setForm({ name: '', kind: 'opds', url: '', headerName: '', headerValue: '',
       listPath: '', titleField: '', authorField: '', coverField: '', downloadField: '' });
   };
@@ -108,11 +113,22 @@ export default function SourcesScreen({ settings, onSettingsChange, onBack }) {
   const startEdit = src => {
     const c = src.raw || {};
     setEditingId(src.key);
-    setForm({ name: c.name || '', kind: c.kind || 'opds', url: c.url || '',
+    const snapshot = { name: c.name || '', kind: c.kind || 'opds', url: c.url || '',
       headerName: c.headerName || '', headerValue: c.headerValue || '',
       listPath: c.mapping?.listPath || '', titleField: c.mapping?.titleField || '',
       authorField: c.mapping?.authorField || '', coverField: c.mapping?.coverField || '',
-      downloadField: c.mapping?.downloadField || '' });
+      downloadField: c.mapping?.downloadField || '' };
+    setForm(snapshot);
+    setFormBase(snapshot);
+  };
+
+  const handleBack = () => {
+    if (formDirty || formTouched) {
+      Alert.alert('有未保存的修改', '书源表单尚未保存，离开将放弃输入，确定离开吗？', [
+        { text: '继续编辑', style: 'cancel' },
+        { text: '放弃离开', style: 'destructive', onPress: onBack },
+      ]);
+    } else onBack && onBack();
   };
 
   const exportConfig = async () => {
@@ -204,7 +220,7 @@ export default function SourcesScreen({ settings, onSettingsChange, onBack }) {
   return (
     <View style={styles.root}>
       <View style={styles.header}>
-        <TouchableOpacity onPress={onBack} hitSlop={10}>
+        <TouchableOpacity onPress={handleBack} hitSlop={10}>
           <Text style={styles.back}>‹ 返回</Text>
         </TouchableOpacity>
         <Text style={styles.title}>书源中心</Text>
@@ -238,7 +254,10 @@ export default function SourcesScreen({ settings, onSettingsChange, onBack }) {
         }
         ListFooterComponent={
           <View style={styles.addCard}>
-            <Text style={styles.addTitle}>{editingId ? '编辑书源' : '手动添加书源'}</Text>
+            <Text style={styles.addTitle}>
+              {editingId ? '编辑书源' : '手动添加书源'}
+              {(formDirty || formTouched) ? ' · 未保存' : ''}
+            </Text>
             <ScrollView horizontal showsHorizontalScrollIndicator={false}
               style={{ height: 48, flexGrow: 0, flexShrink: 0, marginBottom: 12 }}
               contentContainerStyle={{ paddingVertical: 3, alignItems: 'center' }}>
@@ -278,11 +297,17 @@ export default function SourcesScreen({ settings, onSettingsChange, onBack }) {
                 {field('下载链接字段', 'downloadField', '下载链接字段名', { autoCapitalize: 'none' })}
               </>
             )}
-            <TouchableOpacity style={styles.addBtn} onPress={submitForm}>
-              <Text style={styles.addBtnText}>{editingId ? '保存修改' : '添加书源'}</Text>
+            <TouchableOpacity
+              style={[styles.addBtn, !(formDirty || formTouched) && { opacity: 0.55 }]}
+              onPress={submitForm}>
+              <Text style={styles.addBtnText}>
+                {editingId ? '保存修改' : '保存并添加书源'}
+                {(formDirty || formTouched) ? '（未保存）' : ''}
+              </Text>
             </TouchableOpacity>
             {editingId && (
-              <TouchableOpacity style={styles.cancelBtn} onPress={() => setEditingId(null)}>
+              <TouchableOpacity style={styles.cancelBtn}
+                onPress={() => { setEditingId(null); setFormBase(null); }}>
                 <Text style={styles.actionText}>取消编辑</Text>
               </TouchableOpacity>
             )}

@@ -61,7 +61,7 @@ export default function MineScreen({ settings, onOpenStats, onOpenNotes, onOpenW
       </View>
 
       <View style={styles.card}>
-        <Entry label="知阅 AI" value="v0.3.3" onPress={onOpenSettings} last />
+        <Entry label="知阅 AI" value="v0.3.4" onPress={onOpenSettings} last />
       </View>
       <Text style={styles.hint}>
         书籍、进度、笔记与阅读记录只保存在本地。云端朗读与 AI 助手仅在你配置后，

@@ -1,4 +1,5 @@
 import { speakParagraph, pauseCloud, resumeCloud, initAudioMode } from './tts';
+import { playbackFingerprint, isSystemVoice } from './ttsConfig';
 import { saveProgress } from './store';
 
 /**
@@ -35,6 +36,24 @@ export class Player {
   }
 
   position() { return { chapter: this.chapter, paragraph: this.paragraph }; }
+
+  /**
+   * 设置变更：语音配置/音色/语速变化时立即生效——
+   * 播放中从当前段落用新配置重新合成；暂停中丢弃旧音频，恢复时重新合成，
+   * 避免「切换声音不生效」（旧实现只更新 settings 引用，当前段与暂停音频仍是旧音色）。
+   */
+  async updateSettings(next) {
+    const changed = playbackFingerprint(this.settings) !== playbackFingerprint(next);
+    this.settings = next;
+    if (!changed) return;
+    if (this.playing) {
+      if (this.stopCurrent) await this.stopCurrent();
+      this.speakCurrent();
+    } else if (this.pausedOnce) {
+      if (this.stopCurrent) await this.stopCurrent();
+      this.pausedOnce = false; // 恢复播放时走 play() 重新合成，而非 resume 旧音频
+    }
+  }
 
   async play() {
     await initAudioMode();
@@ -82,7 +101,7 @@ export class Player {
     this.playing = false;
     this.pausedOnce = true;
     this.onState('paused');
-    if (this.settings.ttsEngine === 'cloud') await pauseCloud();
+    if (!isSystemVoice(this.settings)) await pauseCloud();
     else if (this.stopCurrent) await this.stopCurrent();
     this.persist();
   }
@@ -90,7 +109,7 @@ export class Player {
   async resume() {
     this.playing = true;
     this.onState('playing');
-    if (this.settings.ttsEngine === 'cloud') await resumeCloud();
+    if (!isSystemVoice(this.settings) && this.pausedOnce) await resumeCloud();
     else this.speakCurrent();
   }
 

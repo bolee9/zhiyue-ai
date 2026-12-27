@@ -1,20 +1,18 @@
 import * as Speech from 'expo-speech';
 import { Audio } from 'expo-av';
 import * as FileSystem from 'expo-file-system';
+import {
+  AZURE_VOICES, resolveActiveConfig, buildTtsRequest, ttsCacheKey,
+} from './ttsConfig';
 
 /**
- * TTS 双引擎：
+ * TTS 多平台：
  * - system: 设备系统中文语音（免费、离线；后台受 iOS 限制）
- * - cloud:  用户自建语音代理（神经语音，支持后台/锁屏）；API Key 只在代理服务端
- * 代理协议: POST {proxyUrl}/tts  {text, voice, speed} -> audio/mpeg
+ * - 当前语音配置（Azure 代理 / OpenAI 兼容 / 自定义代理）：神经语音，
+ *   支持后台/锁屏；密钥保存在代理服务端或本机配置，不硬编码。
+ * 音频缓存按 配置+音色+语速+文本 区分，切换音色不会命中旧缓存。
  */
-export const CLOUD_VOICES = [
-  { id: 'zh-CN-XiaoxiaoNeural', name: '晓晓 · 温暖女声' },
-  { id: 'zh-CN-YunxiNeural', name: '云希 · 清朗男声' },
-  { id: 'zh-CN-YunjianNeural', name: '云健 · 沉稳男声' },
-  { id: 'zh-CN-XiaoyiNeural', name: '晓伊 · 活泼女声' },
-  { id: 'zh-CN-YunyangNeural', name: '云扬 · 播音男声' },
-];
+export const CLOUD_VOICES = AZURE_VOICES;
 
 let sound = null;
 let playToken = 0;
@@ -28,24 +26,51 @@ export async function initAudioMode() {
   });
 }
 
-/** 合成一段云端语音并缓存到本地，返回文件 uri */
-export async function synthesizeCloud(text, settings) {
-  if (!settings.ttsProxyUrl) throw new Error('未配置语音代理地址，请在设置中填写');
-  const res = await fetch(settings.ttsProxyUrl.replace(/\/$/, '') + '/tts', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ text, voice: settings.ttsVoice, speed: settings.ttsSpeed }),
-  });
-  if (!res.ok) throw new Error('语音服务返回错误 ' + res.status);
+/** 按指定配置合成一段语音并缓存到本地，返回文件 uri */
+export async function synthesizeWithConfig(text, config, speed) {
+  if (!config) throw new Error('未选择语音配置，请在设置「语音配置」中添加并保存');
+  const uri = FileSystem.cacheDirectory + ttsCacheKey(config, text, speed);
+  const cached = await FileSystem.getInfoAsync(uri);
+  if (cached.exists && cached.size > 0) return uri;
+  const req = buildTtsRequest(config, text, speed);
+  let res;
+  try {
+    res = await fetch(req.url, { method: 'POST', headers: req.headers, body: req.body });
+  } catch (e) {
+    throw new Error('无法连接语音服务（' + req.url + '）：' + e.message);
+  }
+  if (!res.ok) {
+    let detail = '';
+    try { detail = (await res.text()).slice(0, 160); } catch (e) {}
+    throw new Error('语音服务返回错误 ' + res.status + (detail ? '：' + detail : ''));
+  }
   const blob = await res.blob();
+  if (!blob || blob.size === 0) throw new Error('语音服务返回了空音频');
   const reader = new FileReader();
   const base64 = await new Promise((resolve, reject) => {
     reader.onload = () => resolve(String(reader.result).split(',')[1]);
     reader.onerror = reject;
     reader.readAsDataURL(blob);
   });
-  const uri = FileSystem.cacheDirectory + 'tts_' + Date.now() + '.mp3';
   await FileSystem.writeAsStringAsync(uri, base64, { encoding: FileSystem.EncodingType.Base64 });
+  return uri;
+}
+
+/** 兼容旧调用：按当前生效配置合成 */
+export async function synthesizeCloud(text, settings) {
+  return synthesizeWithConfig(text, resolveActiveConfig(settings), settings.ttsSpeed);
+}
+
+/** 配置测试：真实合成一小段并播放；失败抛明确错误 */
+export async function testVoiceConfig(config, speed) {
+  await initAudioMode();
+  const uri = await synthesizeWithConfig('你好，这是知阅 AI 的语音测试。', config, speed || 1);
+  if (sound) { try { await sound.stopAsync(); await sound.unloadAsync(); } catch (e) {} sound = null; }
+  const { sound: s } = await Audio.Sound.createAsync({ uri }, { shouldPlay: true });
+  sound = s;
+  s.setOnPlaybackStatusUpdate(st => {
+    if (st.didJustFinish) { s.unloadAsync().catch(() => {}); if (sound === s) sound = null; }
+  });
   return uri;
 }
 
@@ -62,8 +87,9 @@ export function speakParagraph(text, settings, { onDone, onError }) {
 
   (async () => {
     try {
-      if (settings.ttsEngine === 'cloud') {
-        const uri = await synthesizeCloud(text, settings);
+      const config = resolveActiveConfig(settings);
+      if (config) {
+        const uri = await synthesizeWithConfig(text, config, settings.ttsSpeed);
         if (stopped || token !== playToken) return;
         const { sound: s } = await Audio.Sound.createAsync(
           { uri }, { shouldPlay: true, rate: 1.0, shouldCorrectPitch: true });

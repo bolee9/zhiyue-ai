@@ -53,7 +53,7 @@ function paginateChapter(paragraphs, opts) {
       const avail = capacity - used - gapLines;
       const need = paraLines(rest, charsPerLine);
       if (need <= avail) {
-        page.items.push({ para, text: rest, start, end: start + rest.length, first });
+        page.items.push({ para, text: rest, start, end: start + rest.length, first, last: true });
         used += gapLines + need;
         break;
       }
@@ -65,7 +65,7 @@ function paginateChapter(paragraphs, opts) {
         w += charWeight(rest[cut]); cut++;
       }
       if (cut === 0) { flush(); continue; }
-      page.items.push({ para, text: rest.slice(0, cut), start, end: start + cut, first });
+      page.items.push({ para, text: rest.slice(0, cut), start, end: start + cut, first, last: false });
       start += cut;
       rest = rest.slice(cut);
       first = false;

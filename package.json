@@ -24,7 +24,7 @@
     "android": "expo run:android",
     "ios": "expo run:ios",
     "start": "expo start",
-    "test": "node test/parsers.test.js && node test/discover.test.js && node test/v03.test.js && node test/v031.test.js && node test/v032.test.js"
+    "test": "node test/parsers.test.js && node test/discover.test.js && node test/v03.test.js && node test/v031.test.js && node test/v032.test.js && node test/v034.test.js"
   },
-  "version": "0.3.3"
+  "version": "0.3.4"
 }

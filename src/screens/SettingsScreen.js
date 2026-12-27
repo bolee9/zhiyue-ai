@@ -4,7 +4,11 @@ import {
 } from 'react-native';
 import * as FileSystem from 'expo-file-system';
 import * as DocumentPicker from 'expo-document-picker';
-import { CLOUD_VOICES } from '../core/tts';
+import { testVoiceConfig } from '../core/tts';
+import {
+  PLATFORMS, voicesForPlatform, migrateTtsSettings, resolveActiveConfig,
+  setActiveConfig, upsertConfig, removeConfig, setActiveVoice, defaultVoiceFor,
+} from '../core/ttsConfig';
 import { exportBackup, importBackup, cacheSize, clearCache } from '../core/store';
 import { COLORS, THEMES, FONT_OPTIONS } from '../theme';
 
@@ -56,9 +60,77 @@ function formatBytes(n) {
 }
 
 export default function SettingsScreen({ settings, onChange, onBack, onDataRestored, onOpenSources }) {
-  const set = patch => onChange({ ...settings, ...patch });
+  const migrated = migrateTtsSettings(settings);
+  const activeConfig = resolveActiveConfig(migrated);
   const [cacheBytes, setCacheBytes] = useState(null);
   const [busy, setBusy] = useState(false);
+  const [feedback, setFeedback] = useState('');
+  const feedbackTimer = React.useRef(null);
+  const flash = msg => {
+    setFeedback(msg);
+    if (feedbackTimer.current) clearTimeout(feedbackTimer.current);
+    feedbackTimer.current = setTimeout(() => setFeedback(''), 2600);
+  };
+  // 开关/选择类：即时落盘生效 + 明确反馈
+  const set = patch => { onChange({ ...migrated, ...patch }); flash('已保存并生效'); };
+  const applySettings = (next, msg) => { onChange(next); flash(msg || '已保存并生效'); };
+
+  // AI 服务配置：文本输入先存草稿，点保存才落盘
+  const [aiDraft, setAiDraft] = useState({
+    aiBaseUrl: settings.aiBaseUrl || '', aiApiKey: settings.aiApiKey || '',
+    aiModel: settings.aiModel || '',
+  });
+  const aiDirty = aiDraft.aiBaseUrl !== (settings.aiBaseUrl || '') ||
+    aiDraft.aiApiKey !== (settings.aiApiKey || '') ||
+    aiDraft.aiModel !== (settings.aiModel || '');
+  const saveAi = () => {
+    const clean = { aiBaseUrl: aiDraft.aiBaseUrl.trim(),
+      aiApiKey: aiDraft.aiApiKey.trim(), aiModel: aiDraft.aiModel.trim() };
+    setAiDraft(clean);
+    onChange({ ...migrated, ...clean });
+    flash('AI 服务配置已保存');
+  };
+
+  // 语音配置表单草稿（添加/编辑），点保存才落盘
+  const blankVoiceForm = platform => ({ id: '', name: '', platform: platform || 'azure',
+    url: '', token: '', model: platform === 'openai' ? 'tts-1' : '',
+    voice: defaultVoiceFor(platform || 'azure') });
+  const [voiceForm, setVoiceForm] = useState(null); // null=未打开表单
+  const [voiceFormBase, setVoiceFormBase] = useState(null);
+  const [testingId, setTestingId] = useState(null);
+  const voiceDirty = !!voiceForm && JSON.stringify(voiceForm) !== JSON.stringify(voiceFormBase);
+  const openVoiceForm = cfg => {
+    const form = cfg ? { ...cfg } : blankVoiceForm('azure');
+    setVoiceForm(form); setVoiceFormBase(form);
+  };
+  const saveVoiceForm = () => {
+    if (!voiceForm.name.trim()) { Alert.alert('请填名称', '给这个语音配置起个名字'); return; }
+    if (!/^https?:\/\//i.test(voiceForm.url.trim())) {
+      Alert.alert('地址不正确', '请输入以 http:// 或 https:// 开头的代理/API 地址'); return;
+    }
+    const isNew = !voiceForm.id;
+    const { settings: next } = upsertConfig(migrated, voiceForm, isNew);
+    applySettings(next, isNew ? '语音配置已保存并设为当前使用' : '语音配置已保存并生效');
+    setVoiceForm(null); setVoiceFormBase(null);
+  };
+  const testConfig = async cfg => {
+    setTestingId(cfg.id || 'draft');
+    try {
+      await testVoiceConfig(cfg, migrated.ttsSpeed);
+      flash('测试成功，正在播放试听');
+    } catch (e) {
+      Alert.alert('语音测试失败', e.message);
+    } finally { setTestingId(null); }
+  };
+
+  const handleBack = () => {
+    if (aiDirty || voiceDirty) {
+      Alert.alert('有未保存的修改', '离开将放弃未保存的输入，确定离开吗？', [
+        { text: '继续编辑', style: 'cancel' },
+        { text: '放弃离开', style: 'destructive', onPress: onBack },
+      ]);
+    } else onBack && onBack();
+  };
 
   useEffect(() => { cacheSize().then(setCacheBytes); }, []);
 
@@ -104,13 +176,16 @@ export default function SettingsScreen({ settings, onChange, onBack, onDataResto
     <ScrollView style={styles.root} contentContainerStyle={{ paddingBottom: 120 }}>
       <View style={styles.header}>
         {onBack ? (
-          <TouchableOpacity onPress={onBack} hitSlop={10}>
+          <TouchableOpacity onPress={handleBack} hitSlop={10}>
             <Text style={styles.back}>‹ 我的</Text>
           </TouchableOpacity>
         ) : <View style={{ width: 52 }} />}
         <Text style={styles.title}>设置</Text>
         <View style={{ width: 52 }} />
       </View>
+      {!!feedback && (
+        <View style={styles.feedback}><Text style={styles.feedbackText}>✓ {feedback}</Text></View>
+      )}
 
       <Card title="阅读">
         <Row label="字号">
@@ -138,40 +213,155 @@ export default function SettingsScreen({ settings, onChange, onBack, onDataResto
         </Row>
       </Card>
 
-      <Card title="AI 朗读">
-        <Row label="语音引擎">
-          <Chips value={settings.ttsEngine} onChange={v => set({ ttsEngine: v })}
-            options={[{ value: 'system', label: '系统语音(免费)' }, { value: 'cloud', label: '云端神经语音' }]} />
-        </Row>
+      <Card title="语音配置（多平台）">
         <Row label="语速">
-          <Chips value={settings.ttsSpeed} onChange={v => set({ ttsSpeed: v })}
+          <Chips value={migrated.ttsSpeed} onChange={v => set({ ttsSpeed: v })}
             options={[0.8, 1.0, 1.25, 1.5, 2.0, 2.5].map(n => ({ value: n, label: n + 'x' }))} />
         </Row>
-        <Row label="定时关闭" last={settings.ttsEngine !== 'cloud'}>
-          <Chips value={settings.sleepTimer} onChange={v => set({ sleepTimer: v })}
+        <Row label="定时关闭" last>
+          <Chips value={migrated.sleepTimer} onChange={v => set({ sleepTimer: v })}
             options={[{ value: 'off', label: '关闭' }, { value: '15', label: '15分' },
               { value: '30', label: '30分' }, { value: '60', label: '60分' },
               { value: 'chapter', label: '本章完' }]} />
         </Row>
-        {settings.ttsEngine === 'cloud' && (
-          <>
-            <Row label="音色">
-              <Chips value={settings.ttsVoice} onChange={v => set({ ttsVoice: v })}
-                options={CLOUD_VOICES.map(v => ({ value: v.id, label: v.name.split(' ')[0] }))} />
-            </Row>
-            <View style={styles.inputWrap}>
-              <Text style={styles.inputLabel}>语音代理地址（API Key 保存在代理服务端，不进入 App）</Text>
-              <TextInput style={styles.input} placeholder="https://your-tts-proxy.example.com"
-                placeholderTextColor={COLORS.faint} autoCapitalize="none"
-                value={settings.ttsProxyUrl} onChangeText={v => set({ ttsProxyUrl: v })} />
+        <View style={styles.configList}>
+          <TouchableOpacity style={[styles.configItem, !activeConfig && styles.configItemOn]}
+            onPress={() => applySettings(setActiveConfig(migrated, 'system'), '已切换为系统语音')}>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.configName}>系统语音（免费）</Text>
+              <Text style={styles.configSub}>离线可用，后台受 iOS 限制</Text>
             </View>
-          </>
-        )}
+            {!activeConfig && <Text style={styles.inUse}>✓ 使用中</Text>}
+          </TouchableOpacity>
+          {(migrated.ttsConfigs || []).map(cfg => (
+            <View key={cfg.id} style={[styles.configItem, activeConfig?.id === cfg.id && styles.configItemOn]}>
+              <TouchableOpacity style={{ flex: 1 }}
+                onPress={() => applySettings(setActiveConfig(migrated, cfg.id), '已切换为「' + cfg.name + '」')}>
+                <Text style={styles.configName}>{cfg.name}</Text>
+                <Text style={styles.configSub} numberOfLines={1}>
+                  {PLATFORMS.find(pl => pl.key === cfg.platform)?.label} · {cfg.url}
+                </Text>
+                <Text style={styles.configSub}>
+                  音色：{voicesForPlatform(cfg.platform).find(v => v.id === cfg.voice)?.name || cfg.voice}
+                </Text>
+              </TouchableOpacity>
+              {activeConfig?.id === cfg.id && <Text style={styles.inUse}>✓ 使用中</Text>}
+              <View style={styles.configActions}>
+                <TouchableOpacity disabled={testingId === cfg.id} onPress={() => testConfig(cfg)}>
+                  <Text style={styles.actionBtn}>{testingId === cfg.id ? '测试中…' : '测试'}</Text>
+                </TouchableOpacity>
+                <TouchableOpacity onPress={() => openVoiceForm(cfg)}>
+                  <Text style={styles.actionBtn}>编辑</Text>
+                </TouchableOpacity>
+                <TouchableOpacity onPress={() => Alert.alert('删除语音配置', '确定删除「' + cfg.name + '」？', [
+                  { text: '删除', style: 'destructive',
+                    onPress: () => applySettings(removeConfig(migrated, cfg.id), '语音配置已删除') },
+                  { text: '取消', style: 'cancel' },
+                ])}>
+                  <Text style={[styles.actionBtn, { color: COLORS.danger }]}>删除</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          ))}
+          {!!activeConfig && (
+            <>
+              <Text style={[styles.inputLabel, { marginTop: 6 }]}>当前音色（点选立即切换）</Text>
+              <View style={[styles.chips, { justifyContent: 'flex-start' }]}>
+                {voicesForPlatform(activeConfig.platform).map(v => (
+                  <TouchableOpacity key={v.id}
+                    onPress={() => applySettings(setActiveVoice(migrated, v.id), '音色已切换为「' + v.name + '」')}
+                    style={[styles.chip, activeConfig.voice === v.id && styles.chipOn]}>
+                    <Text style={[styles.chipText, activeConfig.voice === v.id && styles.chipTextOn]}>{v.name}</Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+            </>
+          )}
+          {!voiceForm && (
+            <TouchableOpacity style={styles.addConfigBtn} onPress={() => openVoiceForm(null)}>
+              <Text style={styles.addConfigText}>＋ 添加语音配置</Text>
+            </TouchableOpacity>
+          )}
+          {!!voiceForm && (
+            <View style={styles.voiceForm}>
+              <Text style={styles.formTitle}>
+                {voiceForm.id ? '编辑语音配置' : '添加语音配置'}{voiceDirty ? ' · 未保存' : ''}
+              </Text>
+              <View style={[styles.chips, { justifyContent: 'flex-start', marginBottom: 12 }]}>
+                {PLATFORMS.map(pl => (
+                  <TouchableOpacity key={pl.key}
+                    onPress={() => setVoiceForm(f => ({ ...f, platform: pl.key,
+                      voice: defaultVoiceFor(pl.key),
+                      model: pl.key === 'openai' ? (f.model || 'tts-1') : f.model }))}
+                    style={[styles.chip, voiceForm.platform === pl.key && styles.chipOn]}>
+                    <Text style={[styles.chipText, voiceForm.platform === pl.key && styles.chipTextOn]}>{pl.label}</Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+              <Text style={styles.formHint}>{PLATFORMS.find(pl => pl.key === voiceForm.platform)?.desc}</Text>
+              <Text style={styles.inputLabel}>名称</Text>
+              <TextInput style={styles.input} placeholder="如：我的 Azure 代理"
+                placeholderTextColor={COLORS.faint} value={voiceForm.name}
+                onChangeText={v => setVoiceForm(f => ({ ...f, name: v }))} />
+              <Text style={[styles.inputLabel, { marginTop: 14 }]}>
+                {voiceForm.platform === 'openai' ? 'API 地址（如 https://api.openai.com/v1）' : '代理地址'}
+              </Text>
+              <TextInput style={styles.input} autoCapitalize="none"
+                placeholder={voiceForm.platform === 'openai' ? 'https://api.openai.com/v1' : 'https://your-tts-proxy.example.com'}
+                placeholderTextColor={COLORS.faint} value={voiceForm.url}
+                onChangeText={v => setVoiceForm(f => ({ ...f, url: v }))} />
+              <Text style={[styles.inputLabel, { marginTop: 14 }]}>
+                {voiceForm.platform === 'openai' ? 'API Key（仅保存在本机）' : '代理令牌（可选，X-Proxy-Token）'}
+              </Text>
+              <TextInput style={styles.input} autoCapitalize="none" secureTextEntry
+                placeholder={voiceForm.platform === 'openai' ? 'sk-…' : '可选'}
+                placeholderTextColor={COLORS.faint} value={voiceForm.token}
+                onChangeText={v => setVoiceForm(f => ({ ...f, token: v }))} />
+              {voiceForm.platform === 'openai' && (
+                <>
+                  <Text style={[styles.inputLabel, { marginTop: 14 }]}>模型名</Text>
+                  <TextInput style={styles.input} autoCapitalize="none" placeholder="tts-1"
+                    placeholderTextColor={COLORS.faint} value={voiceForm.model}
+                    onChangeText={v => setVoiceForm(f => ({ ...f, model: v }))} />
+                </>
+              )}
+              <Text style={[styles.inputLabel, { marginTop: 14 }]}>默认音色</Text>
+              <View style={[styles.chips, { justifyContent: 'flex-start' }]}>
+                {voicesForPlatform(voiceForm.platform).map(v => (
+                  <TouchableOpacity key={v.id}
+                    onPress={() => setVoiceForm(f => ({ ...f, voice: v.id }))}
+                    style={[styles.chip, voiceForm.voice === v.id && styles.chipOn]}>
+                    <Text style={[styles.chipText, voiceForm.voice === v.id && styles.chipTextOn]}>{v.name}</Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+              <View style={styles.formActions}>
+                <TouchableOpacity style={[styles.saveBtn, voiceDirty && styles.saveBtnDirty]}
+                  onPress={saveVoiceForm}>
+                  <Text style={styles.saveBtnText}>{voiceDirty ? '保存（未保存）' : '保存'}</Text>
+                </TouchableOpacity>
+                <TouchableOpacity style={styles.testBtn} disabled={testingId === 'draft'}
+                  onPress={() => {
+                    if (!/^https?:\/\//i.test(voiceForm.url.trim())) {
+                      Alert.alert('地址不正确', '请先填写以 http:// 或 https:// 开头的地址'); return;
+                    }
+                    testConfig(voiceForm);
+                  }}>
+                  <Text style={styles.testBtnText}>{testingId === 'draft' ? '测试中…' : '测试'}</Text>
+                </TouchableOpacity>
+                <TouchableOpacity style={styles.testBtn}
+                  onPress={() => { setVoiceForm(null); setVoiceFormBase(null); }}>
+                  <Text style={styles.testBtnText}>取消</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          )}
+        </View>
       </Card>
       <Text style={styles.hint}>
-        {settings.ttsEngine === 'cloud'
-          ? '说明：使用云端朗读时，当前朗读的文本会发送给你配置的语音服务商合成音频；书籍文件本身只保存在本地，不会上传。后台播放与锁屏控制请使用云端引擎。'
-          : '系统语音免费离线可用；iOS 后台播放受系统限制，锁屏听书请切换云端神经语音。'}
+        {activeConfig
+          ? '说明：使用云端朗读时，当前朗读的文本会发送给你配置的语音服务商合成音频；书籍文件本身只保存在本地。讯飞/阿里/腾讯等需签名鉴权的平台请经「自定义代理」接入，密钥放代理服务端。'
+          : '系统语音免费离线可用；iOS 后台播放受系统限制，锁屏听书请添加并切换云端语音配置。'}
       </Text>
 
       <Card title="AI 服务（助手）">
@@ -179,15 +369,24 @@ export default function SettingsScreen({ settings, onChange, onBack, onDataResto
           <Text style={styles.inputLabel}>API 地址（OpenAI 兼容，如 https://api.deepseek.com/v1）</Text>
           <TextInput style={styles.input} placeholder="https://api.example.com/v1"
             placeholderTextColor={COLORS.faint} autoCapitalize="none"
-            value={settings.aiBaseUrl} onChangeText={v => set({ aiBaseUrl: v })} />
+            value={aiDraft.aiBaseUrl}
+            onChangeText={v => setAiDraft(d => ({ ...d, aiBaseUrl: v }))} />
           <Text style={[styles.inputLabel, { marginTop: 16 }]}>API Key（仅保存在本机）</Text>
           <TextInput style={styles.input} placeholder="sk-…"
             placeholderTextColor={COLORS.faint} autoCapitalize="none" secureTextEntry
-            value={settings.aiApiKey} onChangeText={v => set({ aiApiKey: v })} />
+            value={aiDraft.aiApiKey}
+            onChangeText={v => setAiDraft(d => ({ ...d, aiApiKey: v }))} />
           <Text style={[styles.inputLabel, { marginTop: 16 }]}>模型名（如 deepseek-chat / gpt-4o-mini）</Text>
           <TextInput style={styles.input} placeholder="模型名"
             placeholderTextColor={COLORS.faint} autoCapitalize="none"
-            value={settings.aiModel} onChangeText={v => set({ aiModel: v })} />
+            value={aiDraft.aiModel}
+            onChangeText={v => setAiDraft(d => ({ ...d, aiModel: v }))} />
+          <View style={styles.formActions}>
+            <TouchableOpacity style={[styles.saveBtn, aiDirty && styles.saveBtnDirty]} onPress={saveAi}>
+              <Text style={styles.saveBtnText}>{aiDirty ? '保存（未保存）' : '保存'}</Text>
+            </TouchableOpacity>
+            {aiDirty && <Text style={styles.unsavedMark}>有未保存修改</Text>}
+          </View>
         </View>
       </Card>
       <Text style={styles.hint}>
@@ -237,7 +436,7 @@ export default function SettingsScreen({ settings, onChange, onBack, onDataResto
 
       <Card title="关于">
         <Row label="知阅 AI" last>
-          <Text style={styles.version}>v0.3.3</Text>
+          <Text style={styles.version}>v0.3.4</Text>
         </Row>
       </Card>
       <Text style={styles.hint}>个人本地 AI 阅读器：书架、发现、沉浸阅读、AI 朗读与助手。</Text>
@@ -281,4 +480,31 @@ const styles = StyleSheet.create({
   privacyText: { fontSize: 14, lineHeight: 22, color: COLORS.ink },
   actionBtn: { fontSize: 15, lineHeight: 21, color: COLORS.accent, fontWeight: '600' },
   version: { fontSize: 15, lineHeight: 21, color: COLORS.sub },
+  feedback: { marginHorizontal: 20, marginTop: 14, backgroundColor: COLORS.accentSoft,
+              borderRadius: 10, paddingHorizontal: 14, paddingVertical: 10 },
+  feedbackText: { color: COLORS.accent, fontSize: 14, lineHeight: 20, fontWeight: '600' },
+  configList: { paddingHorizontal: 14, paddingVertical: 12 },
+  configItem: { flexDirection: 'row', alignItems: 'center', borderWidth: 0.5,
+                borderColor: COLORS.line, borderRadius: 12, paddingHorizontal: 14,
+                paddingVertical: 12, marginBottom: 10, backgroundColor: '#FFFDF7' },
+  configItemOn: { borderColor: COLORS.accent, borderWidth: 1.5 },
+  configName: { fontSize: 16, lineHeight: 22, color: COLORS.ink, fontWeight: '600' },
+  configSub: { fontSize: 12, lineHeight: 17, color: COLORS.sub, marginTop: 3 },
+  inUse: { color: COLORS.accent, fontSize: 13, lineHeight: 18, fontWeight: '700', marginLeft: 8 },
+  configActions: { flexDirection: 'row', gap: 14, marginLeft: 12 },
+  addConfigBtn: { borderWidth: 1, borderColor: COLORS.accent, borderRadius: 12,
+                  alignItems: 'center', paddingVertical: 12, marginTop: 4 },
+  addConfigText: { color: COLORS.accent, fontSize: 15, lineHeight: 21, fontWeight: '700' },
+  voiceForm: { borderTopWidth: 0.5, borderTopColor: COLORS.line, marginTop: 12, paddingTop: 14 },
+  formTitle: { fontSize: 16, lineHeight: 22, fontWeight: '700', color: COLORS.ink, marginBottom: 12 },
+  formHint: { fontSize: 12, lineHeight: 18, color: COLORS.faint, marginBottom: 12 },
+  formActions: { flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 18 },
+  saveBtn: { backgroundColor: COLORS.accent, borderRadius: 20, paddingHorizontal: 28,
+             paddingVertical: 11, opacity: 0.55 },
+  saveBtnDirty: { opacity: 1 },
+  saveBtnText: { color: '#fff', fontSize: 15, lineHeight: 21, fontWeight: '700' },
+  testBtn: { borderWidth: 1, borderColor: COLORS.line, borderRadius: 20,
+             paddingHorizontal: 20, paddingVertical: 11 },
+  testBtnText: { color: COLORS.accent, fontSize: 15, lineHeight: 21, fontWeight: '600' },
+  unsavedMark: { color: COLORS.gold, fontSize: 13, lineHeight: 18, fontWeight: '700' },
 });

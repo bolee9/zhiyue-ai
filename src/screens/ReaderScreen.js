@@ -39,15 +39,22 @@ export default function ReaderScreen({
 
   const pages = useMemo(() => {
     const marginH = settings.marginH ?? 24;
-    const charsPerLine = Math.max(8, Math.floor((layout.w - marginH * 2) / settings.fontSize));
+    // 宋体字形略宽、黑体略窄，按字体档位微调每行字数估算
+    const charFactor = settings.fontFamily === 'serif' ? 1.0 : 0.99;
+    const charsPerLine = Math.max(8,
+      Math.floor((layout.w - marginH * 2) / (settings.fontSize * charFactor)));
     const linePx = settings.fontSize * settings.lineHeight;
-    const linesPerPage = Math.max(6, Math.floor((layout.h - 150) / linePx));
+    // 可用高度 = 屏高 - 顶边距56 - 底边距40；只留 0.3 行余量，
+    // 旧版预留150px+首页再扣3行，页底常空出大片（用户反馈上下空隙太大）
+    const linesPerPage = Math.max(6, Math.floor((layout.h - 96) / linePx - 0.3));
+    // 首页章节标题实际占高约 32(行高)+14(下边距)，按行折算，不再固定扣3行
+    const titleLines = Math.ceil(46 / linePx);
     return paginateChapter(ch.paragraphs, {
       charsPerLine, linesPerPage,
-      firstPageLines: Math.max(5, linesPerPage - 3), // 首页给章节标题留位
+      firstPageLines: Math.max(5, linesPerPage - titleLines),
       paraGapLines: (settings.paraSpacing ?? 16) / linePx,
     });
-  }, [ch, layout, settings.fontSize, settings.lineHeight, settings.marginH, settings.paraSpacing]);
+  }, [ch, layout, settings.fontSize, settings.lineHeight, settings.marginH, settings.paraSpacing, settings.fontFamily]);
 
   // 位置变化（朗读推进/目录/搜索/书签跳转/改字号重分页）时同步到段落所在页
   useEffect(() => {
@@ -122,7 +129,7 @@ export default function ReaderScreen({
   // 否则它会抢占 responder，父级收不到点按（旧版「点击不容易弹出设置」的根因）。
   const paraAtY = y => {
     const items = pages[page]?.items || [];
-    const relY = y - 84; // 扣除正文 paddingTop
+    const relY = y - 56; // 扣除正文 paddingTop
     for (let i = 0; i < items.length; i++) {
       const f = itemFramesRef.current[i];
       if (f && relY >= f.y && relY <= f.y + f.h) return items[i].para;
@@ -302,16 +309,16 @@ export default function ReaderScreen({
       {readMode === 'page' ? (
         <View style={{ flex: 1 }} {...panResponder.panHandlers}>
           <Animated.View style={{ flex: 1, transform: [{ translateX: pageAnim }],
-            paddingHorizontal: settings.marginH ?? 24, paddingTop: 84, paddingBottom: 64 }}>
+            paddingHorizontal: settings.marginH ?? 24, paddingTop: 56, paddingBottom: 40 }}>
             {page === 0 && (
-              <Text style={[styles.chapterTitle, { color: theme.text, marginBottom: 18 }]}
+              <Text style={[styles.chapterTitle, { color: theme.text, marginBottom: 14 }]}
                 numberOfLines={2}>{ch.title}</Text>
             )}
             {(pages[page]?.items || []).map((it, i) => (
               <Text key={i}
                 onLayout={e => { itemFramesRef.current[i] = e.nativeEvent.layout; }}
                 style={[...paraTextStyle(it.para),
-                  { marginBottom: it.first ? (settings.paraSpacing ?? 16) : 0 }]}>
+                  { marginBottom: it.last ? (settings.paraSpacing ?? 16) : 0 }]}>
                 {it.text}
               </Text>
             ))}
@@ -743,11 +750,11 @@ function Sheet({ visible, theme, title, onClose, compact, children }) {
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
-  body: { paddingHorizontal: 24, paddingTop: 76, paddingBottom: 170 },
-  chapterHead: { marginBottom: 26, marginTop: 10 },
+  body: { paddingHorizontal: 24, paddingTop: 58, paddingBottom: 150 },
+  chapterHead: { marginBottom: 22, marginTop: 4 },
   chapterTitle: { fontSize: 23, fontWeight: '700', lineHeight: 32 },
   chapterMeta: { fontSize: 12, lineHeight: 17, marginTop: 8 },
-  para: { marginBottom: 16, textAlign: 'justify', borderRadius: 4, paddingHorizontal: 3 },
+  para: { marginBottom: 16, textAlign: 'justify', borderRadius: 4 },
   chapterFoot: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 30 },
   footBtn: { borderWidth: 1, borderRadius: 22, paddingHorizontal: 34, paddingVertical: 12 },
   topBar: { position: 'absolute', top: 0, left: 0, right: 0, paddingTop: 54, paddingBottom: 12,
@@ -789,7 +796,7 @@ const styles = StyleSheet.create({
   stepValue: { fontSize: 17, lineHeight: 24, fontWeight: '600', minWidth: 28, textAlign: 'center' },
   chips: { flexDirection: 'row', gap: 10 },
   chip: { borderWidth: 1, borderRadius: 17, paddingHorizontal: 16, paddingVertical: 9, justifyContent: 'center' },
-  pageFooter: { position: 'absolute', bottom: 30, left: 24, right: 24, flexDirection: 'row', justifyContent: 'space-between', gap: 16 },
+  pageFooter: { position: 'absolute', bottom: 16, left: 24, right: 24, flexDirection: 'row', justifyContent: 'space-between', gap: 16 },
   pageFooterText: { fontSize: 12, lineHeight: 17, flexShrink: 1 },
   swatch: { borderWidth: 1, borderRadius: 10, width: 62, height: 44,
             alignItems: 'center', justifyContent: 'center' },

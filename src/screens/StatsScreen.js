@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useCallback } from 'react';
-import { View, Text, TouchableOpacity, StyleSheet, ScrollView } from 'react-native';
+import { View, Text, TouchableOpacity, StyleSheet, ScrollView, TextInput, Alert } from 'react-native';
 import { listBooks, loadStats } from '../core/store';
 import { summarize, monthCalendar, formatDuration } from '../core/stats';
 import { bookStatus } from '../core/library';
@@ -14,6 +14,16 @@ export default function StatsScreen({ settings, onSettingsChange, onBack, refres
   const now = new Date();
   const [calYear, setCalYear] = useState(now.getFullYear());
   const [calMonth, setCalMonth] = useState(now.getMonth());
+  const [goalDraft, setGoalDraft] = useState(String(settings.dailyGoalMin || 30));
+  const [goalFeedback, setGoalFeedback] = useState('');
+  const goalDirty = goalDraft.trim() !== String(settings.dailyGoalMin || 30);
+  const saveGoal = () => {
+    const m = parseInt(goalDraft, 10);
+    if (!m || m < 1 || m > 1440) { Alert.alert('目标不正确', '请输入 1~1440 之间的分钟数'); return; }
+    onSettingsChange({ ...settings, dailyGoalMin: m });
+    setGoalDraft(String(m));
+    setGoalFeedback('✓ 每日目标已保存：' + m + ' 分钟');
+  };
 
   const refresh = useCallback(async () => {
     setStats(await loadStats());
@@ -76,12 +86,25 @@ export default function StatsScreen({ settings, onSettingsChange, onBack, refres
         <View style={styles.goalRow}>
           {[15, 30, 45, 60, 90].map(m => (
             <TouchableOpacity key={m}
-              onPress={() => onSettingsChange({ ...settings, dailyGoalMin: m })}
+              onPress={() => { onSettingsChange({ ...settings, dailyGoalMin: m });
+                setGoalDraft(String(m)); setGoalFeedback('✓ 每日目标已保存：' + m + ' 分钟'); }}
               style={[styles.goalChip, settings.dailyGoalMin === m && styles.goalChipOn]}>
               <Text style={[styles.goalText, settings.dailyGoalMin === m && styles.goalTextOn]}>{m} 分钟</Text>
             </TouchableOpacity>
           ))}
         </View>
+        <View style={styles.goalInputRow}>
+          <TextInput style={styles.goalInput} value={goalDraft} onChangeText={setGoalDraft}
+            keyboardType="number-pad" placeholder="自定义分钟" placeholderTextColor={COLORS.faint} />
+          <TouchableOpacity style={[styles.goalSaveBtn, !goalDirty && { opacity: 0.55 }]}
+            onPress={saveGoal}>
+            <Text style={styles.goalSaveText}>{goalDirty ? '保存（未保存）' : '保存'}</Text>
+          </TouchableOpacity>
+          {goalDirty && <Text style={styles.unsavedMark}>未保存</Text>}
+        </View>
+        {!!goalFeedback && !goalDirty && (
+          <Text style={[styles.cardHint, { color: COLORS.accent, fontWeight: '600' }]}>{goalFeedback}</Text>
+        )}
         <Text style={styles.cardHint}>
           今日 {formatDuration(sum.today)} / 目标 {settings.dailyGoalMin || 30} 分钟
           {sum.today >= goalSec ? '，已达成 🎉' : '，还差 ' + formatDuration(goalSec - sum.today)}
@@ -147,6 +170,13 @@ const styles = StyleSheet.create({
   goalChipOn: { backgroundColor: COLORS.accent },
   goalText: { fontSize: 14, lineHeight: 20, color: COLORS.sub },
   goalTextOn: { color: '#fff', fontWeight: '700' },
+  goalInputRow: { flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 16 },
+  goalInput: { width: 120, backgroundColor: COLORS.paper, borderRadius: 10,
+               paddingHorizontal: 14, paddingVertical: 11, fontSize: 15, lineHeight: 21, color: COLORS.ink },
+  goalSaveBtn: { backgroundColor: COLORS.accent, borderRadius: 20,
+                 paddingHorizontal: 22, paddingVertical: 11 },
+  goalSaveText: { color: '#fff', fontSize: 14, lineHeight: 20, fontWeight: '700' },
+  unsavedMark: { color: COLORS.gold, fontSize: 13, lineHeight: 18, fontWeight: '700' },
   calHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   calNav: { fontSize: 26, lineHeight: 36, color: COLORS.accent, paddingHorizontal: 8, paddingVertical: 4 },
   calRow: { flexDirection: 'row', marginTop: 16 },

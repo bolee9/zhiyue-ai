@@ -1,14 +1,15 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import { View, Text, TouchableOpacity, StyleSheet, Modal, ScrollView } from 'react-native';
 import BookCover from '../components/BookCover';
 import { COLORS } from '../theme';
-import { CLOUD_VOICES } from '../core/tts';
+import VoicePicker from '../components/VoicePicker';
+import { voicesForPlatform, resolveActiveConfig } from '../core/ttsConfig';
 
 const SPEEDS = [0.8, 1.0, 1.25, 1.5, 2.0, 2.5];
 
 export default function PlayerScreen({
   visible, book, content, position, playing, settings,
-  onClose, onToggle, onPrev, onNext, onSettingsChange, onOpenSettings,
+  onClose, onToggle, onPrev, onNext, onSettingsChange,
 }) {
   const { chapter, paragraph } = position;
   const ch = content.chapters[chapter];
@@ -19,8 +20,11 @@ export default function PlayerScreen({
     return total ? Math.round((done / total) * 100) : 0;
   }, [content, chapter, paragraph]);
 
-  const voiceName = settings.ttsEngine === 'cloud'
-    ? (CLOUD_VOICES.find(v => v.id === settings.ttsVoice)?.name || '云端神经语音')
+  const [showVoicePicker, setShowVoicePicker] = useState(false);
+  const activeConfig = resolveActiveConfig(settings);
+  const voiceName = activeConfig
+    ? activeConfig.name + ' · ' +
+      (voicesForPlatform(activeConfig.platform).find(v => v.id === activeConfig.voice)?.name || activeConfig.voice)
     : '系统语音（免费）';
 
   return (
@@ -91,16 +95,18 @@ export default function PlayerScreen({
             </View>
           </View>
 
-          <TouchableOpacity style={styles.voiceRow} onPress={onOpenSettings}>
+          <TouchableOpacity style={styles.voiceRow} onPress={() => setShowVoicePicker(true)}>
             <Text style={styles.voiceLabel}>音色</Text>
             <Text style={styles.voiceValue}>{voiceName} ›</Text>
           </TouchableOpacity>
           <Text style={styles.hint}>
-            {settings.ttsEngine === 'cloud'
-              ? '云端神经语音支持后台播放与锁屏控制'
-              : '系统语音免费离线；锁屏听书请在设置切换云端神经语音'}
+            {activeConfig
+              ? '云端神经语音支持后台播放与锁屏控制，点上方音色可原地切换'
+              : '系统语音免费离线；锁屏听书请点上方音色切换云端配置'}
           </Text>
         </ScrollView>
+        <VoicePicker visible={showVoicePicker} settings={settings}
+          onSettingsChange={onSettingsChange} onClose={() => setShowVoicePicker(false)} />
       </View>
     </Modal>
   );

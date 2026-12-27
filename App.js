@@ -49,7 +49,8 @@ export default function App() {
   const changeSettings = useCallback(s => {
     setSettings(s);
     saveSettings(s);
-    if (playerRef.current) playerRef.current.settings = s;
+    // 音色/配置/语速变更立即生效：播放中从当前段重合成，暂停中丢弃旧音频
+    if (playerRef.current) playerRef.current.updateSettings(s);
   }, []);
 
   /** 定时关闭朗读：15/30/60 分钟计时，或播完本章 */
@@ -114,7 +115,7 @@ export default function App() {
     const p = playerRef.current;
     if (!p) return;
     if (playing) await p.pause();
-    else if (settingsRef.current.ttsEngine === 'cloud' && p.pausedOnce) await p.resume();
+    else if (p.pausedOnce) await p.resume();
     else await p.play();
   }, [playing]);
 
@@ -264,7 +265,6 @@ export default function App() {
           onPrev={() => playerRef.current?.prev()}
           onNext={() => playerRef.current?.next()}
           onSettingsChange={changeSettings}
-          onOpenSettings={() => { setShowPlayer(false); setReaderBookId(null); openSettings(); }}
         />
       )}
     </View>

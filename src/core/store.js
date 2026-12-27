@@ -3,6 +3,7 @@ import * as FileSystem from 'expo-file-system';
 import { parseBook, bookStats } from './parsers';
 import { addSeconds } from './stats';
 import { migrateSettings } from './sources';
+import { migrateTtsSettings } from './ttsConfig';
 
 const META_KEY = 'zhiyue.books.v1';
 const SETTINGS_KEY = 'zhiyue.settings.v1';
@@ -161,8 +162,10 @@ export const DEFAULT_SETTINGS = {
   fontSize: 19, lineHeight: 1.9, theme: 'paper', // paper | night | eye
   fontFamily: 'default', // default | serif | sans
   paraSpacing: 16, marginH: 24, fontWeight: '400', bgCustom: '',
-  ttsEngine: 'system', // system | cloud
+  ttsEngine: 'system', // system | cloud（旧字段，与当前语音配置同步）
   ttsProxyUrl: '', ttsVoice: 'zh-CN-XiaoxiaoNeural', ttsSpeed: 1.0,
+  // ttsConfigs/ttsActiveConfigId 由 migrateTtsSettings 生成（旧单代理自动迁移），
+  // 不放默认值，否则会掩盖旧配置导致迁移不触发
   sleepTimer: 'off', // off | 15 | 30 | 60 | chapter
   aiBaseUrl: '', aiApiKey: '', aiModel: '',
   readMode: 'page', // page 滑动翻页 | scroll 上下滚动
@@ -175,7 +178,8 @@ export const DEFAULT_SETTINGS = {
 export async function loadSettings() {
   const saved = await getJson(SETTINGS_KEY, {});
   // v0.3.3 迁移：清除旧内置源记录，保留用户手动源（幂等）
-  return migrateSettings({ ...DEFAULT_SETTINGS, ...saved });
+  // v0.3.4 迁移：旧单语音代理 -> 多平台语音配置（幂等）
+  return migrateTtsSettings(migrateSettings({ ...DEFAULT_SETTINGS, ...saved }));
 }
 
 export async function saveSettings(settings) {
@@ -216,7 +220,7 @@ export async function importBackup(jsonText) {
     }
   }
   await saveMeta(data.books);
-  if (data.settings) await saveSettings(migrateSettings({ ...DEFAULT_SETTINGS, ...data.settings }));
+  if (data.settings) await saveSettings(migrateTtsSettings(migrateSettings({ ...DEFAULT_SETTINGS, ...data.settings })));
   if (data.wishlist) await saveWishlist(data.wishlist);
   if (data.searchHistory) await saveSearchHistory(data.searchHistory);
   if (data.aiChats) await saveAiChats(data.aiChats);

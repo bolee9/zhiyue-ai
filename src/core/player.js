@@ -28,6 +28,7 @@ export class Player {
     this.chapter = book.progress?.chapter || 0;
     this.paragraph = book.progress?.paragraph || 0;
     this.playing = false;
+    this.pausedOnce = false;
     this.stopCurrent = null;
     this.chunkQueue = [];
   }
@@ -72,6 +73,7 @@ export class Player {
 
   async pause() {
     this.playing = false;
+    this.pausedOnce = true;
     this.onState('paused');
     if (this.settings.ttsEngine === 'cloud') await pauseCloud();
     else if (this.stopCurrent) await this.stopCurrent();
@@ -89,6 +91,7 @@ export class Player {
   async prev() { await this.jump(this.chapter, Math.max(0, this.paragraph - 1)); }
 
   async jump(chapter, paragraph) {
+    this.pausedOnce = false;
     if (this.stopCurrent) await this.stopCurrent();
     this.chapter = chapter; this.paragraph = paragraph;
     this.emitPosition();

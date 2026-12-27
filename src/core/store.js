@@ -55,6 +55,8 @@ export async function importBook(uri, fileName) {
     id, fingerprint,
     title: parsed.title, author: parsed.author, format: parsed.format,
     chapters: stats.chapters, chars: stats.chars,
+    chapterParas: parsed.chapters.map(c => c.paragraphs.length),
+    totalParas: stats.paragraphs,
     category: '未分类', addedAt: Date.now(),
     progress: { chapter: 0, paragraph: 0, updatedAt: Date.now() },
     bookmarks: [],

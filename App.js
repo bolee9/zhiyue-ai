@@ -12,6 +12,8 @@ import MineScreen from './src/screens/MineScreen';
 import StatsScreen from './src/screens/StatsScreen';
 import NotesScreen from './src/screens/NotesScreen';
 import PlayerScreen from './src/screens/PlayerScreen';
+import AccountScreen from './src/screens/AccountScreen';
+import { syncNow, scheduleSync } from './src/core/sync';
 import MiniPlayer from './src/components/MiniPlayer';
 import {
   loadSettings, saveSettings, DEFAULT_SETTINGS, loadBookContent, recordReadingSeconds,
@@ -46,6 +48,23 @@ export default function App() {
 
   useEffect(() => { loadSettings().then(setSettings); }, []);
 
+  /** 账号同步：打开 App 拉取、切后台推送、阅读进度变化防抖推送（未登录静默跳过） */
+  const syncOptionsRef = useRef(null);
+  syncOptionsRef.current = {
+    onSettingsApplied: merged => { if (merged) setSettings(merged); setRefreshKey(k => k + 1); },
+  };
+  useEffect(() => {
+    syncNow(syncOptionsRef.current).catch(() => {});
+    const sub = AppState.addEventListener('change', s => {
+      if (s === 'background' || s === 'inactive') scheduleSync(syncOptionsRef.current, 0);
+      if (s === 'active') scheduleSync(syncOptionsRef.current, 1000);
+    });
+    return () => sub.remove();
+  }, []);
+  useEffect(() => {
+    if (session) scheduleSync(syncOptionsRef.current, 15000);
+  }, [position, session]);
+
   const changeSettings = useCallback(s => {
     setSettings(s);
     saveSettings(s);
@@ -79,6 +98,11 @@ export default function App() {
 
   /** 打开一本书：加载正文并建立/复用播放会话（阅读与听书共用进度） */
   const openBook = useCallback(async (book, { listen = false, jumpTo = null } = {}) => {
+    if (book.syncedOnly) {
+      Alert.alert('正文未同步到本机',
+        '这本书的进度与笔记已同步，但书籍文件还没到这台设备。重新导入同一本书后会自动接上进度与笔记；开启书籍文件同步后可自动下载。');
+      return;
+    }
     try {
       if (!session || session.book.id !== book.id) {
         if (playerRef.current) await playerRef.current.stop();
@@ -189,6 +213,12 @@ export default function App() {
           onBack={() => setMinePage('settings')} />
       );
     }
+    if (minePage === 'account') {
+      return (
+        <AccountScreen onBack={() => setMinePage(null)}
+          onSynced={merged => { if (merged) setSettings(merged); setRefreshKey(k => k + 1); }} />
+      );
+    }
     if (minePage === 'settings') {
       return (
         <SettingsScreen settings={settings} onChange={changeSettings}
@@ -202,6 +232,7 @@ export default function App() {
         onOpenStats={() => setMinePage('stats')}
         onOpenNotes={() => setMinePage('notes')}
         onOpenWishlist={() => goTab('discover')}
+        onOpenAccount={() => setMinePage('account')}
         onOpenSettings={() => setMinePage('settings')} />
     );
   };

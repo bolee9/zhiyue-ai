@@ -6,7 +6,7 @@ import { bookStatus } from '../core/library';
 import { COLORS } from '../theme';
 
 /** 我的 Tab：阅读数据总览入口 / 笔记 / 想读 / 设置 / 版本 */
-export default function MineScreen({ settings, onOpenStats, onOpenNotes, onOpenWishlist, onOpenSettings, refreshKey }) {
+export default function MineScreen({ settings, onOpenStats, onOpenNotes, onOpenWishlist, onOpenAccount, onOpenSettings, refreshKey }) {
   const [sum, setSum] = useState(null);
   const [books, setBooks] = useState([]);
   const [wishCount, setWishCount] = useState(0);
@@ -31,7 +31,7 @@ export default function MineScreen({ settings, onOpenStats, onOpenNotes, onOpenW
   return (
     <ScrollView style={styles.root} contentContainerStyle={{ paddingBottom: 120 }}>
       <Text style={styles.title}>我的</Text>
-      <Text style={styles.subTitle}>个人本地阅读 · 无账号 · 数据只存本机</Text>
+      <Text style={styles.subTitle}>个人阅读 · 登录账号后多设备同步进度与笔记</Text>
 
       <TouchableOpacity style={styles.dataCard} onPress={onOpenStats} activeOpacity={0.9}>
         <View style={styles.dataRow}>
@@ -57,15 +57,16 @@ export default function MineScreen({ settings, onOpenStats, onOpenNotes, onOpenW
         <Entry label="阅读数据" value={sum ? '累计 ' + formatDuration(sum.total) : ''} onPress={onOpenStats} />
         <Entry label="我的笔记与划线" value={notesCount + ' 条'} onPress={onOpenNotes} />
         <Entry label="想读收藏" value={wishCount + ' 本'} onPress={onOpenWishlist} />
+        <Entry label="账号与同步" value="多设备" onPress={onOpenAccount} />
         <Entry label="设置" value="" onPress={onOpenSettings} last />
       </View>
 
       <View style={styles.card}>
-        <Entry label="知阅 AI" value="v0.3.5" onPress={onOpenSettings} last />
+        <Entry label="知阅 AI" value="v0.4.0" onPress={onOpenSettings} last />
       </View>
       <Text style={styles.hint}>
-        书籍、进度、笔记与阅读记录只保存在本地。云端朗读与 AI 助手仅在你配置后，
-        把当前文本发送给你自己的服务商。
+        未登录时书籍、进度与笔记只保存在本地；登录后同步到你自己的 Cloudflare 服务。
+        云端朗读与 AI 助手仅在你配置后，把当前文本发送给你自己的服务商。
       </Text>
     </ScrollView>
   );

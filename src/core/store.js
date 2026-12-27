@@ -45,6 +45,11 @@ async function saveMeta(books) {
   await setJson(META_KEY, books);
 }
 
+/** 同步层写回书架元数据 */
+export async function saveBooksMeta(books) {
+  await saveMeta(books);
+}
+
 /** 导入：读取文件 -> 解析 -> 去重 -> 落盘。返回 {book, duplicate} */
 export async function importBook(uri, fileName) {
   await ensureDir();
@@ -60,7 +65,18 @@ export async function importBook(uri, fileName) {
 
   const books = await listBooks();
   const dup = books.find(b => b.fingerprint === fingerprint);
-  if (dup) return { book: dup, duplicate: true };
+  if (dup && !dup.syncedOnly) return { book: dup, duplicate: true };
+  if (dup && dup.syncedOnly) {
+    // 同步占位书：写入正文并接上已同步的进度/笔记/书签
+    await FileSystem.writeAsStringAsync(BOOK_DIR + dup.id + '.json', JSON.stringify(parsed));
+    const filled = {
+      ...dup, syncedOnly: false,
+      chapterParas: parsed.chapters.map(c => c.paragraphs.length),
+      totalParas: stats.paragraphs, chapters: stats.chapters, chars: stats.chars,
+    };
+    await saveMeta(books.map(b => (b.id === dup.id ? filled : b)));
+    return { book: filled, duplicate: false };
+  }
 
   const id = 'book_' + Date.now().toString(36);
   const contentPath = BOOK_DIR + id + '.json';

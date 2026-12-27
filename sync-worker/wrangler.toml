@@ -1,0 +1,15 @@
+name = "zhiyue-sync"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+
+# D1 数据库绑定：先执行 wrangler d1 create zhiyue-sync，
+# 把输出的 database_id 填到下面，再执行 schema.sql 建表。
+[[d1_databases]]
+binding = "DB"
+database_name = "zhiyue-sync"
+database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
+
+# 书籍文件同步（可选，本期预留）：创建 R2 桶后取消注释
+# [[r2_buckets]]
+# binding = "FILES"
+# bucket_name = "zhiyue-books"

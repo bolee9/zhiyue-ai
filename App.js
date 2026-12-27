@@ -5,6 +5,7 @@ import BookshelfScreen from './src/screens/BookshelfScreen';
 import ReaderScreen from './src/screens/ReaderScreen';
 import SettingsScreen from './src/screens/SettingsScreen';
 import DiscoverScreen from './src/screens/DiscoverScreen';
+import SourcesScreen from './src/screens/SourcesScreen';
 import ContinueScreen from './src/screens/ContinueScreen';
 import AiScreen from './src/screens/AiScreen';
 import MineScreen from './src/screens/MineScreen';
@@ -28,7 +29,8 @@ const TABS = [
 
 export default function App() {
   const [tab, setTab] = useState('shelf');
-  const [minePage, setMinePage] = useState(null); // null | stats | notes | settings
+  const [minePage, setMinePage] = useState(null);
+  const [showSources, setShowSources] = useState(false); // null | stats | notes | settings
   const [readerBookId, setReaderBookId] = useState(null);
   const [settings, setSettings] = useState(DEFAULT_SETTINGS);
   const [session, setSession] = useState(null); // {book, content}
@@ -142,9 +144,15 @@ export default function App() {
       );
     }
     if (tab === 'discover') {
+      if (showSources) {
+        return (
+          <SourcesScreen settings={settings} onSettingsChange={changeSettings}
+            onBack={() => setShowSources(false)} />
+        );
+      }
       return (
         <DiscoverScreen settings={settings} onSettingsChange={changeSettings}
-          onImported={() => goTab('shelf')} />
+          onImported={() => goTab('shelf')} onOpenSources={() => setShowSources(true)} />
       );
     }
     if (tab === 'reading') {

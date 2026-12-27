@@ -4,10 +4,11 @@
  * 不依赖 React Native，可用 node 直接测试。
  */
 
-function gutendexUrl(query, languages) {
+function gutendexUrl(query, languages, page) {
   const params = [];
   if (query) params.push('search=' + encodeURIComponent(query));
   params.push('languages=' + (languages || 'zh,en'));
+  if (page && page > 1) params.push('page=' + page);
   return 'https://gutendex.com/books?' + params.join('&');
 }
 

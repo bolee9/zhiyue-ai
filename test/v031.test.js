@@ -64,3 +64,58 @@ assert(doc.coverUrl.includes('prideprejudice00aust'));
 assert(PRESET_OPDS.length >= 1 && PRESET_OPDS[0].url.startsWith('https://'));
 
 console.log('v031 tests passed');
+
+/* ---- 统一搜索归一化 / Google Books / 书源管理 ---- */
+const {
+  googleBooksUrl, normalizeGoogleBook, gutenbergOpdsSearchUrl,
+  normalizeGutenbergOpdsEntry, availabilityOf, buildSourceList,
+  addCustomSource, removeCustomSource, setSourceEnabled, recordSourceStatus,
+  sourceTestUrl,
+} = require('../src/core/sources');
+
+assert(googleBooksUrl('austen', 20).includes('startIndex=20'));
+const gbPublic = normalizeGoogleBook({ id: 'x1',
+  volumeInfo: { title: 'Pride and Prejudice', authors: ['Jane Austen'], publishedDate: '1813',
+    imageLinks: { thumbnail: 'http://books.google.com/thumb.jpg' } },
+  accessInfo: { publicDomain: true, epub: { downloadLink: 'https://books.google.com/epub' } },
+  saleInfo: {} });
+assert.strictEqual(gbPublic.download.ext, 'epub');
+assert(gbPublic.coverUrl.startsWith('https:'));
+assert.strictEqual(availabilityOf(gbPublic).kind, 'download');
+const gbPaid = normalizeGoogleBook({ id: 'x2',
+  volumeInfo: { title: '新书', previewLink: 'https://books.google.com/preview' },
+  accessInfo: { publicDomain: false, epub: { downloadLink: 'https://should.not/use' } },
+  saleInfo: { buyLink: 'https://books.google.com/buy' } });
+assert.strictEqual(gbPaid.download, null, '非公版绝不可下载');
+assert.strictEqual(availabilityOf(gbPaid).kind, 'metadata');
+assert.strictEqual(gbPaid.pageUrl, 'https://books.google.com/buy');
+const gbNoLink = normalizeGoogleBook({ id: 'x3', volumeInfo: { title: '公版无链' },
+  accessInfo: { publicDomain: true }, saleInfo: {} });
+assert.strictEqual(gbNoLink.download, null);
+
+assert(gutenbergOpdsSearchUrl('pride').includes('search.opds/?query=pride'));
+const gopds = normalizeGutenbergOpdsEntry({ id: 'e1', title: 'Pride', author: 'Austen',
+  summary: '', download: { url: 'https://www.gutenberg.org/files/1342.epub', ext: 'epub' }, navUrl: '' });
+assert.strictEqual(gopds.source, 'gutenbergOpds');
+assert.strictEqual(availabilityOf(gopds).kind, 'download');
+assert.strictEqual(availabilityOf({ source: 'archive', iaIds: ['a'] }).kind, 'check');
+assert.strictEqual(availabilityOf({ source: 'openlibrary', downloadable: false }).kind, 'metadata');
+
+let st = { sourcesEnabled: {}, customSources: [], sourceStatus: {}, opdsUrl: '' };
+let list = buildSourceList(st);
+assert(list.length >= 7 && list.every(x => x.builtin && x.enabled && !x.status));
+st = addCustomSource(st, '我的 Calibre', 'https://example.com/opds');
+st = addCustomSource(st, '重复', 'https://example.com/opds');
+assert.strictEqual(st.customSources.length, 1, '重复 URL 不重复添加');
+const cid = st.customSources[0].id;
+st = setSourceEnabled(st, 'googlebooks', false);
+st = recordSourceStatus(st, 'gutenberg', true, 123, 'HTTP 200');
+list = buildSourceList(st);
+assert.strictEqual(list.find(x => x.key === 'googlebooks').enabled, false);
+assert.strictEqual(list.find(x => x.key === 'gutenberg').status.ms, 123);
+assert.strictEqual(list.find(x => x.key === cid).builtin, false);
+assert.strictEqual(sourceTestUrl(cid, st), 'https://example.com/opds');
+assert(sourceTestUrl('googlebooks', st).includes('googleapis.com'));
+st = removeCustomSource(st, cid);
+assert.strictEqual(st.customSources.length, 0);
+console.log('v031 sources tests passed');

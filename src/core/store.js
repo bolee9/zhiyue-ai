@@ -165,7 +165,8 @@ export const DEFAULT_SETTINGS = {
   sleepTimer: 'off', // off | 15 | 30 | 60 | chapter
   aiBaseUrl: '', aiApiKey: '', aiModel: '',
   readMode: 'page', // page 滑动翻页 | scroll 上下滚动
-  sourcesEnabled: { gutenberg: true, wikisource: true, openlibrary: true, archive: true, opds: true },
+  sourcesEnabled: { gutenberg: true, gutenbergOpds: true, wikisource: true, openlibrary: true, archive: true, googlebooks: true, opds: true },
+  customSources: [], sourceStatus: {},
   dailyGoalMin: 30,
   shelfView: 'grid', shelfSort: 'recentRead',
 };

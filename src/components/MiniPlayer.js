@@ -33,13 +33,13 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: 4 }, elevation: 4,
   },
   meta: { flex: 1, marginLeft: 12 },
-  title: { fontSize: 15, fontWeight: '600', color: COLORS.ink },
-  chapter: { fontSize: 12, color: COLORS.sub, marginTop: 3 },
+  title: { fontSize: 15, lineHeight: 21, fontWeight: '600', color: COLORS.ink },
+  chapter: { fontSize: 12, lineHeight: 17, color: COLORS.sub, marginTop: 3 },
   playBtn: {
     width: 40, height: 40, borderRadius: 20, backgroundColor: COLORS.accent,
     alignItems: 'center', justifyContent: 'center',
   },
-  playIcon: { color: '#fff', fontSize: 14, fontWeight: '700' },
-  closeBtn: { marginLeft: 10, padding: 4 },
-  closeIcon: { color: COLORS.faint, fontSize: 15 },
+  playIcon: { color: '#fff', fontSize: 14, lineHeight: 20, fontWeight: '700' },
+  closeBtn: { marginLeft: 10, paddingHorizontal: 6, paddingVertical: 8 },
+  closeIcon: { color: COLORS.faint, fontSize: 15, lineHeight: 21 },
 });

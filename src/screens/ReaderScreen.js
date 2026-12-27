@@ -1,8 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   View, Text, FlatList, TouchableOpacity, StyleSheet, Modal, ScrollView,
-  Alert, TextInput, Dimensions,
+  Alert, TextInput, Dimensions, Animated, PanResponder,
 } from 'react-native';
+import { paginateChapter, pageOfParagraph, firstParaOfPage } from '../core/pagination';
 import { Clipboard } from 'react-native';
 import { saveProgress, updateBook, addNote, deleteNote } from '../core/store';
 import { THEMES, formatChars, resolveTheme, FONT_OPTIONS, BG_PRESETS, fontFamilyOf } from '../theme';
@@ -22,6 +23,27 @@ export default function ReaderScreen({
   const touchRef = useRef(null);
   const theme = resolveTheme(settings);
   const ch = content.chapters[chapter];
+  const readMode = settings.readMode || 'page';
+  const [layout, setLayout] = useState({ w: SCREEN_W, h: SCREEN_H });
+  const [page, setPage] = useState(0);
+  const pageAnim = useRef(new Animated.Value(0)).current;
+
+  const pages = useMemo(() => {
+    const marginH = settings.marginH ?? 24;
+    const charsPerLine = Math.max(8, Math.floor((layout.w - marginH * 2) / settings.fontSize));
+    const linePx = settings.fontSize * settings.lineHeight;
+    const linesPerPage = Math.max(6, Math.floor((layout.h - 150) / linePx));
+    return paginateChapter(ch.paragraphs, {
+      charsPerLine, linesPerPage,
+      firstPageLines: Math.max(5, linesPerPage - 3), // 首页给章节标题留位
+      paraGapLines: (settings.paraSpacing ?? 16) / linePx,
+    });
+  }, [ch, layout, settings.fontSize, settings.lineHeight, settings.marginH, settings.paraSpacing]);
+
+  // 位置变化（朗读推进/目录/搜索/书签跳转/改字号重分页）时同步到段落所在页
+  useEffect(() => {
+    if (readMode === 'page') setPage(pageOfParagraph(pages, paragraph));
+  }, [pages, paragraph, chapter, readMode]);
 
   const chapterChars = useMemo(
     () => content.chapters.map(c => c.paragraphs.reduce((n, p) => n + p.length, 0)),
@@ -41,7 +63,7 @@ export default function ReaderScreen({
 
   // 朗读/跳转时把当前段滚动到可视区
   useEffect(() => {
-    if (playing || panel) {
+    if (readMode === 'scroll' && (playing || panel)) {
       listRef.current?.scrollToIndex({ index: paragraph, animated: true, viewPosition: 0.3 });
     }
   }, [paragraph, chapter]);
@@ -49,6 +71,47 @@ export default function ReaderScreen({
   const jump = (c, p) => playerRef.current?.jump(c, p);
   const prevChapter = () => chapter > 0 && jump(chapter - 1, 0);
   const nextChapter = () => chapter < content.chapters.length - 1 && jump(chapter + 1, 0);
+
+  const animateTurn = dir => {
+    pageAnim.setValue(dir * 36);
+    Animated.timing(pageAnim, { toValue: 0, duration: 180, useNativeDriver: true }).start();
+  };
+  const turnPage = dir => {
+    const target = page + dir;
+    if (target >= 0 && target < pages.length) {
+      setPage(target);
+      animateTurn(dir);
+      jump(chapter, firstParaOfPage(pages, target));
+    } else if (dir > 0) {
+      nextChapter();
+    } else if (chapter > 0) {
+      const prevParas = content.chapters[chapter - 1].paragraphs.length;
+      jump(chapter - 1, Math.max(0, prevParas - 1));
+    }
+  };
+  const turnRef = useRef(turnPage);
+  turnRef.current = turnPage;
+
+  const panResponder = useMemo(() => PanResponder.create({
+    onStartShouldSetPanResponder: () => true,
+    onMoveShouldSetPanResponder: (_, g) => Math.abs(g.dx) > 14 && Math.abs(g.dx) > Math.abs(g.dy) * 1.4,
+    onPanResponderMove: (_, g) => pageAnim.setValue(Math.max(-90, Math.min(90, g.dx * 0.55))),
+    onPanResponderRelease: (_, g) => {
+      const quick = Math.abs(g.vx) > 0.35;
+      if (g.dx < -46 || (quick && g.vx < 0 && g.dx < -14)) turnRef.current(1);
+      else if (g.dx > 46 || (quick && g.vx > 0 && g.dx > 14)) turnRef.current(-1);
+      else if (Math.abs(g.dx) < 12 && Math.abs(g.dy) < 12) {
+        const x = g.x0;
+        if (x < SCREEN_W * 0.3) turnRef.current(-1);
+        else if (x > SCREEN_W * 0.7) turnRef.current(1);
+        else setShowBars(v => !v);
+      }
+      Animated.timing(pageAnim, { toValue: 0, duration: 160, useNativeDriver: true }).start();
+    },
+    onPanResponderTerminate: () => {
+      Animated.timing(pageAnim, { toValue: 0, duration: 160, useNativeDriver: true }).start();
+    },
+  }), [pageAnim]);
 
   // 点按区域：左 30% 上滚一屏，右 30% 下滚一屏，中央呼出/隐藏工具栏
   const onTouchStart = e => {
@@ -135,8 +198,47 @@ export default function ReaderScreen({
     return out;
   }, [query, content]);
 
+  const paraTextStyle = index => [styles.para, {
+    color: theme.text,
+    fontSize: settings.fontSize,
+    lineHeight: settings.fontSize * settings.lineHeight,
+    fontFamily: fontFamilyOf(settings),
+    fontWeight: settings.fontWeight || '400',
+    marginBottom: settings.paraSpacing ?? 16,
+    backgroundColor: index === paragraph ? theme.highlight
+      : highlightedParas.has(index) ? 'rgba(196,154,76,0.35)' : 'transparent',
+  }];
+
   return (
-    <View style={[styles.root, { backgroundColor: theme.bg }]}>
+    <View style={[styles.root, { backgroundColor: theme.bg }]}
+      onLayout={e => setLayout({ w: e.nativeEvent.layout.width, h: e.nativeEvent.layout.height })}>
+      {readMode === 'page' ? (
+        <View style={{ flex: 1 }} {...panResponder.panHandlers}>
+          <Animated.View style={{ flex: 1, transform: [{ translateX: pageAnim }],
+            paddingHorizontal: settings.marginH ?? 24, paddingTop: 84, paddingBottom: 64 }}>
+            {page === 0 && (
+              <Text style={[styles.chapterTitle, { color: theme.text, marginBottom: 18 }]}
+                numberOfLines={2}>{ch.title}</Text>
+            )}
+            {(pages[page]?.items || []).map((it, i) => (
+              <Text key={i}
+                onLongPress={() => paragraphMenu(it.para, ch.paragraphs[it.para])}
+                style={[...paraTextStyle(it.para),
+                  { marginBottom: it.first ? (settings.paraSpacing ?? 16) : 0 }]}>
+                {it.text}
+              </Text>
+            ))}
+          </Animated.View>
+          <View style={styles.pageFooter}>
+            <Text style={[styles.pageFooterText, { color: theme.sub }]} numberOfLines={1}>
+              {ch.title}
+            </Text>
+            <Text style={[styles.pageFooterText, { color: theme.sub }]}>
+              {page + 1} / {pages.length} 页 · 全书 {percent}%
+            </Text>
+          </View>
+        </View>
+      ) : (
       <View style={{ flex: 1 }} onTouchStart={onTouchStart} onTouchEnd={onTouchEnd}>
         <FlatList
           ref={listRef}
@@ -185,6 +287,7 @@ export default function ReaderScreen({
           )}
         />
       </View>
+      )}
 
       {showBars && (
         <>
@@ -219,7 +322,7 @@ export default function ReaderScreen({
               </TouchableOpacity>
             </View>
             <Text style={[styles.percent, { color: theme.sub }]}>
-              {ch.title} · 第 {paragraph + 1}/{ch.paragraphs.length} 段 · 全书 {percent}%
+              {ch.title} · {readMode === 'page' ? `第 ${page + 1}/${pages.length} 页` : `第 ${paragraph + 1}/${ch.paragraphs.length} 段`} · 全书 {percent}%
             </Text>
             <View style={styles.actionRow}>
               <BarAction label="目录" theme={theme} onPress={() => setPanel('toc')} />
@@ -354,6 +457,19 @@ export default function ReaderScreen({
 
       {/* 阅读设置面板 */}
       <Sheet visible={panel === 'settings'} theme={theme} title="阅读设置" onClose={() => setPanel(null)} compact>
+        <View style={styles.settingRow}>
+          <Text style={[styles.settingLabel, { color: theme.text }]}>翻页方式</Text>
+          <View style={styles.chips}>
+            {[{ v: 'page', l: '滑动翻页' }, { v: 'scroll', l: '上下滚动' }].map(o => (
+              <TouchableOpacity key={o.v}
+                onPress={() => onSettingsChange({ ...settings, readMode: o.v })}
+                style={[styles.chip, { borderColor: theme.line },
+                  readMode === o.v && { backgroundColor: theme.accent, borderColor: theme.accent }]}>
+                <Text style={{ color: readMode === o.v ? '#fff' : theme.text, fontSize: 14, lineHeight: 20 }}>{o.l}</Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+        </View>
         <View style={styles.settingRow}>
           <Text style={[styles.settingLabel, { color: theme.text }]}>字号</Text>
           <View style={styles.stepper}>
@@ -512,15 +628,15 @@ const styles = StyleSheet.create({
   body: { paddingHorizontal: 24, paddingTop: 76, paddingBottom: 170 },
   chapterHead: { marginBottom: 26, marginTop: 10 },
   chapterTitle: { fontSize: 23, fontWeight: '700', lineHeight: 32 },
-  chapterMeta: { fontSize: 12, marginTop: 8 },
+  chapterMeta: { fontSize: 12, lineHeight: 17, marginTop: 8 },
   para: { marginBottom: 16, textAlign: 'justify', borderRadius: 4, paddingHorizontal: 3 },
   chapterFoot: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 30 },
   footBtn: { borderWidth: 1, borderRadius: 22, paddingHorizontal: 34, paddingVertical: 12 },
   topBar: { position: 'absolute', top: 0, left: 0, right: 0, paddingTop: 54, paddingBottom: 12,
             paddingHorizontal: 18, flexDirection: 'row', alignItems: 'center',
             borderBottomWidth: 0.5 },
-  topBtn: { fontSize: 15 },
-  topTitle: { flex: 1, textAlign: 'center', fontSize: 16, fontWeight: '600', marginHorizontal: 12 },
+  topBtn: { fontSize: 15, lineHeight: 21 },
+  topTitle: { flex: 1, textAlign: 'center', fontSize: 16, lineHeight: 22, fontWeight: '600', marginHorizontal: 12 },
   topActions: { flexDirection: 'row', gap: 18 },
   bottomBar: { position: 'absolute', bottom: 0, left: 0, right: 0, paddingHorizontal: 20,
                paddingTop: 14, paddingBottom: 30, borderTopWidth: 0.5 },
@@ -529,16 +645,16 @@ const styles = StyleSheet.create({
   sliderTrack: { height: 3, borderRadius: 2, overflow: 'hidden' },
   sliderFill: { height: 3 },
   sliderThumb: { position: 'absolute', width: 14, height: 14, borderRadius: 7 },
-  percent: { textAlign: 'center', fontSize: 12, marginTop: 6 },
+  percent: { textAlign: 'center', fontSize: 12, lineHeight: 17, marginTop: 6 },
   actionRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 14 },
   listenBtn: { borderRadius: 22, paddingHorizontal: 30, paddingVertical: 11 },
-  listenText: { color: '#fff', fontSize: 15, fontWeight: '700' },
+  listenText: { color: '#fff', fontSize: 15, lineHeight: 21, fontWeight: '700' },
   sheetMask: { flex: 1, backgroundColor: 'rgba(30,26,20,0.35)' },
   sheet: { height: '78%', borderTopLeftRadius: 20, borderTopRightRadius: 20, paddingBottom: 26 },
   sheetCompact: { height: 'auto', paddingBottom: 36 },
   sheetHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',
                  paddingHorizontal: 22, paddingVertical: 18 },
-  sheetTitle: { fontSize: 18, fontWeight: '700' },
+  sheetTitle: { fontSize: 18, lineHeight: 25, fontWeight: '700' },
   tocItem: { height: 54, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 22, gap: 12 },
   searchWrap: { marginHorizontal: 20, borderRadius: 12, paddingHorizontal: 14 },
   searchInput: { paddingVertical: 12, fontSize: 16 },
@@ -547,13 +663,15 @@ const styles = StyleSheet.create({
   emptyHint: { fontSize: 14, lineHeight: 22, paddingHorizontal: 22, paddingTop: 20 },
   settingRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',
                 paddingHorizontal: 22, paddingVertical: 14 },
-  settingLabel: { fontSize: 16 },
+  settingLabel: { fontSize: 16, lineHeight: 22 },
   stepper: { flexDirection: 'row', alignItems: 'center', gap: 16 },
-  stepBtn: { borderWidth: 1, borderRadius: 18, width: 56, height: 36,
+  stepBtn: { borderWidth: 1, borderRadius: 19, width: 56, height: 40,
              alignItems: 'center', justifyContent: 'center' },
-  stepValue: { fontSize: 17, fontWeight: '600', minWidth: 28, textAlign: 'center' },
+  stepValue: { fontSize: 17, lineHeight: 24, fontWeight: '600', minWidth: 28, textAlign: 'center' },
   chips: { flexDirection: 'row', gap: 10 },
-  chip: { borderWidth: 1, borderRadius: 16, paddingHorizontal: 16, paddingVertical: 8 },
-  swatch: { borderWidth: 1, borderRadius: 10, width: 62, height: 40,
+  chip: { borderWidth: 1, borderRadius: 17, paddingHorizontal: 16, paddingVertical: 9, justifyContent: 'center' },
+  pageFooter: { position: 'absolute', bottom: 26, left: 24, right: 24, flexDirection: 'row', justifyContent: 'space-between', gap: 16 },
+  pageFooterText: { fontSize: 12, lineHeight: 17, flexShrink: 1 },
+  swatch: { borderWidth: 1, borderRadius: 10, width: 62, height: 44,
             alignItems: 'center', justifyContent: 'center' },
 });

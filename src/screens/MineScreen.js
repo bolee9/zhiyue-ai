@@ -61,7 +61,7 @@ export default function MineScreen({ settings, onOpenStats, onOpenNotes, onOpenW
       </View>
 
       <View style={styles.card}>
-        <Entry label="知阅 AI" value="v0.3.0" onPress={onOpenSettings} last />
+        <Entry label="知阅 AI" value="v0.3.1" onPress={onOpenSettings} last />
       </View>
       <Text style={styles.hint}>
         书籍、进度、笔记与阅读记录只保存在本地。云端朗读与 AI 助手仅在你配置后，
@@ -73,21 +73,21 @@ export default function MineScreen({ settings, onOpenStats, onOpenNotes, onOpenW
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: COLORS.paper, paddingTop: 58 },
-  title: { fontSize: 30, fontWeight: '700', color: COLORS.ink, letterSpacing: 1, paddingHorizontal: 22 },
-  subTitle: { fontSize: 12, color: COLORS.sub, marginTop: 4, paddingHorizontal: 22 },
+  title: { fontSize: 30, lineHeight: 42, fontWeight: '700', color: COLORS.ink, letterSpacing: 1, paddingHorizontal: 22 },
+  subTitle: { fontSize: 12, lineHeight: 17, color: COLORS.sub, marginTop: 4, paddingHorizontal: 22 },
   dataCard: { marginHorizontal: 20, marginTop: 22, backgroundColor: COLORS.accent, borderRadius: 18,
               padding: 22 },
   dataRow: { flexDirection: 'row' },
   dataCell: { flex: 1, alignItems: 'center' },
-  dataValue: { fontSize: 20, fontWeight: '700', color: '#fff' },
-  dataLabel: { fontSize: 12, color: 'rgba(255,255,255,0.75)', marginTop: 5 },
-  dataHint: { fontSize: 12, color: 'rgba(255,255,255,0.75)', marginTop: 18, textAlign: 'center' },
+  dataValue: { fontSize: 20, lineHeight: 28, fontWeight: '700', color: '#fff' },
+  dataLabel: { fontSize: 12, lineHeight: 17, color: 'rgba(255,255,255,0.75)', marginTop: 5 },
+  dataHint: { fontSize: 12, lineHeight: 17, color: 'rgba(255,255,255,0.75)', marginTop: 18, textAlign: 'center' },
   card: { marginHorizontal: 20, marginTop: 20, backgroundColor: '#FFFDF7', borderRadius: 16,
           borderWidth: 0.5, borderColor: COLORS.line, overflow: 'hidden' },
   entry: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',
            paddingHorizontal: 18, paddingVertical: 17 },
   entryBorder: { borderBottomWidth: 0.5, borderBottomColor: COLORS.line },
-  entryLabel: { fontSize: 16, color: COLORS.ink },
-  entryValue: { fontSize: 14, color: COLORS.sub },
+  entryLabel: { fontSize: 16, lineHeight: 22, color: COLORS.ink },
+  entryValue: { fontSize: 14, lineHeight: 20, color: COLORS.sub },
   hint: { fontSize: 13, lineHeight: 20, color: COLORS.sub, paddingHorizontal: 24, marginTop: 18 },
 });

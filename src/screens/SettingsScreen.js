@@ -132,7 +132,7 @@ export default function SettingsScreen({ settings, onChange, onBack, onDataResto
               <TouchableOpacity key={t.key} onPress={() => set({ theme: t.key })}
                 style={[styles.swatch, { backgroundColor: t.bg },
                   settings.theme === t.key && styles.swatchOn]}>
-                <Text style={{ color: t.text, fontSize: 13 }}>{t.name}</Text>
+                <Text style={{ color: t.text, fontSize: 13, lineHeight: 18 }}>{t.name}</Text>
               </TouchableOpacity>
             ))}
           </View>
@@ -245,7 +245,7 @@ export default function SettingsScreen({ settings, onChange, onBack, onDataResto
 
       <Card title="关于">
         <Row label="知阅 AI" last>
-          <Text style={styles.version}>v0.3.0</Text>
+          <Text style={styles.version}>v0.3.1</Text>
         </Row>
       </Card>
       <Text style={styles.hint}>个人本地 AI 阅读器：书架、发现、沉浸阅读、AI 朗读与助手。</Text>
@@ -257,24 +257,24 @@ const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: COLORS.paper, paddingTop: 58 },
   header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
             paddingHorizontal: 22 },
-  back: { fontSize: 16, color: COLORS.accent, width: 52 },
-  title: { fontSize: 22, fontWeight: '700', color: COLORS.ink },
+  back: { fontSize: 16, lineHeight: 22, color: COLORS.accent, width: 52 },
+  title: { fontSize: 22, lineHeight: 31, fontWeight: '700', color: COLORS.ink },
   cardWrap: { marginTop: 26, paddingHorizontal: 20 },
-  section: { fontSize: 13, color: COLORS.sub, marginBottom: 8, marginLeft: 4 },
+  section: { fontSize: 13, lineHeight: 18, color: COLORS.sub, marginBottom: 8, marginLeft: 4 },
   card: { backgroundColor: '#FFFDF7', borderRadius: 16, borderWidth: 0.5,
           borderColor: COLORS.line, overflow: 'hidden' },
   row: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',
          paddingHorizontal: 18, paddingVertical: 15 },
   rowBorder: { borderBottomWidth: 0.5, borderBottomColor: COLORS.line },
-  label: { fontSize: 16, color: COLORS.ink, flexShrink: 1, marginRight: 12 },
+  label: { fontSize: 16, lineHeight: 22, color: COLORS.ink, flexShrink: 1, marginRight: 12 },
   rowRight: { flexShrink: 1 },
   chips: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'flex-end', gap: 8 },
   chip: { borderWidth: 1, borderColor: COLORS.line, borderRadius: 16,
-          paddingHorizontal: 13, paddingVertical: 6 },
+          paddingHorizontal: 13, paddingVertical: 8 },
   chipOn: { backgroundColor: COLORS.accent, borderColor: COLORS.accent },
-  chipText: { color: COLORS.sub, fontSize: 14 },
+  chipText: { color: COLORS.sub, fontSize: 14, lineHeight: 20 },
   chipTextOn: { color: '#fff', fontWeight: '600' },
-  swatch: { borderWidth: 1, borderColor: COLORS.line, borderRadius: 10, width: 60, height: 38,
+  swatch: { borderWidth: 1, borderColor: COLORS.line, borderRadius: 10, width: 60, height: 40,
             alignItems: 'center', justifyContent: 'center' },
   swatchOn: { borderColor: COLORS.accent, borderWidth: 2 },
   toggle: { width: 50, height: 30, borderRadius: 15, backgroundColor: '#D8D0BC', padding: 3 },
@@ -282,11 +282,11 @@ const styles = StyleSheet.create({
   toggleDot: { width: 24, height: 24, borderRadius: 12, backgroundColor: '#fff' },
   toggleDotOn: { alignSelf: 'flex-end' },
   inputWrap: { paddingHorizontal: 18, paddingVertical: 14 },
-  inputLabel: { fontSize: 13, color: COLORS.sub, marginBottom: 10 },
-  input: { backgroundColor: COLORS.paper, borderRadius: 10, padding: 12, fontSize: 15,
+  inputLabel: { fontSize: 13, lineHeight: 18, color: COLORS.sub, marginBottom: 10 },
+  input: { backgroundColor: COLORS.paper, borderRadius: 10, padding: 12, fontSize: 15, lineHeight: 21,
            color: COLORS.ink },
   hint: { color: COLORS.sub, fontSize: 13, lineHeight: 20, paddingHorizontal: 24, marginTop: 14 },
   privacyText: { fontSize: 14, lineHeight: 22, color: COLORS.ink },
-  actionBtn: { fontSize: 15, color: COLORS.accent, fontWeight: '600' },
-  version: { fontSize: 15, color: COLORS.sub },
+  actionBtn: { fontSize: 15, lineHeight: 21, color: COLORS.accent, fontWeight: '600' },
+  version: { fontSize: 15, lineHeight: 21, color: COLORS.sub },
 });

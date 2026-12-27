@@ -22,13 +22,13 @@ export default function BookCover({ book, size = 'grid', showProgress = true }) 
       <View style={[styles.glow, { backgroundColor: light }]} />
       <View style={styles.band} />
       <View style={styles.spine} />
-      <View style={styles.inner}>
-        <Text style={[styles.title, { fontSize: dims.title, lineHeight: dims.title * 1.35 }]}
+      <View style={[styles.inner, size === 'mini' && styles.innerMini]}>
+        <Text style={[styles.title, { fontSize: dims.title, lineHeight: Math.round(dims.title * 1.4) }]}
           numberOfLines={size === 'mini' ? 3 : 5}>
           {book.title}
         </Text>
         {dims.author > 0 && !!book.author && (
-          <Text style={[styles.author, { fontSize: dims.author }]} numberOfLines={1}>
+          <Text style={[styles.author, { fontSize: dims.author, lineHeight: Math.round(dims.author * 1.4) }]} numberOfLines={1}>
             {book.author}
           </Text>
         )}
@@ -54,6 +54,7 @@ const styles = StyleSheet.create({
   spine: { position: 'absolute', top: 0, bottom: 0, left: 5, width: 1,
            backgroundColor: 'rgba(255,255,255,0.22)' },
   inner: { flex: 1, padding: 12, paddingLeft: 15, justifyContent: 'space-between' },
+  innerMini: { padding: 6, paddingLeft: 8 },
   title: { color: '#F5EFE0', fontWeight: '700' },
   author: { color: 'rgba(245,239,224,0.75)' },
   progressTrack: { height: 3, backgroundColor: 'rgba(255,255,255,0.22)' },

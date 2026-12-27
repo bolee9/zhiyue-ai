@@ -164,7 +164,8 @@ export const DEFAULT_SETTINGS = {
   ttsProxyUrl: '', opdsUrl: '', ttsVoice: 'zh-CN-XiaoxiaoNeural', ttsSpeed: 1.0,
   sleepTimer: 'off', // off | 15 | 30 | 60 | chapter
   aiBaseUrl: '', aiApiKey: '', aiModel: '',
-  sourcesEnabled: { gutenberg: true, openlibrary: true, opds: true },
+  readMode: 'page', // page 滑动翻页 | scroll 上下滚动
+  sourcesEnabled: { gutenberg: true, wikisource: true, openlibrary: true, archive: true, opds: true },
   dailyGoalMin: 30,
   shelfView: 'grid', shelfSort: 'recentRead',
 };

@@ -8,17 +8,29 @@ import {
   importBook, loadWishlist, saveWishlist, loadSearchHistory, saveSearchHistory,
 } from '../core/store';
 import {
-  DISCOVER_CATEGORIES, gutendexUrl, parseOpds, openLibraryUrl,
+  DISCOVER_CATEGORIES, PRESET_OPDS, gutendexUrl, parseOpds, openLibraryUrl,
   normalizeOpenLibraryDoc, normalizeGutenbergItem, normalizeOpdsEntry,
   pickIaDownload, iaMetadataUrl, pushSearchHistory, toggleWishlist,
+  wikisourceSearchUrl, WIKISOURCE_DEFAULT_QUERY, normalizeWikisourceHit,
+  wikisourceSubpagesUrl, wikisourceExtractUrl, buildWikisourceBook,
+  archiveSearchUrl, normalizeArchiveDoc,
 } from '../core/sources';
+
+const SOURCE_HINTS = {
+  gutenberg: 'Project Gutenberg 公版书库（中英文），下载后自动加入书架',
+  wikisource: '中文维基文库：公版古籍与经典原文，分回/分章整本下载',
+  openlibrary: 'Open Library 全球书目；仅 Internet Archive 公版全文可下载，其余提供官方页面入口',
+  archive: 'Internet Archive 全文直搜；下载时校验授权，公版可下载、受限借阅不下载',
+};
 import { COLORS } from '../theme';
 
 export default function DiscoverScreen({ settings, onSettingsChange, onImported }) {
   const enabled = settings.sourcesEnabled || {};
   const segments = [
     ...(enabled.gutenberg !== false ? [{ key: 'gutenberg', label: '公版书库' }] : []),
+    ...(enabled.wikisource !== false ? [{ key: 'wikisource', label: '维基文库' }] : []),
     ...(enabled.openlibrary !== false ? [{ key: 'openlibrary', label: 'Open Library' }] : []),
+    ...(enabled.archive !== false ? [{ key: 'archive', label: '档案馆' }] : []),
     ...(enabled.opds !== false ? [{ key: 'opds', label: 'OPDS' }] : []),
     { key: 'web', label: '网页导入' },
     { key: 'wishlist', label: '想读' },
@@ -100,6 +112,49 @@ export default function DiscoverScreen({ settings, onSettingsChange, onImported 
     } finally { setLoading(false); }
   };
 
+  const loadWikisource = useCallback(async q => {
+    setLoading(true); setError('');
+    try {
+      const res = await fetch(wikisourceSearchUrl(q.trim() || WIKISOURCE_DEFAULT_QUERY));
+      if (!res.ok) throw new Error('维基文库服务返回 ' + res.status);
+      const data = await res.json();
+      const hits = data?.query?.search || [];
+      // 只保留主条目（分回子页面不单独列出，下载时整本组装）
+      const seen = new Set();
+      const items = [];
+      for (const h of hits) {
+        const main = h.title.split('/')[0];
+        if (seen.has(main)) continue;
+        seen.add(main);
+        items.push(normalizeWikisourceHit({ ...h, title: main }));
+      }
+      setResults(items);
+      if (!items.length) setError('没有找到相关条目，换个关键词试试（繁体书名命中率更高）');
+    } catch (e) {
+      setResults([]);
+      setError('连接维基文库失败：' + e.message + '。请检查网络后重试。');
+    } finally { setLoading(false); }
+  }, []);
+
+  const loadArchive = useCallback(async q => {
+    if (!q.trim()) {
+      setResults([]); setError('输入书名或作者搜索 Internet Archive 全文');
+      return;
+    }
+    setLoading(true); setError('');
+    try {
+      const res = await fetch(archiveSearchUrl(q, 30));
+      if (!res.ok) throw new Error('Internet Archive 服务返回 ' + res.status);
+      const data = await res.json();
+      const docs = data?.response?.docs || [];
+      setResults(docs.map(normalizeArchiveDoc));
+      if (!docs.length) setError('没有找到相关书籍，换个关键词试试');
+    } catch (e) {
+      setResults([]);
+      setError('连接 Internet Archive 失败：' + e.message + '。请检查网络后重试。');
+    } finally { setLoading(false); }
+  }, []);
+
   useEffect(() => { loadGutenberg(''); }, [loadGutenberg]);
 
   const search = (q, seg) => {
@@ -107,6 +162,8 @@ export default function DiscoverScreen({ settings, onSettingsChange, onImported 
     recordHistory(q);
     if (target === 'gutenberg') loadGutenberg(q);
     else if (target === 'openlibrary') loadOpenLibrary(q);
+    else if (target === 'wikisource') loadWikisource(q);
+    else if (target === 'archive') loadArchive(q);
   };
 
   const openCategory = cat => {
@@ -135,8 +192,34 @@ export default function DiscoverScreen({ settings, onSettingsChange, onImported 
     }
     setDownloadingId(item.id);
     try {
+      if (item.source === 'wikisource') {
+        const title = item.wikisourceTitle || item.title;
+        const subRes = await fetch(wikisourceSubpagesUrl(title));
+        const subData = subRes.ok ? await subRes.json() : null;
+        const subs = (subData?.query?.allpages || []).map(p => p.title)
+          .sort((a, b) => a.localeCompare(b, 'zh'));
+        const titles = subs.length >= 2 ? subs.slice(0, 300) : [title];
+        const extracts = {};
+        for (let i = 0; i < titles.length; i += 20) {
+          const r = await fetch(wikisourceExtractUrl(titles.slice(i, i + 20)));
+          if (!r.ok) throw new Error('维基文库服务返回 ' + r.status);
+          const d = await r.json();
+          Object.values(d?.query?.pages || {}).forEach(p => { extracts[p.title] = p.extract || ''; });
+        }
+        const text = buildWikisourceBook(title, titles, extracts);
+        if (text.replace(/\s/g, '').length < 200) throw new Error('该条目正文太短，无法组装成书');
+        const dest = FileSystem.cacheDirectory + 'ws_' + Date.now() + '.txt';
+        await FileSystem.writeAsStringAsync(dest, text);
+        const { book, duplicate } = await importBook(dest, title + '.txt');
+        Alert.alert(duplicate ? '已在书架中' : '已加入书架',
+          '《' + book.title + '》共 ' + book.chapters + ' 章', [
+            { text: '去书架', onPress: () => onImported && onImported() },
+            { text: '继续找书', style: 'cancel' },
+          ]);
+        return;
+      }
       let download = item.download;
-      if (!download && item.source === 'openlibrary') {
+      if (!download && (item.source === 'openlibrary' || item.source === 'archive')) {
         download = await resolveIaDownload(item);
         if (!download) {
           Alert.alert('无开放下载',
@@ -199,7 +282,9 @@ export default function DiscoverScreen({ settings, onSettingsChange, onImported 
     setSegment(key); setError('');
     if (key === 'gutenberg') loadGutenberg(query);
     else if (key === 'openlibrary') loadOpenLibrary(query);
-    else if (key === 'opds' && settings.opdsUrl) loadOpds(settings.opdsUrl);
+    else if (key === 'wikisource') loadWikisource(query);
+    else if (key === 'archive') loadArchive(query);
+    else if (key === 'opds') loadOpds(settings.opdsUrl || PRESET_OPDS[0].url);
     else setResults([]);
   };
 
@@ -256,7 +341,7 @@ export default function DiscoverScreen({ settings, onSettingsChange, onImported 
     <View style={styles.root}>
       <Text style={styles.title}>发现</Text>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.segmentRow}
-        contentContainerStyle={{ paddingHorizontal: 20 }}>
+        contentContainerStyle={styles.chipRowContent}>
         {segments.map(s => (
           <TouchableOpacity key={s.key} onPress={() => switchSegment(s.key)}
             style={[styles.segment, segment === s.key && styles.segmentOn]}>
@@ -265,11 +350,15 @@ export default function DiscoverScreen({ settings, onSettingsChange, onImported 
         ))}
       </ScrollView>
 
-      {(segment === 'gutenberg' || segment === 'openlibrary') && (
+      {['gutenberg', 'openlibrary', 'wikisource', 'archive'].includes(segment) && (
         <>
           <View style={styles.searchWrap}>
             <TextInput style={styles.search}
-              placeholder={segment === 'gutenberg' ? '搜索公版书（书名或作者）' : '书名 / 作者 / ISBN'}
+              placeholder={
+                segment === 'gutenberg' ? '搜索公版书（书名或作者）'
+                : segment === 'wikisource' ? '搜索维基文库（书名，繁体更佳）'
+                : segment === 'archive' ? '搜索档案馆全文（书名或作者）'
+                : '书名 / 作者 / ISBN'}
               placeholderTextColor={COLORS.faint} value={query} onChangeText={setQuery}
               returnKeyType="search" onSubmitEditing={() => search(query)} />
             <TouchableOpacity onPress={() => search(query)}>
@@ -277,7 +366,7 @@ export default function DiscoverScreen({ settings, onSettingsChange, onImported 
             </TouchableOpacity>
           </View>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.chipRow}
-            contentContainerStyle={{ paddingHorizontal: 20 }}>
+            contentContainerStyle={styles.chipRowContent}>
             {DISCOVER_CATEGORIES.map(c => (
               <TouchableOpacity key={c.key} onPress={() => openCategory(c)} style={styles.chip}>
                 <Text style={styles.chipText}>{c.label}</Text>
@@ -301,11 +390,7 @@ export default function DiscoverScreen({ settings, onSettingsChange, onImported 
               </ScrollView>
             </View>
           )}
-          <Text style={styles.hint}>
-            {segment === 'gutenberg'
-              ? 'Project Gutenberg 公版书库，下载后自动加入书架'
-              : 'Open Library 全球书目；仅 Internet Archive 公版全文可下载，其余提供官方页面入口'}
-          </Text>
+          <Text style={styles.hint}>{SOURCE_HINTS[segment]}</Text>
         </>
       )}
 
@@ -319,8 +404,17 @@ export default function DiscoverScreen({ settings, onSettingsChange, onImported 
               <Text style={styles.searchBtn}>打开</Text>
             </TouchableOpacity>
           </View>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.chipRow}
+            contentContainerStyle={styles.chipRowContent}>
+            {PRESET_OPDS.map(p => (
+              <TouchableOpacity key={p.url} style={styles.chip}
+                onPress={() => { setOpdsInput(p.url); loadOpds(p.url); }}>
+                <Text style={styles.chipText}>预置：{p.label}</Text>
+              </TouchableOpacity>
+            ))}
+          </ScrollView>
           <Text style={styles.hint}>
-            {opdsTitle ? '当前目录：' + opdsTitle : '粘贴任意 OPDS 书源目录地址，地址会保存，下次自动打开'}
+            {opdsTitle ? '当前目录：' + opdsTitle : '预置 Gutenberg 公版目录，也可粘贴你自己的 OPDS 地址（会保存）'}
           </Text>
         </>
       )}
@@ -351,7 +445,7 @@ export default function DiscoverScreen({ settings, onSettingsChange, onImported 
       ) : error && segment !== 'wishlist' ? (
         <View style={styles.center}>
           <Text style={styles.errorText}>{error}</Text>
-          {(segment === 'gutenberg' || segment === 'openlibrary') && (
+          {['gutenberg', 'openlibrary', 'wikisource', 'archive'].includes(segment) && (
             <TouchableOpacity style={styles.retryBtn} onPress={() => search(query)}>
               <Text style={styles.retryText}>重试</Text>
             </TouchableOpacity>
@@ -377,50 +471,51 @@ export default function DiscoverScreen({ settings, onSettingsChange, onImported 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: COLORS.paper, paddingTop: 58 },
   title: { fontSize: 30, fontWeight: '700', color: COLORS.ink, letterSpacing: 1, paddingHorizontal: 22 },
-  segmentRow: { marginTop: 16, maxHeight: 38 },
-  segment: { paddingHorizontal: 16, paddingVertical: 8, borderRadius: 18, marginRight: 8,
+  segmentRow: { marginTop: 16, flexGrow: 0 },
+  chipRowContent: { paddingHorizontal: 20, paddingVertical: 3, alignItems: 'center' },
+  segment: { paddingHorizontal: 16, paddingVertical: 9, borderRadius: 19, marginRight: 8, justifyContent: 'center',
              backgroundColor: '#EFE9DA' },
   segmentOn: { backgroundColor: COLORS.accent },
-  segmentText: { fontSize: 14, color: COLORS.sub },
+  segmentText: { fontSize: 14, lineHeight: 20, color: COLORS.sub },
   segmentTextOn: { color: '#fff', fontWeight: '700' },
   searchWrap: { flexDirection: 'row', alignItems: 'center', marginHorizontal: 20, marginTop: 16,
                 backgroundColor: '#EFE9DA', borderRadius: 12, paddingHorizontal: 14 },
   search: { flex: 1, paddingVertical: 12, fontSize: 15, color: COLORS.ink },
-  searchBtn: { color: COLORS.accent, fontSize: 15, fontWeight: '700', paddingLeft: 10 },
-  chipRow: { marginTop: 12, maxHeight: 34 },
-  chip: { paddingHorizontal: 13, paddingVertical: 6, borderRadius: 15, marginRight: 8,
+  searchBtn: { color: COLORS.accent, fontSize: 15, lineHeight: 21, fontWeight: '700', paddingLeft: 10, paddingVertical: 8 },
+  chipRow: { marginTop: 12, flexGrow: 0 },
+  chip: { paddingHorizontal: 13, paddingVertical: 8, borderRadius: 16, marginRight: 8, justifyContent: 'center',
           backgroundColor: '#FFFDF7', borderWidth: 0.5, borderColor: COLORS.line },
-  chipText: { fontSize: 13, color: COLORS.accent },
+  chipText: { fontSize: 13, lineHeight: 19, color: COLORS.accent },
   historyRow: { flexDirection: 'row', alignItems: 'center', paddingLeft: 20, marginTop: 10 },
-  historyLabel: { fontSize: 12, color: COLORS.faint, marginRight: 8 },
-  historyChip: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 12, marginRight: 6,
+  historyLabel: { fontSize: 12, lineHeight: 17, color: COLORS.faint, marginRight: 8 },
+  historyChip: { paddingHorizontal: 10, paddingVertical: 6, borderRadius: 13, marginRight: 6, justifyContent: 'center',
                  backgroundColor: '#EFE9DA' },
-  historyText: { fontSize: 12, color: COLORS.sub },
-  hint: { fontSize: 12, color: COLORS.faint, paddingHorizontal: 22, marginTop: 10 },
+  historyText: { fontSize: 12, lineHeight: 17, color: COLORS.sub },
+  hint: { fontSize: 12, lineHeight: 17, color: COLORS.faint, paddingHorizontal: 22, marginTop: 10 },
   list: { paddingHorizontal: 20, paddingTop: 14, paddingBottom: 30 },
   item: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#FFFDF7',
           borderRadius: 14, borderWidth: 0.5, borderColor: COLORS.line,
           padding: 14, marginBottom: 12 },
   cover: { width: 48, height: 68, borderRadius: 4, backgroundColor: '#EFE9DA' },
   coverPlaceholder: { alignItems: 'center', justifyContent: 'center', backgroundColor: COLORS.accentSoft },
-  coverPlaceholderText: { fontSize: 20, fontWeight: '700', color: COLORS.accent },
+  coverPlaceholderText: { fontSize: 20, lineHeight: 28, fontWeight: '700', color: COLORS.accent },
   itemTitle: { fontSize: 16, fontWeight: '600', color: COLORS.ink, lineHeight: 22 },
   itemMeta: { fontSize: 12, color: COLORS.sub, marginTop: 5, lineHeight: 17 },
-  itemNote: { fontSize: 11, color: COLORS.gold, marginTop: 4 },
+  itemNote: { fontSize: 11, lineHeight: 16, color: COLORS.gold, marginTop: 4 },
   itemActions: { flexDirection: 'row', gap: 18, marginTop: 8 },
-  wishBtn: { fontSize: 13, color: COLORS.sub },
+  wishBtn: { fontSize: 13, lineHeight: 19, color: COLORS.sub },
   wishBtnOn: { color: COLORS.danger, fontWeight: '600' },
-  pageBtn: { fontSize: 13, color: COLORS.accent },
-  dlBtn: { backgroundColor: COLORS.accent, borderRadius: 18, paddingHorizontal: 16,
-           paddingVertical: 9, marginLeft: 12, minWidth: 64, alignItems: 'center' },
+  pageBtn: { fontSize: 13, lineHeight: 19, color: COLORS.accent },
+  dlBtn: { backgroundColor: COLORS.accent, borderRadius: 19, paddingHorizontal: 16,
+           paddingVertical: 10, justifyContent: 'center', marginLeft: 12, minWidth: 64, alignItems: 'center' },
   dlBtnOff: { backgroundColor: COLORS.faint },
-  dlText: { color: '#fff', fontSize: 14, fontWeight: '600' },
+  dlText: { color: '#fff', fontSize: 14, lineHeight: 20, fontWeight: '600' },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 40 },
   centerText: { color: COLORS.sub, marginTop: 14, fontSize: 14 },
   errorText: { color: COLORS.sub, fontSize: 14, lineHeight: 22, textAlign: 'center' },
   retryBtn: { marginTop: 18, backgroundColor: COLORS.accent, borderRadius: 20,
               paddingHorizontal: 28, paddingVertical: 11 },
-  retryText: { color: '#fff', fontSize: 15, fontWeight: '600' },
+  retryText: { color: '#fff', fontSize: 15, lineHeight: 21, fontWeight: '600' },
   emptyText: { textAlign: 'center', color: COLORS.faint, marginTop: 60, fontSize: 14,
                paddingHorizontal: 30, lineHeight: 21 },
 });

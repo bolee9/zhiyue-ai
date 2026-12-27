@@ -113,7 +113,7 @@ export default function AiScreen({ settings, book, content, position, pendingExp
       )}
 
       <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.quickRow}
-        contentContainerStyle={{ paddingHorizontal: 20 }}>
+        contentContainerStyle={{ paddingHorizontal: 20, paddingVertical: 3 }}>
         {QUICK_ACTIONS.map(a => (
           <TouchableOpacity key={a.key} style={styles.quickChip} disabled={busy}
             onPress={() => {
@@ -180,17 +180,17 @@ export default function AiScreen({ settings, book, content, position, pendingExp
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: COLORS.paper, paddingTop: 58 },
   header: { flexDirection: 'row', alignItems: 'flex-end', paddingHorizontal: 22 },
-  title: { fontSize: 30, fontWeight: '700', color: COLORS.ink, letterSpacing: 1 },
-  subTitle: { fontSize: 12, color: COLORS.sub, marginTop: 4 },
-  clearBtn: { fontSize: 14, color: COLORS.sub, paddingBottom: 4 },
+  title: { fontSize: 30, lineHeight: 42, fontWeight: '700', color: COLORS.ink, letterSpacing: 1 },
+  subTitle: { fontSize: 12, lineHeight: 17, color: COLORS.sub, marginTop: 4 },
+  clearBtn: { fontSize: 14, lineHeight: 20, color: COLORS.sub, paddingBottom: 4 },
   configCard: { marginHorizontal: 20, marginTop: 18, backgroundColor: '#FFF3E0', borderRadius: 14,
                 borderWidth: 0.5, borderColor: '#E8C87E', padding: 16 },
-  configTitle: { fontSize: 16, fontWeight: '700', color: '#8A683C' },
+  configTitle: { fontSize: 16, lineHeight: 22, fontWeight: '700', color: '#8A683C' },
   configHint: { fontSize: 13, lineHeight: 20, color: '#8A683C', marginTop: 6 },
-  quickRow: { marginTop: 16, maxHeight: 38 },
+  quickRow: { marginTop: 16, flexGrow: 0 },
   quickChip: { paddingHorizontal: 15, paddingVertical: 8, borderRadius: 17, marginRight: 8,
                backgroundColor: COLORS.accentSoft },
-  quickText: { fontSize: 14, color: COLORS.accent, fontWeight: '600' },
+  quickText: { fontSize: 14, lineHeight: 20, color: COLORS.accent, fontWeight: '600' },
   list: { paddingHorizontal: 20, paddingTop: 16, paddingBottom: 20 },
   emptyText: { fontSize: 14, lineHeight: 22, color: COLORS.faint, textAlign: 'center',
                marginTop: 50, paddingHorizontal: 20 },
@@ -201,15 +201,15 @@ const styles = StyleSheet.create({
   bubbleUser: { backgroundColor: COLORS.accent },
   bubbleText: { fontSize: 15, lineHeight: 24, color: COLORS.ink },
   bubbleTextUser: { color: '#fff' },
-  saveNoteBtn: { fontSize: 12, color: COLORS.accent, marginTop: 6, marginLeft: 4 },
+  saveNoteBtn: { fontSize: 12, lineHeight: 17, color: COLORS.accent, marginTop: 6, marginLeft: 4 },
   busyRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 24, paddingBottom: 8 },
-  busyText: { fontSize: 13, color: COLORS.sub },
+  busyText: { fontSize: 13, lineHeight: 18, color: COLORS.sub },
   inputRow: { flexDirection: 'row', alignItems: 'flex-end', gap: 10, paddingHorizontal: 16,
               paddingVertical: 12, borderTopWidth: 0.5, borderTopColor: COLORS.line,
               backgroundColor: '#FFFDF7' },
   input: { flex: 1, backgroundColor: COLORS.paper, borderRadius: 14, paddingHorizontal: 14,
-           paddingVertical: 11, fontSize: 15, color: COLORS.ink, maxHeight: 110 },
+           paddingVertical: 11, fontSize: 15, lineHeight: 21, color: COLORS.ink, maxHeight: 110 },
   sendBtn: { backgroundColor: COLORS.accent, borderRadius: 20, paddingHorizontal: 22, paddingVertical: 12 },
   sendBtnOff: { backgroundColor: COLORS.faint },
-  sendText: { color: '#fff', fontSize: 15, fontWeight: '700' },
+  sendText: { color: '#fff', fontSize: 15, lineHeight: 21, fontWeight: '700' },
 });

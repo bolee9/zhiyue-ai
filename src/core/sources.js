@@ -13,9 +13,16 @@
 const { gutendexUrl, normalizeGutenbergBook, parseOpds } = require('./discover');
 
 const SOURCE_DEFS = [
-  { key: 'gutenberg', name: '公版书库', desc: 'Project Gutenberg 公版图书，可直接下载' },
+  { key: 'gutenberg', name: '公版书库', desc: 'Project Gutenberg 公版图书，中英文可直接下载' },
+  { key: 'wikisource', name: '维基文库', desc: '中文维基文库公版古籍与经典，可直接下载' },
   { key: 'openlibrary', name: 'Open Library', desc: '全球书目搜索；Internet Archive 公版全文可下载' },
-  { key: 'opds', name: 'OPDS 书源', desc: '你自己的 Calibre / NAS 等 OPDS 目录' },
+  { key: 'archive', name: 'Internet Archive', desc: '互联网档案馆全文直搜，公版可下载（受限借阅不下载）' },
+  { key: 'opds', name: 'OPDS 书源', desc: '预置 Gutenberg 目录，也可填你自己的 Calibre / NAS 目录' },
+];
+
+/** 预置 OPDS 目录（2026-12-27 实测可达；Standard Ebooks OPDS 需会员登录、Feedbooks 被 Cloudflare 拦截，未预置） */
+const PRESET_OPDS = [
+  { label: 'Gutenberg 目录', url: 'https://www.gutenberg.org/ebooks.opds/' },
 ];
 
 /** 分类发现预设查询（真实查询，不是模拟数据） */
@@ -124,6 +131,94 @@ function normalizeOpdsEntry(e) {
   };
 }
 
+/* ---------------- 维基文库（中文 Wikisource，MediaWiki API） ---------------- */
+
+const WIKISOURCE_API = 'https://zh.wikisource.org/w/api.php';
+
+function wikisourceSearchUrl(query, limit) {
+  return WIKISOURCE_API + '?action=query&list=search&srnamespace=0&format=json&srlimit=' +
+    (limit || 30) + '&srsearch=' + encodeURIComponent(query || '');
+}
+
+/** 默认推荐：无关键词时列中文经典（真实查询） */
+const WIKISOURCE_DEFAULT_QUERY = '紅樓夢 OR 西遊記 OR 三國演義 OR 水滸傳 OR 論語 OR 史記';
+
+function normalizeWikisourceHit(hit) {
+  const title = hit.title || '未命名';
+  const snippet = String(hit.snippet || '').replace(/<[^>]+>/g, '').slice(0, 120);
+  return {
+    id: 'ws-' + title, source: 'wikisource', title,
+    author: '', year: null, languages: ['zh'], coverUrl: '',
+    summary: snippet, download: null, iaIds: [],
+    pageUrl: 'https://zh.wikisource.org/wiki/' + encodeURIComponent(title),
+    downloadable: true, wikisourceTitle: title,
+    note: '维基文库公版文本，可直接下载',
+  };
+}
+
+function wikisourceSubpagesUrl(title) {
+  return WIKISOURCE_API + '?action=query&list=allpages&apnamespace=0&aplimit=500&format=json&apprefix=' +
+    encodeURIComponent(title + '/');
+}
+
+function wikisourceExtractUrl(titles) {
+  return WIKISOURCE_API + '?action=query&prop=extracts&explaintext=1&format=json&titles=' +
+    titles.map(encodeURIComponent).join('|');
+}
+
+/** 清理 extracts 纯文本：去导航行（回目录/下一回等）、压缩空行 */
+function cleanWikisourceText(text) {
+  return String(text || '')
+    .split('\n')
+    .filter(line => !/^((回目录|上一回|下一回|上一章|下一章|返回|目錄|目录)[\s　]*)+$/.test(line.trim()))
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+/**
+ * 把维基文库条目组装成整本书 TXT：有子页面（分回/分章）时逐章拼接，
+ * 每章以「第X章 标题」起头供解析器识别章节；无子页面用本页正文。
+ * extractsByTitle: {title: extractText}
+ */
+function buildWikisourceBook(title, subpageTitles, extractsByTitle) {
+  const parts = [title, ''];
+  const subs = (subpageTitles || []).filter(t => cleanWikisourceText(extractsByTitle[t]).length > 50);
+  if (subs.length >= 2) {
+    subs.forEach((t, i) => {
+      const chapTitle = t.split('/').slice(1).join('/') || ('第' + (i + 1) + '章');
+      parts.push('第' + (i + 1) + '章 ' + chapTitle, '', cleanWikisourceText(extractsByTitle[t]), '');
+    });
+  } else {
+    parts.push(cleanWikisourceText(extractsByTitle[title]));
+  }
+  return parts.join('\n');
+}
+
+/* ---------------- Internet Archive 全文直搜 ---------------- */
+
+function archiveSearchUrl(query, limit) {
+  const q = '(' + String(query || '').trim() + ') AND mediatype:texts';
+  return 'https://archive.org/advancedsearch.php?q=' + encodeURIComponent(q) +
+    '&fl[]=identifier&fl[]=title&fl[]=creator&fl[]=date&fl[]=language' +
+    '&rows=' + (limit || 30) + '&page=1&output=json';
+}
+
+function normalizeArchiveDoc(doc) {
+  const id = doc.identifier || '';
+  return {
+    id: 'ia-' + id, source: 'archive', title: doc.title || '未命名',
+    author: Array.isArray(doc.creator) ? doc.creator.join('、') : (doc.creator || ''),
+    year: doc.date ? String(doc.date).slice(0, 4) : null,
+    languages: doc.language ? [].concat(doc.language) : [],
+    coverUrl: id ? 'https://archive.org/services/img/' + id : '',
+    summary: '', download: null, iaIds: id ? [id] : [],
+    pageUrl: 'https://archive.org/details/' + id,
+    downloadable: true,
+    note: '下载时校验授权：公版可下载，受限借阅不下载',
+  };
+}
+
 /* ---------------- 搜索历史 / 想读收藏（纯逻辑） ---------------- */
 
 function pushSearchHistory(history, query, max) {
@@ -140,9 +235,12 @@ function toggleWishlist(list, item) {
 }
 
 module.exports = {
-  SOURCE_DEFS, DISCOVER_CATEGORIES,
+  SOURCE_DEFS, DISCOVER_CATEGORIES, PRESET_OPDS,
   gutendexUrl, parseOpds,
   openLibraryUrl, normalizeOpenLibraryDoc, pickIaDownload, iaMetadataUrl,
   normalizeGutenbergItem, normalizeOpdsEntry,
+  wikisourceSearchUrl, WIKISOURCE_DEFAULT_QUERY, normalizeWikisourceHit,
+  wikisourceSubpagesUrl, wikisourceExtractUrl, cleanWikisourceText, buildWikisourceBook,
+  archiveSearchUrl, normalizeArchiveDoc,
   pushSearchHistory, toggleWishlist,
 };

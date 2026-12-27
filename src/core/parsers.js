@@ -33,7 +33,23 @@ function cleanText(s) {
     .trim();
 }
 
-function htmlToParagraphs(html) {
+const IMG_PREFIX = '\u0001IMG:';
+function isImagePara(p) { return typeof p === 'string' && p.startsWith(IMG_PREFIX); }
+function imageParaName(p) { return isImagePara(p) ? p.slice(IMG_PREFIX.length) : ''; }
+
+/** HTML -> 段落，<img> 转图片占位段（resolveImage(src) 返回本地图片名或 null） */
+function htmlToParagraphs(html, resolveImage) {
+  let s0 = String(html || '');
+  if (resolveImage) {
+    s0 = s0.replace(/<img[^>]*\bsrc="([^"]+)"[^>]*>/gi, (tag, src) => {
+      const name = resolveImage(src);
+      return name ? '\n' + IMG_PREFIX + name + '\n' : '';
+    }).replace(/<image[^>]*xlink:href="([^"]+)"[^>]*>/gi, (tag, src) => {
+      const name = resolveImage(src);
+      return name ? '\n' + IMG_PREFIX + name + '\n' : '';
+    });
+  }
+  html = s0;
   let s = String(html || '');
   s = s.replace(/<(script|style|head)[^>]*>[\s\S]*?<\/\1>/gi, '');
   s = s.replace(/<br\s*\/?>/gi, '\n');
@@ -134,25 +150,55 @@ async function parseEpub(buffer, fileName) {
   const spine = [...opf.matchAll(/<itemref\s+[^>]*idref="([^"]+)"/gi)]
     .map(m => manifest[m[1]]).filter(Boolean);
 
+  // 内嵌图片：src 相对章节文件解析，提取到 images 列表，正文留占位段
+  const images = [];
+  const imageByPath = {};
+  const resolveImageFor = chapterHref => src => {
+    if (/^(https?:|data:)/i.test(src)) return null;
+    const dir = chapterHref.includes('/') ? chapterHref.slice(0, chapterHref.lastIndexOf('/') + 1) : '';
+    const parts = (dir + decodeURIComponent(src.split('#')[0])).split('/');
+    const norm = [];
+    for (const part of parts) {
+      if (part === '..') norm.pop();
+      else if (part && part !== '.') norm.push(part);
+    }
+    const path = norm.join('/');
+    if (!/\.(jpe?g|png|gif|webp)$/i.test(path)) return null;
+    if (imageByPath[path]) return imageByPath[path];
+    const name = 'img' + (images.length + 1) + '.' +
+      path.split('.').pop().toLowerCase().replace('jpeg', 'jpg');
+    imageByPath[path] = name;
+    images.push({ name, path: base + path, altPath: path, base64: '' });
+    return name;
+  };
+
   const chapters = [];
   for (const href of spine) {
     const file = zip.file(base + href) || zip.file(href);
     if (!file) continue;
     const html = await file.async('string');
-    const paras = htmlToParagraphs(html);
+    const paras = htmlToParagraphs(html, resolveImageFor(href));
     if (!paras.length) continue;
     const hM = /<h[12][^>]*>([\s\S]*?)<\/h[12]>/i.exec(html);
     const hTitle = hM ? htmlToParagraphs(hM[1]).join(' ') : '';
     const body = hTitle && paras[0] === hTitle ? paras.slice(1) : paras;
+    // 章节标题不能是图片占位
+    const titlePara = body.find(x => !isImagePara(x)) || '';
     if (!body.length) continue;
     // 一章文件内可能含多个小节标题，保留为段落；文件级即章节级
-    chapters.push({ title: hTitle || paras[0].slice(0, 40), paragraphs: body });
+    chapters.push({ title: hTitle || titlePara.slice(0, 40) || '章节', paragraphs: body });
   }
   if (!chapters.length) throw new Error('EPUB 中没有可读正文');
+  for (const img of images) {
+    const f = zip.file(img.path) || zip.file(img.altPath);
+    if (f) { try { img.base64 = await f.async('base64'); } catch (e) {} }
+    delete img.path; delete img.altPath;
+  }
+  const validImages = images.filter(i => i.base64 && i.base64.length > 100);
   const cover = await extractEpubCover(zip, opf, base, manifestMeta, names);
   return {
     title: dc('title') || stripExt(fileName),
-    author: dc('creator'), format: 'epub', chapters, cover,
+    author: dc('creator'), format: 'epub', chapters, cover, images: validImages,
   };
 }
 
@@ -247,4 +293,5 @@ function bookStats(book) {
 }
 
 module.exports = { parseBook, parseTxt, parseMarkdown, parseHtml, parseEpub,
-                   parseDocx, detectFormat, splitChapters, bookStats, isChapterTitle };
+                   parseDocx, detectFormat, splitChapters, bookStats, isChapterTitle,
+                   IMG_PREFIX, isImagePara, imageParaName };

@@ -78,6 +78,12 @@ export class Player {
       } else this.finish();
       return;
     }
+    if (typeof ch.paragraphs[this.paragraph] === 'string' &&
+        ch.paragraphs[this.paragraph].startsWith('\u0001IMG:')) {
+      this.paragraph++;
+      this.speakCurrent();
+      return;
+    }
     this.emitPosition();
     // 章节标题朗读：进入新章且从章首开始时，开关关闭（不跳过）才先读标题
     if (this.paragraph === 0 && this.titleSpokenChapter !== this.chapter) {

@@ -1,16 +1,17 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   View, Text, FlatList, TouchableOpacity, StyleSheet, Modal, ScrollView,
-  Alert, TextInput, Dimensions, Animated, PanResponder,
+  Alert, TextInput, Dimensions, Animated, PanResponder, Image, TouchableWithoutFeedback,
 } from 'react-native';
 import {
   paginateChapter, firstParaOfPage, resolvePageSync, turnTarget,
   classifyPageGesture, READER_LAYOUT, pageCapacity,
 } from '../core/pagination';
 import { normalizeHex, contrastRatio } from '../core/colors';
+import { isImagePara, imageParaName } from '../core/parsers';
 import {
   HIGHLIGHT_COLORS, highlightColor, normalizeSelection, rangeStart, rangeEnd,
-  selectionText, expandSelection, pointToOffset, rangeRects, highlightRange, hitTestRects,
+  selectionText, expandSelection, pointToOffset, rangeRects, highlightRange, hitTestRects, menuPosition,
 } from '../core/selection';
 import { Clipboard } from 'react-native';
 import { saveProgress, updateBook, addNote, deleteNote, updateNote, loadVocab, saveVocab } from '../core/store';
@@ -34,7 +35,7 @@ export default function ReaderScreen({
   onBack, onListen, onTogglePlay, onSettingsChange, onBookChange, onAiExplain,
 }) {
   const { chapter, paragraph } = position;
-  const [showBars, setShowBars] = useState(true);
+  const [showBars, setShowBars] = useState(false); // 进入阅读直接文字模式，点按中央才呼出工具栏
   const [panel, setPanel] = useState(null); // toc | settings | search | bookmarks | notes
   const [query, setQuery] = useState('');
   const listRef = useRef(null);
@@ -73,7 +74,7 @@ export default function ReaderScreen({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [panel]);
   const pageAnim = useRef(new Animated.Value(0)).current;
-  const barAnim = useRef(new Animated.Value(1)).current; // 工具栏滑入滑出
+  const barAnim = useRef(new Animated.Value(0)).current; // 工具栏滑入滑出
   const itemFramesRef = useRef([]); // 分页模式各片段布局（与 frames state 同步）
   const [frames, setFrames] = useState([]);
   // 文字选区（微信读书式）：长按出现选区+双手柄，松手出菜单；点已划线出改色菜单
@@ -82,9 +83,13 @@ export default function ReaderScreen({
   const setSelection = range => { selectionRef.current = range; setSelectionState(range); };
   const [selMenu, setSelMenu] = useState(null); // selection | highlight
   const [activeNoteId, setActiveNoteId] = useState(null);
+  const [showColors, setShowColors] = useState(false);
+  const [dragPoint, setDragPoint] = useState(null); // 放大镜反馈位置
+  const [zoomImage, setZoomImage] = useState(null); // 点击放大的图片名
+  const imageUri = name => FileSystem.documentDirectory + 'images/' + book.id + '/' + name;
   const selectingRef = useRef(false); // 长按拖选进行中
   const anchorRef = useRef(null);    // 长按落点（拖选锚点）
-  const clearSelection = () => { setSelection(null); setSelMenu(null); setActiveNoteId(null); };
+  const clearSelection = () => { setSelection(null); setSelMenu(null); setActiveNoteId(null); setShowColors(false); setDragPoint(null); };
   const viewableRef = useRef([]); // 滚动模式可见段落
   const longPressTimerRef = useRef(null);
   useEffect(() => {
@@ -106,6 +111,7 @@ export default function ReaderScreen({
       pageCapacity(layout.h, settings.fontSize, settings.lineHeight);
     return paginateChapter(ch.paragraphs, {
       charsPerLine, linesPerPage, firstPageLines,
+      imageLines: Math.ceil(248 / linePx),
       paraGapLines: (settings.paraSpacing ?? READER_LAYOUT.defaultParaSpacing) / linePx,
     });
   }, [ch, layout, dualPage, settings.fontSize, settings.lineHeight, settings.marginH, settings.paraSpacing, settings.fontFamily]);
@@ -130,6 +136,7 @@ export default function ReaderScreen({
       fontSize: settings.fontSize,
       linePx: settings.fontSize * settings.lineHeight,
       charsPerLine: Math.max(8, Math.floor(((dualPage ? layout.w / 2 : layout.w) - marginH * 2) / (settings.fontSize * charFactor))),
+      capacity: ((dualPage ? layout.w / 2 : layout.w) - marginH * 2) / (settings.fontSize * charFactor),
       marginH,
     };
   }, [layout.w, dualPage, settings.fontSize, settings.lineHeight, settings.marginH, settings.fontFamily]);
@@ -227,6 +234,7 @@ export default function ReaderScreen({
   // 旧划线根因：只有整段划线、无选区/手柄/偏移，excerpt 截断且整段底纹，还原必然不准。
   const menuRef = useRef(null);
   const startSelectionAt = (x, y) => {
+    setDragPoint({ x, y });
     const ctx = selCtxRef.current;
     const pos = pointToOffset(ctx.pageItems, ctx.frames, ctx.selMetrics, x, y);
     anchorRef.current = pos;
@@ -236,6 +244,7 @@ export default function ReaderScreen({
     setSelection(expandSelection(ctx.paragraphs, pos));
   };
   const dragSelectionTo = (x, y) => {
+    setDragPoint({ x, y });
     const ctx = selCtxRef.current;
     const pos = pointToOffset(ctx.pageItems, ctx.frames, ctx.selMetrics, x, y);
     if (anchorRef.current) setSelection(normalizeSelection(anchorRef.current, pos));
@@ -271,6 +280,7 @@ export default function ReaderScreen({
       if (selectingRef.current) {
         // 长按拖选松手：弹出选区菜单（划线多色/笔记/复制/AI解释）
         selectingRef.current = false;
+        setDragPoint(null);
         setSelMenu('selection');
         Animated.timing(pageAnim, { toValue: 0, duration: 160, useNativeDriver: true }).start();
         return;
@@ -464,8 +474,16 @@ export default function ReaderScreen({
     if (u) onBookChange(u);
     clearSelection();
   };
+  const listenFromSelection = async () => {
+    const range = selectionRef.current;
+    if (!range) return;
+    clearSelection();
+    await jump(chapter, range.startPara);
+    if (!playing) onTogglePlay && onTogglePlay();
+  };
   // 手柄拖动：which='start'|'end'，拖动精确调整起止字（跨行跨段）
   const dragHandle = (which, x, y) => {
+    setDragPoint({ x, y });
     const range = selectionRef.current;
     if (!range) return;
     const ctx = selCtxRef.current;
@@ -582,7 +600,22 @@ export default function ReaderScreen({
               <Text style={[styles.chapterTitle, { color: theme.text, marginBottom: 16 }]}
                 numberOfLines={2}>{ch.title}</Text>
             )}
-            {pageItems.map((it, i) => (
+            {pageItems.map((it, i) => isImagePara(it.text) ? (
+              <TouchableOpacity key={page + '-' + i + '-img'}
+                onPress={() => setZoomImage(imageParaName(it.text))}
+                onLayout={e => {
+                  const f = e.nativeEvent.layout;
+                  const next = [...itemFramesRef.current];
+                  next[i] = f;
+                  itemFramesRef.current = next;
+                  setFrames(next);
+                }}
+                style={{ marginBottom: settings.paraSpacing ?? READER_LAYOUT.defaultParaSpacing }}>
+                <Image source={{ uri: imageUri(imageParaName(it.text)) }}
+                  style={{ width: '100%', height: 240, borderRadius: 8 }}
+                  resizeMode="contain" />
+              </TouchableOpacity>
+            ) : (
               <Text key={page + '-' + i + '-' + it.para + '-' + it.start}
                 onLayout={e => {
                   const f = e.nativeEvent.layout;
@@ -626,18 +659,26 @@ export default function ReaderScreen({
             ))}
             {selection && selectionRects.length > 0 && selMenu !== 'highlight' && (
               <>
-                <SelectionHandle x={selectionRects[0].x} y={selectionRects[0].y}
-                  color={theme.accent}
+                <SelectionHandle x={selectionRects[0].x} y={selectionRects[0].y} stem="down"
                   onDrag={(x, y) => dragHandleRef.current('start', x, y)}
-                  onRelease={() => setSelMenu('selection')} />
+                  onRelease={() => { setDragPoint(null); setSelMenu('selection'); }} />
                 <SelectionHandle
                   x={selectionRects[selectionRects.length - 1].x + selectionRects[selectionRects.length - 1].w}
                   y={selectionRects[selectionRects.length - 1].y +
-                     selectionRects[selectionRects.length - 1].h}
-                  color={theme.accent}
+                     selectionRects[selectionRects.length - 1].h} stem="up"
                   onDrag={(x, y) => dragHandleRef.current('end', x, y)}
-                  onRelease={() => setSelMenu('selection')} />
+                  onRelease={() => { setDragPoint(null); setSelMenu('selection'); }} />
               </>
+            )}
+            {/* 拖动放大镜反馈：手指上方显示选区末尾文字 */}
+            {dragPoint && selection && (
+              <View pointerEvents="none" style={[styles.magnifier,
+                { left: Math.max(8, Math.min(layout.w - 168, dragPoint.x - 80)),
+                  top: Math.max(48, dragPoint.y - 86) }]}>
+                <Text style={styles.magnifierText} numberOfLines={2}>
+                  {selectionText(ch.paragraphs, selection).slice(-24)}
+                </Text>
+              </View>
             )}
           </Animated.View>
           <View style={[styles.pageFooter,
@@ -692,7 +733,13 @@ export default function ReaderScreen({
               </TouchableOpacity>
             </View>
           }
-          renderItem={({ item, index }) => (
+          renderItem={({ item, index }) => isImagePara(item) ? (
+            <TouchableOpacity onPress={() => setZoomImage(imageParaName(item))}
+              style={{ marginBottom: settings.paraSpacing ?? READER_LAYOUT.defaultParaSpacing }}>
+              <Image source={{ uri: imageUri(imageParaName(item)) }}
+                style={{ width: '100%', height: 260, borderRadius: 8 }} resizeMode="contain" />
+            </TouchableOpacity>
+          ) : (
             <Text
               style={[styles.para, {
                 color: playing && index === paragraph ? theme.accent : theme.text,
@@ -710,51 +757,80 @@ export default function ReaderScreen({
       </View>
       )}
 
-          {/* 选区/划线菜单（松手或点已划线弹出） */}
-          {readMode === 'page' && selMenu && selection && (
-            <View style={[styles.selMenu, { backgroundColor: theme.bar, borderColor: theme.line }]}>
-              <View style={styles.selMenuRow}>
-                {HIGHLIGHT_COLORS.map(c => (
-                  <TouchableOpacity key={c.key} hitSlop={6}
-                    onPress={() => selMenu === 'highlight' ? recolorHighlight(c.key) : createHighlight(c.key)}
-                    style={[styles.hlDot, { backgroundColor: c.dot },
-                      selMenu === 'highlight' && activeNote?.color === c.key && styles.hlDotOn]} />
-                ))}
-                <Text style={[styles.selMenuHint, { color: theme.sub }]}>
-                  {selMenu === 'highlight' ? '改色' : '划线'}
-                </Text>
-              </View>
-              {!!(selMenu === 'highlight' && activeNote?.text) && (
-                <Text style={[styles.selMenuNote, { color: theme.text }]} numberOfLines={3}>
-                  笔记：{activeNote.text}
-                </Text>
-              )}
-              <View style={styles.selMenuRow}>
-                {selMenu === 'selection' ? (
-                  <>
-                    <SelMenuBtn label="笔记" theme={theme} onPress={promptSelectionNote} />
-                    <SelMenuBtn label="复制" theme={theme}
-                      onPress={() => { copyText('选中文字', selectionText(ch.paragraphs, selection)); clearSelection(); }} />
-                    <SelMenuBtn label="AI解释" theme={theme}
-                      onPress={() => { const t = selectionText(ch.paragraphs, selection); clearSelection(); onAiExplain && onAiExplain(t); }} />
-                    {!!settings.featDict && <SelMenuBtn label="查词" theme={theme} onPress={lookupSelection} />}
-                    {!!settings.featVocab && <SelMenuBtn label="生词" theme={theme} onPress={() => addSelectionToVocab(null)} />}
-                    {!!settings.featQuoteCard && <SelMenuBtn label="金句" theme={theme} onPress={quoteSelection} />}
-                    {!!settings.featTranslation && <SelMenuBtn label="翻译" theme={theme}
-                      onPress={() => { const t = selectionText(ch.paragraphs, selection); clearSelection(); onAiExplain && onAiExplain('请翻译成简体中文（原文是中文则译英文），只输出译文：\n' + t); }} />}
-                  </>
-                ) : (
-                  <>
-                    <SelMenuBtn label={activeNote?.text ? '看/改笔记' : '写笔记'} theme={theme} onPress={promptHighlightNote} />
-                    <SelMenuBtn label="复制" theme={theme}
-                      onPress={() => copyText('划线内容', activeNote?.excerpt || selectionText(ch.paragraphs, selection))} />
-                    <SelMenuBtn label="删划线" theme={theme} danger onPress={deleteHighlight} />
-                  </>
+          {/* 选区菜单（微信读书式：深色圆角横条浮于选区上方，带小三角） */}
+          {readMode === 'page' && selMenu && selection && selectionRects.length > 0 && (() => {
+            const menuW = Math.min(layout.w - 16, 372);
+            const menuH = showColors || selMenu === 'highlight' ? 118 : 74;
+            const pos = menuPosition(selectionRects, layout.w, layout.h, menuW, menuH);
+            const selText = selectionText(ch.paragraphs, selection);
+            const Item = ({ icon, label, onPress }) => (
+              <TouchableOpacity style={styles.selBarItem} onPress={onPress} hitSlop={4}>
+                <Text style={styles.selBarIcon}>{icon}</Text>
+                <Text style={styles.selBarLabel}>{label}</Text>
+              </TouchableOpacity>
+            );
+            return (
+              <View style={[styles.selBar, { left: pos.left, top: pos.top, width: menuW }]}>
+                <View style={styles.selBarRow}>
+                  <Item icon="⎘" label="复制" onPress={() => { copyText('选中文字', selText); clearSelection(); }} />
+                  <Item icon="﹏" label="划线" onPress={() => setShowColors(v => !v)} />
+                  <Item icon="✎" label="写想法" onPress={selMenu === 'highlight' ? promptHighlightNote : promptSelectionNote} />
+                  <Item icon="↗" label="分享书摘" onPress={quoteSelection} />
+                  <Item icon="✦" label="AI问书" onPress={() => { clearSelection(); onAiExplain && onAiExplain(selText); }} />
+                  <Item icon="▶" label="听当前" onPress={listenFromSelection} />
+                </View>
+                {(showColors || selMenu === 'highlight') && (
+                  <View style={styles.selBarColors}>
+                    {HIGHLIGHT_COLORS.map(c => (
+                      <TouchableOpacity key={c.key} hitSlop={6}
+                        onPress={() => selMenu === 'highlight' ? recolorHighlight(c.key) : createHighlight(c.key)}
+                        style={[styles.hlDot, { backgroundColor: c.dot },
+                          selMenu === 'highlight' && activeNote?.color === c.key && styles.hlDotOn]} />
+                    ))}
+                    {selMenu === 'highlight' && (
+                      <TouchableOpacity onPress={deleteHighlight} hitSlop={6}>
+                        <Text style={styles.selBarDelete}>删划线</Text>
+                      </TouchableOpacity>
+                    )}
+                    {!!settings.featDict && (
+                      <TouchableOpacity onPress={lookupSelection} hitSlop={6}>
+                        <Text style={styles.selBarExtra}>查词</Text>
+                      </TouchableOpacity>
+                    )}
+                    {!!settings.featVocab && (
+                      <TouchableOpacity onPress={() => addSelectionToVocab(null)} hitSlop={6}>
+                        <Text style={styles.selBarExtra}>生词</Text>
+                      </TouchableOpacity>
+                    )}
+                    {!!settings.featTranslation && (
+                      <TouchableOpacity hitSlop={6} onPress={() => {
+                        clearSelection();
+                        onAiExplain && onAiExplain('请翻译成简体中文（原文是中文则译英文），只输出译文：\n' + selText);
+                      }}>
+                        <Text style={styles.selBarExtra}>翻译</Text>
+                      </TouchableOpacity>
+                    )}
+                  </View>
                 )}
-                <SelMenuBtn label="关闭" theme={theme} onPress={clearSelection} />
+                <View style={[styles.selBarArrow,
+                  pos.placement === 'above' ? styles.selBarArrowDown : styles.selBarArrowUp,
+                  { left: pos.arrowX - 7 }]} />
               </View>
-            </View>
-          )}
+            );
+          })()}
+
+      <Modal visible={!!zoomImage} transparent animationType="fade"
+        onRequestClose={() => setZoomImage(null)}>
+        <TouchableWithoutFeedback onPress={() => setZoomImage(null)}>
+          <View style={styles.zoomBackdrop}>
+            {!!zoomImage && (
+              <Image source={{ uri: imageUri(zoomImage) }}
+                style={{ width: layout.w, height: layout.h * 0.85 }} resizeMode="contain" />
+            )}
+            <Text style={styles.zoomHint}>点按任意处关闭</Text>
+          </View>
+        </TouchableWithoutFeedback>
+      </Modal>
 
       {/* 顶部页眉（微信读书式）：章节标题左、书名右，小字不挤占正文；工具栏弹出时被其覆盖 */}
       <View pointerEvents="none" style={[styles.pageHeader,
@@ -1156,7 +1232,7 @@ export default function ReaderScreen({
 }
 
 /** 选区手柄：圆点+竖线，可拖动精确调整起止字；拒绝父级手势抢占 */
-function SelectionHandle({ x, y, color, onDrag, onRelease }) {
+function SelectionHandle({ x, y, stem, onDrag, onRelease }) {
   const cbRef = useRef({});
   cbRef.current = { onDrag, onRelease };
   const responder = useMemo(() => PanResponder.create({
@@ -1168,9 +1244,19 @@ function SelectionHandle({ x, y, color, onDrag, onRelease }) {
     onPanResponderTerminate: () => cbRef.current.onRelease(),
   }), []);
   return (
-    <View {...responder.panHandlers} hitSlop={14}
-      style={[styles.selHandle, { left: x - 11, top: y - 11 }]}>
-      <View style={[styles.selHandleDot, { backgroundColor: color }]} />
+    <View {...responder.panHandlers} hitSlop={16}
+      style={[styles.selHandle, { left: x - 12, top: stem === 'down' ? y - 26 : y - 2 }]}>
+      {stem === 'down' ? (
+        <>
+          <View style={styles.selHandleDot} />
+          <View style={styles.selHandleStem} />
+        </>
+      ) : (
+        <>
+          <View style={styles.selHandleStem} />
+          <View style={styles.selHandleDot} />
+        </>
+      )}
     </View>
   );
 }
@@ -1301,11 +1387,38 @@ const styles = StyleSheet.create({
   colorSaveBtnDirty: { shadowColor: '#C49A4C', shadowOpacity: 0.55, shadowRadius: 8,
                         shadowOffset: { width: 0, height: 2 }, elevation: 3 },
   colorSaveText: { color: '#fff', fontSize: 15, lineHeight: 21, fontWeight: '700' },
+  zoomBackdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.92)',
+                  alignItems: 'center', justifyContent: 'center' },
+  zoomHint: { color: '#ccc', fontSize: 13, marginTop: 12 },
   hlRect: { position: 'absolute', borderBottomWidth: 2, borderRadius: 2 },
-  selRect: { position: 'absolute', backgroundColor: 'rgba(26,60,52,0.22)', borderRadius: 2 },
-  selHandle: { position: 'absolute', width: 22, height: 22, alignItems: 'center',
-               justifyContent: 'center', zIndex: 5 },
-  selHandleDot: { width: 14, height: 14, borderRadius: 7, borderWidth: 2, borderColor: '#fff' },
+  selRect: { position: 'absolute', backgroundColor: 'rgba(7,193,96,0.30)', borderRadius: 2 },
+  selHandle: { position: 'absolute', width: 24, height: 28, alignItems: 'center', zIndex: 5 },
+  selHandleDot: { width: 15, height: 15, borderRadius: 7.5, backgroundColor: '#07C160',
+                  borderWidth: 2, borderColor: '#fff',
+                  shadowColor: '#000', shadowOpacity: 0.25, shadowRadius: 3,
+                  shadowOffset: { width: 0, height: 1 }, elevation: 3 },
+  selHandleStem: { width: 2.5, height: 13, backgroundColor: '#07C160' },
+  magnifier: { position: 'absolute', width: 160, backgroundColor: '#26221C', borderRadius: 12,
+               paddingHorizontal: 12, paddingVertical: 9, zIndex: 9,
+               shadowColor: '#000', shadowOpacity: 0.3, shadowRadius: 8,
+               shadowOffset: { width: 0, height: 3 }, elevation: 8 },
+  magnifierText: { color: '#fff', fontSize: 15, lineHeight: 21 },
+  selBar: { position: 'absolute', backgroundColor: '#2E2A26', borderRadius: 14,
+            paddingHorizontal: 6, paddingVertical: 8, zIndex: 10,
+            shadowColor: '#000', shadowOpacity: 0.35, shadowRadius: 12,
+            shadowOffset: { width: 0, height: 4 }, elevation: 8 },
+  selBarRow: { flexDirection: 'row', justifyContent: 'space-between' },
+  selBarItem: { alignItems: 'center', paddingHorizontal: 7, paddingVertical: 3, minWidth: 52 },
+  selBarIcon: { color: '#fff', fontSize: 19, lineHeight: 24 },
+  selBarLabel: { color: '#EDE8DD', fontSize: 12, lineHeight: 16, marginTop: 2 },
+  selBarColors: { flexDirection: 'row', alignItems: 'center', gap: 14,
+                  paddingHorizontal: 12, paddingTop: 10, flexWrap: 'wrap' },
+  selBarDelete: { color: '#FF8A7A', fontSize: 14, fontWeight: '600' },
+  selBarExtra: { color: '#BFE3D2', fontSize: 14, fontWeight: '600' },
+  selBarArrow: { position: 'absolute', width: 14, height: 14, backgroundColor: '#2E2A26',
+                 transform: [{ rotate: '45deg' }] },
+  selBarArrowDown: { bottom: -6 },
+  selBarArrowUp: { top: -6 },
   selMenu: { position: 'absolute', left: 22, right: 22, bottom: 86, borderWidth: 0.5,
              borderRadius: 16, paddingHorizontal: 18, paddingVertical: 14,
              shadowColor: '#000', shadowOpacity: 0.14, shadowRadius: 12,

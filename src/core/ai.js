@@ -21,7 +21,7 @@ function chapterContext(content, chapter, paragraph, maxChars) {
   const limit = maxChars || 6000;
   if (!content || !content.chapters || !content.chapters[chapter]) return '';
   const ch = content.chapters[chapter];
-  const full = ch.paragraphs.join('\n');
+  const full = ch.paragraphs.filter(p => !String(p).startsWith('\u0001IMG:')).join('\n');
   if (full.length <= limit) return full;
   // 以当前段落为中心取窗口
   let pos = 0;

@@ -15,6 +15,7 @@ const STATS_KEY = 'zhiyue.stats.v1';
 const VOCAB_KEY = 'zhiyue.vocab.v1';
 const BOOK_DIR = FileSystem.documentDirectory + 'books/';
 const COVER_DIR = FileSystem.documentDirectory + 'covers/';
+const IMAGE_DIR = FileSystem.documentDirectory + 'images/';
 
 async function ensureDir() {
   const info = await FileSystem.getInfoAsync(BOOK_DIR);
@@ -24,6 +25,21 @@ async function ensureDir() {
 }
 
 /** 保存 EPUB 真实封面到本地，返回封面文件名（无封面返回 ''） */
+/** 保存 EPUB 内嵌图片到 images/<bookId>/，返回图片名列表 */
+async function saveImages(bookId, images) {
+  const names = [];
+  for (const img of images || []) {
+    if (!img.base64) continue;
+    const dir = IMAGE_DIR + bookId + '/';
+    const info = await FileSystem.getInfoAsync(dir);
+    if (!info.exists) await FileSystem.makeDirectoryAsync(dir, { intermediates: true });
+    await FileSystem.writeAsStringAsync(dir + img.name, img.base64,
+      { encoding: FileSystem.EncodingType.Base64 });
+    names.push(img.name);
+  }
+  return names;
+}
+
 async function saveCover(bookId, cover) {
   if (!cover || !cover.base64) return '';
   await ensureDir();
@@ -82,7 +98,8 @@ export async function importBook(uri, fileName) {
   if (dup && !dup.syncedOnly) return { book: dup, duplicate: true };
   if (dup && dup.syncedOnly) {
     // 同步占位书：写入正文并接上已同步的进度/笔记/书签
-    const { cover: fillCover, ...fillContent } = parsed;
+    const { cover: fillCover, images: fillImages, ...fillContent } = parsed;
+    await saveImages(dup.id, fillImages);
     await FileSystem.writeAsStringAsync(BOOK_DIR + dup.id + '.json', JSON.stringify(fillContent));
     const filled = {
       ...dup, syncedOnly: false, coverFile: await saveCover(dup.id, fillCover),
@@ -95,7 +112,8 @@ export async function importBook(uri, fileName) {
 
   const id = 'book_' + Date.now().toString(36);
   const contentPath = BOOK_DIR + id + '.json';
-  const { cover, ...content } = parsed;
+  const { cover, images, ...content } = parsed;
+  await saveImages(id, images);
   await FileSystem.writeAsStringAsync(contentPath, JSON.stringify(content));
   const coverFile = await saveCover(id, cover);
 
@@ -135,6 +153,7 @@ export async function deleteBooks(ids) {
     if (victim && victim.coverFile) {
       await FileSystem.deleteAsync(COVER_DIR + victim.coverFile, { idempotent: true });
     }
+    await FileSystem.deleteAsync(IMAGE_DIR + id, { idempotent: true });
   }
 }
 
@@ -254,8 +273,18 @@ export async function exportBackup() {
   const books = await listBooks();
   const contents = {};
   const covers = {};
+  const bookImages = {};
   for (const b of books) {
     try { contents[b.id] = await loadBookContent(b.id); } catch (e) { /* 正文缺失则跳过 */ }
+    try {
+      const dir = IMAGE_DIR + b.id + '/';
+      const names = await FileSystem.readDirectoryAsync(dir);
+      bookImages[b.id] = {};
+      for (const name of names) {
+        bookImages[b.id][name] = await FileSystem.readAsStringAsync(dir + name,
+          { encoding: FileSystem.EncodingType.Base64 });
+      }
+    } catch (e) { /* 无内嵌图片 */ }
     if (b.coverFile) {
       try {
         covers[b.id] = await FileSystem.readAsStringAsync(COVER_DIR + b.coverFile,
@@ -265,7 +294,7 @@ export async function exportBackup() {
   }
   return JSON.stringify({
     app: 'zhiyue-ai', version: 3, exportedAt: new Date().toISOString(),
-    books, contents, covers,
+    books, contents, covers, bookImages,
     settings: await loadSettings(),
     wishlist: await loadWishlist(),
     searchHistory: await loadSearchHistory(),
@@ -286,6 +315,16 @@ export async function importBackup(jsonText) {
     const content = data.contents && data.contents[b.id];
     if (content) {
       await FileSystem.writeAsStringAsync(BOOK_DIR + b.id + '.json', JSON.stringify(content));
+    }
+    const imgs = data.bookImages && data.bookImages[b.id];
+    if (imgs) {
+      const dir = IMAGE_DIR + b.id + '/';
+      const info = await FileSystem.getInfoAsync(dir);
+      if (!info.exists) await FileSystem.makeDirectoryAsync(dir, { intermediates: true });
+      for (const [name, b64] of Object.entries(imgs)) {
+        await FileSystem.writeAsStringAsync(dir + name, b64,
+          { encoding: FileSystem.EncodingType.Base64 });
+      }
     }
     const coverB64 = data.covers && data.covers[b.id];
     if (coverB64 && b.coverFile) {

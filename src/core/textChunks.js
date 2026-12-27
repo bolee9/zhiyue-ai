@@ -18,6 +18,7 @@ function splitLongParagraph(text, maxLen = 280) {
 function chapterChunks(chapter) {
   const out = [];
   for (const p of (chapter && chapter.paragraphs) || []) {
+    if (typeof p === 'string' && p.startsWith('\u0001IMG:')) continue; // 朗读跳过图片段
     for (const c of splitLongParagraph(p)) if (c.trim()) out.push(c);
   }
   return out;

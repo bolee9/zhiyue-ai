@@ -103,11 +103,16 @@ function pointToOffset(items, frames, metrics, x, y) {
   }
   const item = items[idx];
   const frame = frames[idx] || { y: 0, h: metrics.linePx };
-  const lines = wrapLines(item.text, metrics.charsPerLine);
+  // 校准：换行容量用像素宽/字号的小数权重（与 RN 实际换行一致，而非取整字数）；
+  // 行高用片段实际布局高度/行数（吸收 lineHeight 取整误差）；x 原点用片段实际 x。
+  const capacity = metrics.capacity || metrics.charsPerLine;
+  const lines = wrapLines(item.text, capacity);
+  const actualLinePx = frame.h > 0 ? frame.h / lines.length : metrics.linePx;
   const lineIdx = Math.min(lines.length - 1,
-    Math.max(0, Math.floor((y - frame.y) / metrics.linePx)));
+    Math.max(0, Math.floor((y - frame.y) / actualLinePx)));
   const line = lines[lineIdx];
-  const targetWeight = Math.max(0, (x - metrics.marginH) / metrics.fontSize);
+  const originX = frame.x != null ? frame.x : metrics.marginH;
+  const targetWeight = Math.max(0, (x - originX) / metrics.fontSize);
   let w = 0;
   let col = line.start;
   while (col < line.end) {
@@ -134,7 +139,10 @@ function rangeRects(items, frames, metrics, range) {
     const a = Math.max(item.start, from);
     const b = Math.min(item.end, to);
     if (b <= a) return;
-    const lines = wrapLines(item.text, metrics.charsPerLine);
+    const capacity = metrics.capacity || metrics.charsPerLine;
+    const lines = wrapLines(item.text, capacity);
+    const actualLinePx = frame.h > 0 ? frame.h / lines.length : metrics.linePx;
+    const originX = frame.x != null ? frame.x : metrics.marginH;
     lines.forEach((line, lineIdx) => {
       const segA = Math.max(a - item.start, line.start);
       const segB = Math.min(b - item.start, line.end);
@@ -142,9 +150,9 @@ function rangeRects(items, frames, metrics, range) {
       const xOff = textWidth(item.text.slice(line.start, segA)) * metrics.fontSize;
       const w = Math.max(2, textWidth(item.text.slice(segA, segB)) * metrics.fontSize);
       rects.push({
-        x: metrics.marginH + xOff,
-        y: frame.y + lineIdx * metrics.linePx,
-        w, h: metrics.linePx,
+        x: originX + xOff,
+        y: frame.y + lineIdx * actualLinePx,
+        w, h: actualLinePx,
       });
     });
   });
@@ -173,7 +181,20 @@ function hitTestRects(rects, x, y, pad = 6) {
     x >= r.x - pad && x <= r.x + r.w + pad && y >= r.y - pad && y <= r.y + r.h + pad);
 }
 
+/** 微信读书式选区菜单定位：优先选区上方，空间不足移下方；返回菜单左上角与箭头 x */
+function menuPosition(rects, screenW, screenH, menuW, menuH) {
+  if (!rects || !rects.length) return { left: 12, top: 80, placement: 'below', arrowX: menuW / 2 };
+  const top = Math.min(...rects.map(r => r.y));
+  const bottom = Math.max(...rects.map(r => r.y + r.h));
+  const centerX = rects[0].x + rects[0].w / 2;
+  const left = Math.min(Math.max(8, centerX - menuW / 2), Math.max(8, screenW - menuW - 8));
+  const arrowX = Math.min(Math.max(16, centerX - left), menuW - 16);
+  if (top - menuH - 14 >= 44) return { left, top: top - menuH - 14, placement: 'above', arrowX };
+  return { left, top: Math.min(bottom + 14, screenH - menuH - 24), placement: 'below', arrowX };
+}
+
 module.exports = {
+  menuPosition,
   HIGHLIGHT_COLORS, highlightColor, comparePos, normalizeSelection,
   rangeStart, rangeEnd, selectionText, expandSelection, wrapLines,
   pointToOffset, rangeRects, highlightRange, hitTestRects,

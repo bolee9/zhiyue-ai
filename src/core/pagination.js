@@ -21,7 +21,9 @@ function textWidth(text) {
 }
 
 /** 段落占行数（至少 1 行） */
-function paraLines(text, charsPerLine) {
+const IMG_PREFIX = '\u0001IMG:';
+function paraLines(text, charsPerLine, imageLines) {
+  if (typeof text === 'string' && text.startsWith(IMG_PREFIX)) return imageLines || 8;
   return Math.max(1, Math.ceil(textWidth(text) / Math.max(1, charsPerLine)));
 }
 
@@ -51,13 +53,14 @@ function paginateChapter(paragraphs, opts) {
     while (rest.length > 0 || first) {
       const gapLines = first && page.items.length ? gap : 0;
       const avail = capacity - used - gapLines;
-      const need = paraLines(rest, charsPerLine);
+      const need = paraLines(rest, charsPerLine, opts.imageLines);
       if (need <= avail) {
         page.items.push({ para, text: rest, start, end: start + rest.length, first, last: true });
         used += gapLines + need;
         break;
       }
       if (avail < 1) { flush(); continue; }
+      if (rest.startsWith(IMG_PREFIX) && page.items.length) { flush(); continue; }
       // 本页只能放 avail 行：按宽度切一段
       const maxWidth = Math.floor(avail) * charsPerLine;
       let w = 0, cut = 0;

@@ -93,7 +93,7 @@ export async function saveProgress(id, chapter, paragraph) {
 export const DEFAULT_SETTINGS = {
   fontSize: 19, lineHeight: 1.9, theme: 'paper', // paper | night | eye
   ttsEngine: 'system', // system | cloud
-  ttsProxyUrl: '', ttsVoice: 'zh-CN-XiaoxiaoNeural', ttsSpeed: 1.0,
+  ttsProxyUrl: '', opdsUrl: '', ttsVoice: 'zh-CN-XiaoxiaoNeural', ttsSpeed: 1.0,
 };
 
 export async function loadSettings() {

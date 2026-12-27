@@ -4,6 +4,7 @@ import { StatusBar } from 'expo-status-bar';
 import BookshelfScreen from './src/screens/BookshelfScreen';
 import ReaderScreen from './src/screens/ReaderScreen';
 import SettingsScreen from './src/screens/SettingsScreen';
+import DiscoverScreen from './src/screens/DiscoverScreen';
 import PlayerScreen from './src/screens/PlayerScreen';
 import MiniPlayer from './src/components/MiniPlayer';
 import { loadSettings, saveSettings, DEFAULT_SETTINGS, loadBookContent } from './src/core/store';
@@ -100,6 +101,9 @@ export default function App() {
           />
         ) : tab === 'shelf' ? (
           <BookshelfScreen onOpen={book => openBook(book)} onListen={book => openBook(book, { listen: true })} />
+        ) : tab === 'discover' ? (
+          <DiscoverScreen settings={settings} onSettingsChange={changeSettings}
+            onImported={() => setTab('shelf')} />
         ) : (
           <SettingsScreen settings={settings} onChange={changeSettings} />
         )}
@@ -119,6 +123,7 @@ export default function App() {
       {!inReader && (
         <View style={styles.tabBar}>
           <TabButton label="书架" active={tab === 'shelf'} onPress={() => setTab('shelf')} icon="shelf" />
+          <TabButton label="找书" active={tab === 'discover'} onPress={() => setTab('discover')} icon="search" />
           <TabButton label="设置" active={tab === 'settings'} onPress={() => setTab('settings')} icon="gear" />
         </View>
       )}
@@ -153,6 +158,11 @@ function TabButton({ label, active, onPress, icon }) {
             <View key={i} style={[styles.shelfBar, { backgroundColor: color, height: i === 1 ? 15 : 18 }]} />
           ))}
         </View>
+      ) : icon === 'search' ? (
+        <View style={styles.searchIconWrap}>
+          <View style={[styles.searchCircle, { borderColor: color }]} />
+          <View style={[styles.searchHandle, { backgroundColor: color }]} />
+        </View>
       ) : (
         <View style={[styles.gearIcon, { borderColor: color }]}>
           <View style={[styles.gearDot, { backgroundColor: color }]} />
@@ -177,4 +187,8 @@ const styles = StyleSheet.create({
   gearIcon: { width: 19, height: 19, borderRadius: 10, borderWidth: 2,
               alignItems: 'center', justifyContent: 'center', marginTop: 1 },
   gearDot: { width: 5, height: 5, borderRadius: 3 },
+  searchIconWrap: { width: 20, height: 20 },
+  searchCircle: { width: 14, height: 14, borderRadius: 7, borderWidth: 2 },
+  searchHandle: { position: 'absolute', right: 0, bottom: 1, width: 8, height: 2.5,
+                  borderRadius: 2, transform: [{ rotate: '45deg' }] },
 });

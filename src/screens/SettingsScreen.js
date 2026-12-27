@@ -93,6 +93,15 @@ export default function SettingsScreen({ settings, onChange }) {
           : '系统语音免费离线可用；iOS 后台播放受系统限制，锁屏听书请切换云端神经语音。'}
       </Text>
 
+      <Card title="找书">
+        <View style={styles.inputWrap}>
+          <Text style={styles.inputLabel}>OPDS 书源目录地址（在「找书」页打开，也可在此修改）</Text>
+          <TextInput style={styles.input} placeholder="https://example.com/opds"
+            placeholderTextColor={COLORS.faint} autoCapitalize="none"
+            value={settings.opdsUrl || ''} onChangeText={v => set({ opdsUrl: v })} />
+        </View>
+      </Card>
+
       <Card title="关于">
         <Row label="知阅 AI" last>
           <Text style={styles.version}>v0.2.0</Text>

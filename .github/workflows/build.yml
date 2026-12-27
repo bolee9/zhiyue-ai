@@ -27,7 +27,7 @@ jobs:
           path: android/app/build/outputs/apk/release/*.apk
 
   ios:
-    runs-on: macos-15
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -49,6 +49,11 @@ jobs:
       - name: Install pods
         working-directory: ios
         run: pod install
+      - name: Patch fmt consteval (Xcode 26 clang incompatibility)
+        run: |
+          grep -rl "define FMT_CONSTEVAL consteval" ios/Pods/fmt/include/ || true
+          sed -i '' 's/#define FMT_CONSTEVAL consteval/#define FMT_CONSTEVAL/' ios/Pods/fmt/include/fmt/base.h || true
+          grep -n "define FMT_CONSTEVAL" ios/Pods/fmt/include/fmt/base.h | head -3
       - name: Build unsigned app
         run: |
           WORKSPACE=$(ls -d ios/*.xcworkspace)

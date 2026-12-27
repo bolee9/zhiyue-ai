@@ -32,6 +32,16 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 20 }
+      - name: Select Xcode 16 (RN 0.76 fmt incompatible with Xcode 26 clang)
+        run: |
+          ls /Applications | grep -i xcode || true
+          for v in 16.4 16.3 16.2 16.1 16.0; do
+            if [ -d "/Applications/Xcode_${v}.app" ]; then
+              sudo xcode-select -s "/Applications/Xcode_${v}.app"
+              break
+            fi
+          done
+          xcodebuild -version
       - name: Install dependencies
         run: npm install --no-audit --no-fund
       - name: Expo prebuild (ios)

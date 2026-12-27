@@ -1,0 +1,114 @@
+import { speakParagraph, pauseCloud, resumeCloud, initAudioMode } from './tts';
+import { saveProgress } from './store';
+
+/**
+ * 朗读队列：以段落为单位连续朗读，阅读与朗读共用 {chapter, paragraph} 进度。
+ * 长段自动按句切分（单次合成上限约 300 字），保证衔接与高亮粒度。
+ */
+export function splitLongParagraph(text, maxLen = 280) {
+  if (text.length <= maxLen) return [text];
+  const sentences = text.match(/[^。！？；…]+[。！？；…]?/g) || [text];
+  const chunks = [];
+  let cur = '';
+  for (const s of sentences) {
+    if ((cur + s).length > maxLen && cur) { chunks.push(cur); cur = s; }
+    else cur += s;
+  }
+  if (cur) chunks.push(cur);
+  return chunks;
+}
+
+export class Player {
+  constructor({ book, content, settings, onPosition, onState }) {
+    this.book = book;
+    this.content = content;
+    this.settings = settings;
+    this.onPosition = onPosition || (() => {});
+    this.onState = onState || (() => {});
+    this.chapter = book.progress?.chapter || 0;
+    this.paragraph = book.progress?.paragraph || 0;
+    this.playing = false;
+    this.stopCurrent = null;
+    this.chunkQueue = [];
+  }
+
+  position() { return { chapter: this.chapter, paragraph: this.paragraph }; }
+
+  async play() {
+    await initAudioMode();
+    this.playing = true;
+    this.onState('playing');
+    this.speakCurrent();
+  }
+
+  speakCurrent() {
+    if (!this.playing) return;
+    const ch = this.content.chapters[this.chapter];
+    if (!ch) { this.finish(); return; }
+    if (this.paragraph >= ch.paragraphs.length) {
+      if (this.chapter + 1 < this.content.chapters.length) {
+        this.chapter++; this.paragraph = 0;
+        this.emitPosition();
+        this.speakCurrent();
+      } else this.finish();
+      return;
+    }
+    this.emitPosition();
+    const chunks = splitLongParagraph(ch.paragraphs[this.paragraph]);
+    this.chunkQueue = chunks.slice(1);
+    this.speakChunk(chunks[0]);
+  }
+
+  speakChunk(text) {
+    this.stopCurrent = speakParagraph(text, this.settings, {
+      onDone: () => {
+        if (!this.playing) return;
+        if (this.chunkQueue.length) this.speakChunk(this.chunkQueue.shift());
+        else { this.paragraph++; this.speakCurrent(); }
+      },
+      onError: e => { this.playing = false; this.onState('error', e); },
+    });
+  }
+
+  async pause() {
+    this.playing = false;
+    this.onState('paused');
+    if (this.settings.ttsEngine === 'cloud') await pauseCloud();
+    else if (this.stopCurrent) await this.stopCurrent();
+    this.persist();
+  }
+
+  async resume() {
+    this.playing = true;
+    this.onState('playing');
+    if (this.settings.ttsEngine === 'cloud') await resumeCloud();
+    else this.speakCurrent();
+  }
+
+  async next() { await this.jump(this.chapter, this.paragraph + 1); }
+  async prev() { await this.jump(this.chapter, Math.max(0, this.paragraph - 1)); }
+
+  async jump(chapter, paragraph) {
+    if (this.stopCurrent) await this.stopCurrent();
+    this.chapter = chapter; this.paragraph = paragraph;
+    this.emitPosition();
+    this.persist();
+    if (this.playing) this.speakCurrent();
+  }
+
+  async stop() {
+    this.playing = false;
+    if (this.stopCurrent) await this.stopCurrent();
+    this.persist();
+    this.onState('stopped');
+  }
+
+  finish() {
+    this.playing = false;
+    this.onState('finished');
+    this.persist();
+  }
+
+  emitPosition() { this.onPosition(this.position()); }
+  persist() { saveProgress(this.book.id, this.chapter, this.paragraph).catch(() => {}); }
+}

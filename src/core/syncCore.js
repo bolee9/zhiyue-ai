@@ -248,7 +248,22 @@ function applyRemoteToBooks(books, remoteRecords, localRecordsById, base) {
 const TRASH_RETENTION_MS = 30 * 24 * 3600 * 1000;
 const isTrashExpired = (deletedAt, now) => !!deletedAt && now - deletedAt > TRASH_RETENTION_MS;
 
+/** 回收站可见项：只显书籍/笔记/书签/生词，过滤 progress/settings 等内部记录 */
+const TRASH_VISIBLE_KINDS = ['book', 'note', 'bookmark', 'vocab'];
+const TRASH_VISIBLE_TABLES = ['books', 'notes', 'vocab'];
+function visibleTrashItems(items) {
+  return (items || []).filter(it => it &&
+    (it.table ? TRASH_VISIBLE_TABLES.includes(it.table)
+              : TRASH_VISIBLE_KINDS.includes(it.kind)));
+}
+function trashTypeLabel(item) {
+  const k = (item && (item.table || item.kind)) || '';
+  return { book: '书籍', books: '书籍', note: '笔记', notes: '笔记',
+    bookmark: '书签', vocab: '生词' }[k] || '记录';
+}
+
 module.exports = {
+  visibleTrashItems, trashTypeLabel,
   SETTINGS_SYNC_KEYS, settingsPayload, bookmarkId, buildRecords,
   diffLocal, mergeRecord, applyRemoteToBooks, TRASH_RETENTION_MS, isTrashExpired,
 };

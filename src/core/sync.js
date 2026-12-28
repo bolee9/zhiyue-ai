@@ -6,7 +6,7 @@ import {
   loadPodcastProgress, savePodcastProgress, loadStats, saveStats,
   loadAiChats, saveAiChats,
 } from './store';
-import { buildRecords, diffLocal, applyRemoteToBooks } from './syncCore';
+import { buildRecords, diffLocal, applyRemoteToBooks, visibleTrashItems } from './syncCore';
 import {
   buildChanges, diffChanges, applyChangesToBooks, resolveSyncEngine, changeKey,
 } from './syncV1Core';
@@ -349,16 +349,17 @@ export function scheduleSync(options, delayMs = 15000) {
   debounceTimer = setTimeout(() => { syncNow(options).catch(() => {}); }, delayMs);
 }
 
-export async function fetchTrash() {
+async function fetchTrashRaw() {
   const state = await loadSyncState();
   if (state.syncEngine === 'v1') {
     const data = await api(state, '/v1/trash');
-    return (data.items || []).map(it => ({
-      ...it, title: it.title || it.word || it.id,
-    }));
+    return (data.items || []).map(it => ({ ...it, title: it.title || it.word || '' }));
   }
   const data = await api(state, '/trash');
   return data.items || [];
+}
+export async function fetchTrash() {
+  return visibleTrashItems(await fetchTrashRaw());
 }
 export async function restoreTrash(id, table) {
   const state = await loadSyncState();
@@ -378,7 +379,18 @@ export async function restoreTrash(id, table) {
   state.lastSeq = 0; // 恢复记录 seq 已更新，重置游标确保拉到
   await saveSyncState(state);
 }
-export async function purgeTrash(id) {
+export async function purgeTrash(id, table) {
   const state = await loadSyncState();
+  if (state.syncEngine === 'v1') {
+    await api(state, '/v1/trash/' + encodeURIComponent(id) + '/purge',
+      { method: 'POST', body: table ? { table } : {} });
+    return;
+  }
   await api(state, '/trash/purge', { method: 'POST', body: { id } });
+}
+/** 清空回收站（含 progress 等内部墓碑一并彻底删除） */
+export async function clearTrash() {
+  const items = await fetchTrashRaw();
+  for (const it of items) await purgeTrash(it.id, it.table);
+  return items.length;
 }

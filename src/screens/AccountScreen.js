@@ -4,9 +4,10 @@ import {
 } from 'react-native';
 import {
   loadSyncState, saveSyncState, registerOrLogin, logout, syncNow,
-  fetchTrash, restoreTrash, purgeTrash, checkHealth,
+  fetchTrash, restoreTrash, purgeTrash, clearTrash, checkHealth,
 } from '../core/sync';
 import { COLORS } from '../theme';
+import { trashTypeLabel } from '../core/syncCore';
 
 /** 我的 -> 账号与同步：注册/登录/退出/同步状态/手动同步/回收站/文件同步开关 */
 export default function AccountScreen({ onBack, onSynced }) {
@@ -93,6 +94,15 @@ export default function AccountScreen({ onBack, onSynced }) {
     catch (e) { Alert.alert('读取回收站失败', e.message); }
     finally { setBusy(''); }
   };
+  const doClearTrash = () => {
+    Alert.alert('清空回收站', '回收站内所有记录（含书籍进度）将被彻底删除，无法恢复。确定清空吗？', [
+      { text: '取消', style: 'cancel' },
+      { text: '清空', style: 'destructive', onPress: async () => {
+        try { await clearTrash(); await loadTrash(); flash('回收站已清空'); }
+        catch (e) { Alert.alert('清空失败', e.message); }
+      } },
+    ]);
+  };
 
   const trashAction = (item, action) => {
     const label = action === 'restore' ? '恢复' : '彻底删除';
@@ -101,7 +111,7 @@ export default function AccountScreen({ onBack, onSynced }) {
       { text: label, style: action === 'purge' ? 'destructive' : 'default', onPress: async () => {
         try {
           if (action === 'restore') { await restoreTrash(item.id, item.table); await doSync(); }
-          else await purgeTrash(item.id);
+          else await purgeTrash(item.id, item.table);
           await loadTrash();
         } catch (e) { Alert.alert(label + '失败', e.message); }
       } },
@@ -196,15 +206,36 @@ export default function AccountScreen({ onBack, onSynced }) {
       {loggedIn && (
         <View style={styles.card}>
           <Text style={styles.cardTitle}>云端回收站（30 天）</Text>
-          <TouchableOpacity style={styles.ghostBtn} onPress={loadTrash} disabled={busy === 'trash'}>
-            <Text style={styles.ghostBtnText}>{busy === 'trash' ? '读取中…' : '查看回收站'}</Text>
-          </TouchableOpacity>
+          {trash === null ? (
+            <TouchableOpacity style={styles.ghostBtn} onPress={loadTrash} disabled={busy === 'trash'}>
+              <Text style={styles.ghostBtnText}>{busy === 'trash' ? '读取中…' : '查看回收站'}</Text>
+            </TouchableOpacity>
+          ) : (
+            <View style={styles.trashTools}>
+              <TouchableOpacity hitSlop={6} onPress={() => setTrash(null)}>
+                <Text style={styles.trashBtn}>收起回收站</Text>
+              </TouchableOpacity>
+              <TouchableOpacity hitSlop={6} onPress={loadTrash} disabled={busy === 'trash'}>
+                <Text style={styles.trashBtn}>{busy === 'trash' ? '刷新中…' : '刷新'}</Text>
+              </TouchableOpacity>
+              {trash.length > 0 && (
+                <TouchableOpacity hitSlop={6} onPress={doClearTrash}>
+                  <Text style={[styles.trashBtn, { color: COLORS.danger }]}>清空</Text>
+                </TouchableOpacity>
+              )}
+            </View>
+          )}
           {trash !== null && (trash.length === 0
             ? <Text style={styles.hint}>回收站是空的</Text>
             : trash.map(item => (
-              <View key={item.id} style={styles.trashRow}>
+              <View key={(item.table || item.kind || '') + ':' + item.id} style={styles.trashRow}>
                 <View style={{ flex: 1 }}>
-                  <Text style={styles.line} numberOfLines={1}>{item.title || item.id}</Text>
+                  <View style={styles.trashTitleRow}>
+                    <Text style={styles.trashTag}>{trashTypeLabel(item)}</Text>
+                    <Text style={[styles.line, { flex: 1 }]} numberOfLines={1}>
+                      {item.title || '（无标题）'}
+                    </Text>
+                  </View>
                   <Text style={styles.hint}>删除于 {fmtTime(item.deleted_at)}</Text>
                 </View>
                 <TouchableOpacity onPress={() => trashAction(item, 'restore')}>
@@ -275,6 +306,10 @@ const styles = StyleSheet.create({
   trashRow: { flexDirection: 'row', alignItems: 'center', gap: 16, paddingVertical: 10,
               borderTopWidth: 0.5, borderTopColor: COLORS.line, marginTop: 8 },
   trashBtn: { fontSize: 14, lineHeight: 20, color: COLORS.accent },
+  trashTools: { flexDirection: 'row', gap: 22, marginTop: 6, marginBottom: 4 },
+  trashTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  trashTag: { fontSize: 11, lineHeight: 16, color: '#143E31', backgroundColor: '#E3EDE6',
+              borderRadius: 6, paddingHorizontal: 6, paddingVertical: 1, overflow: 'hidden' },
   logoutBtn: { alignItems: 'center', paddingVertical: 22 },
   logoutText: { fontSize: 14, lineHeight: 20, color: COLORS.sub },
 });

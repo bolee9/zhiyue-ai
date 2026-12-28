@@ -46,3 +46,20 @@ const pages = pagination.paginateChapter(paras, { charsPerLine: 20, linesPerPage
 const headPage = pages.findIndex(pg2 => pg2.items.some(it => it.para === 1));
 ok(headPage >= 0 && pages[headPage].items.some(it => it.para === 2), '小标题不孤行页尾带正文');
 console.log('v055 extra ok');
+const syncCore = require('../src/core/syncCore');
+const trashItems = [
+  { id: 'book:fp1', kind: 'book', title: '书A' },
+  { id: 'progress:fp1', kind: 'progress', title: '' },
+  { id: 'settings', kind: 'settings' },
+  { id: 'note:fp1:1', kind: 'note', title: '摘录' },
+  { id: 'bookmark:fp1:2:3:4', kind: 'bookmark' },
+  { table: 'vocab', id: 'vocab:1', title: 'word' },
+  { table: 'reading_progress', id: 'progress:b:read' },
+  { table: 'ai_chats', id: 'chat:1' },
+];
+ok(syncCore.visibleTrashItems(trashItems).length === 4, '回收站过滤progress/settings/ai');
+ok(syncCore.trashTypeLabel(trashItems[0]) === '书籍' &&
+   syncCore.trashTypeLabel(trashItems[3]) === '笔记' &&
+   syncCore.trashTypeLabel(trashItems[4]) === '书签' &&
+   syncCore.trashTypeLabel(trashItems[5]) === '生词', '回收站类型标签');
+console.log('v055 trash ok');

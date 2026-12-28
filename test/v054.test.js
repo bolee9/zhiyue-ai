@@ -231,4 +231,8 @@ ok(statsCore.last7Days(stx).length === 7 && statsCore.last7Days(stx)[6].seconds 
 const statsSrc = fs.readFileSync(path.join(__dirname, '..', 'src/screens/StatsScreen.js'), 'utf8');
 ok(statsSrc.includes('paddingBottom: 240') && statsSrc.includes('本月/今年/累计') &&
    statsSrc.includes('showCustomGoal') && statsSrc.includes('chartBar'), '数据页遮挡/合并/自定义收起/柱状图');
+// 账号同步页
+const acctSrc = fs.readFileSync(path.join(__dirname, '..', 'src/screens/AccountScreen.js'), 'utf8');
+ok(acctSrc.indexOf("'已登录'") < acctSrc.indexOf('高级 / 自建服务'), '已登录卡片在服务地址之前');
+ok(acctSrc.includes("true: '#1F3D33'") && acctSrc.includes('logoutBtn'), '开关深绿+底部轻量退出');
 console.log('v054 ok -', n, 'assertions');

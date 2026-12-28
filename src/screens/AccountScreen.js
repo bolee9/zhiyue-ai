@@ -17,6 +17,7 @@ export default function AccountScreen({ onBack, onSynced }) {
   const [busy, setBusy] = useState('');
   const [notice, setNotice] = useState('');
   const [trash, setTrash] = useState(null);
+  const [showAdvanced, setShowAdvanced] = useState(false);
 
   const refresh = useCallback(async () => {
     const s = await loadSyncState();
@@ -124,27 +125,13 @@ export default function AccountScreen({ onBack, onSynced }) {
   const fmtTime = ts => ts ? new Date(ts).toLocaleString('zh-CN', { hour12: false }) : '从未';
 
   return (
-    <ScrollView style={styles.root} contentContainerStyle={{ paddingBottom: 120 }}>
+    <ScrollView style={styles.root} contentContainerStyle={{ paddingBottom: 240 }}>
       <View style={styles.header}>
         <TouchableOpacity onPress={onBack}><Text style={styles.back}>‹ 返回</Text></TouchableOpacity>
         <Text style={styles.title}>账号与同步</Text>
         <View style={{ width: 52 }} />
       </View>
       {!!notice && <Text style={styles.notice}>{notice}</Text>}
-
-      <View style={styles.card}>
-        <Text style={styles.cardTitle}>同步服务地址{urlDirty ? ' · 未保存' : ''}</Text>
-        <Text style={styles.hint}>
-          填你自己部署的同步服务地址（高级/自建服务，部署约 5 分钟）。
-          未部署/未登录时 App 完全本地可用，不会假装同步。
-        </Text>
-        <TextInput style={styles.input} value={urlDraft} onChangeText={setUrlDraft}
-          placeholder="https://zhiyue-sync.<你的子域>.workers.dev"
-          placeholderTextColor={COLORS.faint} autoCapitalize="none" autoCorrect={false} />
-        <TouchableOpacity style={[styles.primaryBtn, urlDirty && styles.primaryBtnHot]} onPress={saveUrl}>
-          <Text style={styles.primaryBtnText}>{urlDirty ? '保存（未保存）' : '保存'}</Text>
-        </TouchableOpacity>
-      </View>
 
       <View style={styles.card}>
         <Text style={styles.cardTitle}>{loggedIn ? '已登录' : '注册 / 登录'}</Text>
@@ -158,9 +145,6 @@ export default function AccountScreen({ onBack, onSynced }) {
             )}
             <TouchableOpacity style={styles.primaryBtn} onPress={doSync} disabled={busy === 'sync'}>
               <Text style={styles.primaryBtnText}>{busy === 'sync' ? '同步中…' : '立即同步'}</Text>
-            </TouchableOpacity>
-            <TouchableOpacity style={styles.ghostBtn} onPress={doLogout}>
-              <Text style={styles.ghostBtnText}>退出登录</Text>
             </TouchableOpacity>
           </>
         ) : (
@@ -185,7 +169,8 @@ export default function AccountScreen({ onBack, onSynced }) {
 
       <View style={styles.card}>
         <Text style={styles.cardTitle}>同步范围</Text>
-        <Text style={styles.line}>阅读进度 · 书签 · 划线笔记 · 书架 · 阅读设置（自动同步）</Text>
+        <Text style={styles.line}>自动同步：阅读进度、书签、划线笔记</Text>
+        <Text style={styles.line}>书架与阅读设置</Text>
         <Text style={styles.hint}>
           本地删除会同步删除其他设备，云端回收站保留 30 天可恢复。
           AI Key、语音令牌等密钥只存本机，不进同步。
@@ -195,14 +180,16 @@ export default function AccountScreen({ onBack, onSynced }) {
             <Text style={styles.line}>新版同步引擎（v1）</Text>
             <Text style={styles.hint}>默认关闭走旧版同步；开启后走结构化接口（进度/笔记/生词/播客/统计/AI 对话），后台也可远程开关与回退。</Text>
           </View>
-          <Switch value={state.syncEngine === 'v1'} onValueChange={toggleEngine} />
+          <Switch value={state.syncEngine === 'v1'} onValueChange={toggleEngine}
+            trackColor={{ false: '#D8DCD9', true: '#1F3D33' }} thumbColor="#fff" />
         </View>
         <View style={styles.switchRow}>
           <View style={{ flex: 1 }}>
             <Text style={styles.line}>书籍文件同步</Text>
             <Text style={styles.hint}>本期接口预留，需服务端绑定 R2 存储桶后生效；关闭时只同步数据，换设备需重新导入书籍文件。</Text>
           </View>
-          <Switch value={!!state.fileSync} onValueChange={toggleFileSync} />
+          <Switch value={!!state.fileSync} onValueChange={toggleFileSync}
+            trackColor={{ false: '#D8DCD9', true: '#1F3D33' }} thumbColor="#fff" />
         </View>
       </View>
 
@@ -229,6 +216,32 @@ export default function AccountScreen({ onBack, onSynced }) {
               </View>
             )))}
         </View>
+      )}
+
+      <View style={styles.card}>
+        <TouchableOpacity onPress={() => setShowAdvanced(v => !v)} hitSlop={6}>
+          <Text style={styles.cardTitle}>高级 / 自建服务 {showAdvanced ? '▾' : '›'}</Text>
+        </TouchableOpacity>
+        {(showAdvanced || !state.serverUrl) && (
+          <>
+            <Text style={styles.hint}>
+              同步服务地址{urlDirty ? ' · 未保存' : ''}：填你自己部署的同步服务（部署约 5 分钟）。
+              未部署/未登录时 App 完全本地可用。
+            </Text>
+            <TextInput style={styles.input} value={urlDraft} onChangeText={setUrlDraft}
+              placeholder="https://zhiyue-sync.<你的子域>.workers.dev"
+              placeholderTextColor={COLORS.faint} autoCapitalize="none" autoCorrect={false} />
+            <TouchableOpacity style={[styles.primaryBtn, urlDirty && styles.primaryBtnHot]} onPress={saveUrl}>
+              <Text style={styles.primaryBtnText}>{urlDirty ? '保存（未保存）' : '保存'}</Text>
+            </TouchableOpacity>
+          </>
+        )}
+      </View>
+
+      {loggedIn && (
+        <TouchableOpacity style={styles.logoutBtn} onPress={doLogout} hitSlop={8}>
+          <Text style={styles.logoutText}>退出登录</Text>
+        </TouchableOpacity>
       )}
     </ScrollView>
   );
@@ -262,4 +275,6 @@ const styles = StyleSheet.create({
   trashRow: { flexDirection: 'row', alignItems: 'center', gap: 16, paddingVertical: 10,
               borderTopWidth: 0.5, borderTopColor: COLORS.line, marginTop: 8 },
   trashBtn: { fontSize: 14, lineHeight: 20, color: COLORS.accent },
+  logoutBtn: { alignItems: 'center', paddingVertical: 22 },
+  logoutText: { fontSize: 14, lineHeight: 20, color: COLORS.sub },
 });

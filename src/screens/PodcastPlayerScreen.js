@@ -7,6 +7,7 @@ import { formatTime } from '../core/podcast';
 import PlayerChrome from '../components/PlayerChrome';
 import PlayerIcon from '../components/PlayerIcon';
 import { coverSize, formatPlayerTime } from '../core/playerLayout';
+import { currentSegmentIndex } from '../core/podcastGen';
 
 const SPEEDS = [0.8, 1.0, 1.25, 1.5, 2.0];
 const TIMERS = [
@@ -62,7 +63,16 @@ export default function PodcastPlayerScreen({
             onPress={() => setShowText(v => !v)}>
             {showText ? (
               <ScrollView showsVerticalScrollIndicator={false}>
-                <Text style={styles.script}>{ep.desc || ep.title}</Text>
+                {Array.isArray(ep.script) && ep.script.length ? (
+                  ep.script.map((seg, i) => (
+                    <Text key={i} style={[styles.script,
+                      i === currentSegmentIndex(ep.script, posSec, durSec) && styles.scriptOn]}>
+                      {seg.speaker}：{seg.text}
+                    </Text>
+                  ))
+                ) : (
+                  <Text style={styles.script}>{ep.desc || ep.title}</Text>
+                )}
                 {!!ep.date && <Text style={styles.scriptMeta}>{ep.date}</Text>}
               </ScrollView>
             ) : (
@@ -165,6 +175,7 @@ const styles = StyleSheet.create({
   },
   coverText: { color: '#fff', fontSize: 20, lineHeight: 28, fontWeight: '700' },
   script: { fontSize: 18, lineHeight: 30, color: '#fff' },
+  scriptOn: { color: '#E8C87E', fontWeight: '700' },
   scriptMeta: { fontSize: 13, lineHeight: 19, color: 'rgba(255,255,255,0.5)', marginTop: 16 },
   hidden: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   hint: { fontSize: 13, lineHeight: 19, color: 'rgba(255,255,255,0.55)' },

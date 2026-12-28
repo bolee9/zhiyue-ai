@@ -18,6 +18,7 @@ const STATS_KEY = 'zhiyue.stats.v1';
 const VOCAB_KEY = 'zhiyue.vocab.v1';
 const PODCAST_SUBS_KEY = 'zhiyue.podcastSubs.v1';
 const PODCAST_PROGRESS_KEY = 'zhiyue.podcastProgress.v1';
+const GENERATED_PODCASTS_KEY = 'zhiyue.generatedPodcasts.v1';
 const BOOK_DIR = FileSystem.documentDirectory + 'books/';
 const COVER_DIR = FileSystem.documentDirectory + 'covers/';
 const IMAGE_DIR = FileSystem.documentDirectory + 'images/';
@@ -232,6 +233,8 @@ export async function clearAiChat(bookId) {
 }
 export const loadPodcastSubs = () => getJson(PODCAST_SUBS_KEY, null);
 export const savePodcastSubs = subs => setJson(PODCAST_SUBS_KEY, subs);
+export const loadGeneratedPodcasts = () => getJson(GENERATED_PODCASTS_KEY, []);
+export const saveGeneratedPodcasts = list => setJson(GENERATED_PODCASTS_KEY, list);
 export const loadPodcastProgress = () => getJson(PODCAST_PROGRESS_KEY, {});
 export const savePodcastProgress = p => setJson(PODCAST_PROGRESS_KEY, p);
 export const loadStats = () => getJson(STATS_KEY, { days: {} });

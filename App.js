@@ -19,6 +19,7 @@ import NotesScreen from './src/screens/NotesScreen';
 import PlayerScreen from './src/screens/PlayerScreen';
 import ListenScreen from './src/screens/ListenScreen';
 import PodcastPlayerScreen from './src/screens/PodcastPlayerScreen';
+import PodcastGenScreen from './src/screens/PodcastGenScreen';
 import { Audio } from 'expo-av';
 import { initAudioMode } from './src/core/tts';
 import { saveProgress as savePodProgress, resumePosition, formatTime } from './src/core/podcast';
@@ -81,6 +82,7 @@ export default function App() {
   const [aiPanel, setAiPanel] = useState(null); // {book,content,position,actions,pendingAction}
   const [aiVisible, setAiVisible] = useState(false);
   const [showBrain, setShowBrain] = useState(false); // 脑洞版：从 AI 助手快捷区进入
+  const [podcastGen, setPodcastGen] = useState(null); // {book,content} AI 生成双人播客页
   const openAiPanel = (book, content, position, actions, pendingAction) => {
     setAiPanel({ book, content, position, actions, pendingAction });
     setAiVisible(true);
@@ -488,7 +490,8 @@ export default function App() {
           onTogglePodcast={() => podcastNow &&
             playPodcastEpisode({ name: podcastNow.subName }, podcastNow.ep, podcastNow.episodes)}
           miniPlayerVisible={miniVisible}
-          onGoShelf={() => goTab('shelf')} />
+          onGoShelf={() => goTab('shelf')}
+          onPodcastGen={(book, content) => setPodcastGen({ book, content })} />
       );
     }
     if (tab === 'reading') {
@@ -710,7 +713,7 @@ export default function App() {
         onSpeed={podcastSpeed}
         onSelectEpisode={ep => playPodcastEpisode({ name: podcastNow.subName }, ep, podcastNow.episodes)}
       />
-      <AiPanel visible={aiVisible && !showBrain} settings={settings}
+      <AiPanel visible={aiVisible && !showBrain && !podcastGen} settings={settings}
         book={aiPanel?.book || null} content={aiPanel?.content || null}
         position={aiPanel?.position || null}
         pendingExplain={pendingExplain} pendingAction={aiPanel?.pendingAction || null}
@@ -730,8 +733,24 @@ export default function App() {
             } else startListen(book);
           }, 380);
         }}
+        onPodcastGen={(book, content) => {
+          closeAiPanel();
+          setTimeout(() => setPodcastGen({ book, content }), 380);
+        }}
         onOpenSettings={() => { closeAiPanel(); openSettings('ai'); }}
         onClose={closeAiPanel} />
+      {!!podcastGen && (
+        <View style={styles.brainOverlay}>
+          <PodcastGenScreen settings={settings}
+            initialBook={podcastGen.book} initialContent={podcastGen.content}
+            onBack={() => setPodcastGen(null)}
+            onOpenSettings={section => { setPodcastGen(null); openSettings(section); }}
+            onPlayEpisode={(sub, ep, eps) => {
+              playPodcastEpisode(sub, ep, eps);
+              setShowPodcastPlayer(true);
+            }} />
+        </View>
+      )}
       {showBrain && (
         <View style={styles.brainOverlay}>
           <BrainScreen settings={settings} onSettingsChange={changeSettings}

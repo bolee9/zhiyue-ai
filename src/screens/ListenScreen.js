@@ -32,7 +32,7 @@ export default function ListenScreen({
   listenSession, listenPosition, playing,
   podcastNow, podcastProgress, onPlayEpisode,
   onListenBook, onOpenPlayer, onTogglePlay,
-  onGoShelf, miniPlayerVisible, remoteConfig,
+  onGoShelf, miniPlayerVisible, remoteConfig, onPodcastGen,
 }) {
   const [books, setBooks] = useState([]);
   const [view, setView] = useState('listen'); // listen | podcast
@@ -132,6 +132,14 @@ export default function ListenScreen({
         <View style={styles.chrome}>
           <View style={styles.titleRow}>
             <Text style={styles.title}>听书</Text>
+            {view === 'podcast' && !!onPodcastGen && (
+              <TouchableOpacity activeOpacity={0.7} hitSlop={8}
+                onPress={() => onPodcastGen(null, null)}
+                style={{ marginLeft: 'auto', marginRight: 14, backgroundColor: COLORS.accent,
+                  borderRadius: 16, paddingHorizontal: 14, paddingVertical: 7 }}>
+                <Text style={{ color: '#fff', fontSize: 13, fontWeight: '700' }}>AI 生成</Text>
+              </TouchableOpacity>
+            )}
             <TouchableOpacity style={styles.moreBtn} activeOpacity={0.7}
               onPress={() => setMenuOpen(v => !v)}
               hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>

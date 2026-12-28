@@ -16,7 +16,7 @@ import { featureOn } from '../core/remoteConfig';
  */
 export default function AiScreen({ settings, book: propBook, content: propContent,
   position: propPosition, pendingExplain,
-  pendingAction, actions, onOpenSettings, onClose, onOpenBrain, onVoiceCompanion, remoteConfig }) {
+  pendingAction, actions, onOpenSettings, onClose, onOpenBrain, onVoiceCompanion, onPodcastGen, remoteConfig }) {
   // 未打开书时可在本页「选择一本书」带入上下文；不选则通用阅读问答
   const [picked, setPicked] = useState(null); // {book, content, position}
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -59,6 +59,7 @@ export default function AiScreen({ settings, book: propBook, content: propConten
     content && settings.featQuiz && { key: 'quiz', label: '阅读小测',
       prompt: '请根据本章出 3 道阅读理解选择题，每题 4 个选项。先只出题、不要公布答案；等我作答后再逐题公布正确答案与解析。' },
     content && settings.featVoiceCompanion && onVoiceCompanion && { key: 'companion', label: '语音陪读', fn: () => onVoiceCompanion(book) },
+    onPodcastGen && { key: 'podcastGen', label: '生成双人播客', fn: () => onPodcastGen(book, content) },
   ].filter(Boolean);
   const quickActions = [...baseActions, ...sceneActions];
   const showBrainEntry = !!(onOpenBrain && featureOn(remoteConfig, 'brain'));

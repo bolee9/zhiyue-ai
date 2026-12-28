@@ -235,4 +235,15 @@ ok(statsSrc.includes('paddingBottom: 240') && statsSrc.includes('本月/今年/�
 const acctSrc = fs.readFileSync(path.join(__dirname, '..', 'src/screens/AccountScreen.js'), 'utf8');
 ok(acctSrc.indexOf("'已登录'") < acctSrc.indexOf('高级 / 自建服务'), '已登录卡片在服务地址之前');
 ok(acctSrc.includes("true: '#1F3D33'") && acctSrc.includes('logoutBtn'), '开关深绿+底部轻量退出');
+// 双人对话播客生成
+const pg = require('../src/core/podcastGen');
+const parsed = pg.parseScript('```json\n[{"speaker":"A","text":"开场白"},{"speaker":"B","text":"讲解"},{"speaker":"A","text":"追问"},{"speaker":"B","text":"收束"}]\n```');
+ok(parsed.length === 4 && parsed[1].speaker === 'B', '剧本JSON容错解析');
+ok(pg.buildScriptPrompt('书', '章', '原文').includes('900~1400'), '剧本Prompt字数要求');
+const planMoss = pg.chooseTtsPlan({ ttsConfigs: [{ id: '1', platform: 'siliconflow', token: 'k', url: 'https://api.siliconflow.cn/v1' }] });
+ok(planMoss.mode === 'moss' && planMoss.fallback.voiceA === 'claire' && planMoss.fallback.voiceB === 'alex', '优先MOSS降级双音色');
+ok(pg.chooseTtsPlan({ ttsConfigs: [] }).mode === 'none', '未配置TTS引导');
+ok(pg.currentSegmentIndex(parsed, 90, 100) === 3, '文稿同步定位');
+const genSrc = fs.readFileSync(path.join(__dirname, '..', 'src/screens/PodcastGenScreen.js'), 'utf8');
+ok(!genSrc.includes('<Modal') && genSrc.includes('1/3') && genSrc.includes('2/3') && genSrc.includes('3/3'), '生成页非Modal分步进度');
 console.log('v054 ok -', n, 'assertions');

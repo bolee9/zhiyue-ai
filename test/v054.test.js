@@ -196,4 +196,9 @@ const sorted = srcCore.sortByPriority(
   { customSources: [{ id: 'slow', name: '慢', url: 'https://slow' }, { id: 'fast', name: '快', url: 'https://fast' }],
     sourceStatus: { slow: { ok: true, ms: 3000 }, fast: { ok: true, ms: 200 } } });
 ok(sorted[0].source === 'fast', '统一搜索优先快源');
+// 手动添加书源优化
+const srcScreen2 = fs.readFileSync(path.join(__dirname, '..', 'src/screens/SourcesScreen.js'), 'utf8');
+ok(!srcScreen2.includes("{ key: 'web', label: '网页导入' }"), '手动添加移出网页导入Tab');
+ok(srcScreen2.includes('REST API（进阶）') && srcScreen2.includes('不懂 JSON 就用 OPDS'), 'REST通俗说明');
+ok(srcScreen2.includes('ListHeaderComponent') && !srcScreen2.includes('marginHorizontal: 20, marginTop: 16'), '自动搜集进滚动防裁切');
 console.log('v054 ok -', n, 'assertions');

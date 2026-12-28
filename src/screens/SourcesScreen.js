@@ -15,10 +15,10 @@ import {
 import { COLORS } from '../theme';
 import { BUILTIN_SOURCE_UPDATES, SOURCE_UPDATE_URL, mergeSourceUpdates } from '../core/advanced';
 
+// 手动添加只留 OPDS（默认）/ REST API；网页导入统一走发现页「网页导入」
 const KIND_OPTIONS = [
-  { key: 'opds', label: 'OPDS' },
-  { key: 'rest', label: 'REST API' },
-  { key: 'web', label: '网页导入' },
+  { key: 'opds', label: 'OPDS 目录' },
+  { key: 'rest', label: 'REST API（进阶）' },
 ];
 
 export default function SourcesScreen({ settings, onSettingsChange, onBack }) {
@@ -360,8 +360,8 @@ export default function SourcesScreen({ settings, onSettingsChange, onBack }) {
           <View style={styles.emptyCard}>
             <Text style={styles.emptyTitle}>还没有书源</Text>
             <Text style={styles.emptyText}>
-              在下方添加你的第一个书源：OPDS 目录、REST API 搜索接口，
-              或网页导入地址。添加后即可在发现页统一搜索。
+              在下方添加你的第一个书源：OPDS 目录或 REST API 搜索接口，
+              添加后即可在发现页统一搜索。单篇文章导入走发现页「网页导入」。
             </Text>
           </View>
         }
@@ -386,8 +386,8 @@ export default function SourcesScreen({ settings, onSettingsChange, onBack }) {
               {form.kind === 'opds'
                 ? 'OPDS 目录：填目录地址（如你自己的 Calibre / NAS 图书目录），支持浏览子目录、源内搜索（源需提供搜索模板）与 epub/txt 下载。'
                 : form.kind === 'rest'
-                ? 'REST API：填搜索 URL 模板，{query} 会替换为搜索词；返回 JSON 按下方字段映射解析出书名/作者/封面/下载链接。'
-                : '网页导入：填文章网页地址，导入时抓取正文解析为一本书加入书架。'}
+                ? 'REST API（进阶）：给懂 JSON 接口的人用。填搜索网址模板，把搜索词位置写成 {query}；接口返回的 JSON 按下方字段映射读出书名/作者/封面/下载链接。不懂 JSON 就用 OPDS 目录。'
+                : '这是旧的网页导入源；新的网页导入请到发现页「网页导入」。'}
             </Text>
             {field('名称', 'name',
               form.kind === 'web' ? '名称（如：我的网页导入）'
@@ -446,8 +446,8 @@ const styles = StyleSheet.create({
   back: { fontSize: 16, lineHeight: 22, color: COLORS.accent, width: 52 },
   title: { fontSize: 22, lineHeight: 31, fontWeight: '700', color: COLORS.ink },
   hint: { fontSize: 12, lineHeight: 18, color: COLORS.faint, paddingHorizontal: 22, marginTop: 10 },
-  topActions: { flexDirection: 'row', gap: 10, paddingHorizontal: 20, marginTop: 14, flexWrap: 'wrap' },
-  autoCard: { marginHorizontal: 20, marginTop: 16, backgroundColor: '#FFFDF7', borderRadius: 16, borderWidth: 0.5, borderColor: COLORS.line, padding: 16 },
+  topActions: { flexDirection: 'row', gap: 10, marginTop: 14, flexWrap: 'wrap' },
+  autoCard: { marginTop: 4, backgroundColor: '#FFFDF7', borderRadius: 16, borderWidth: 0.5, borderColor: COLORS.line, padding: 16 },
   autoTitle: { fontSize: 16, fontWeight: '700', color: COLORS.ink },
   autoHint: { fontSize: 12, lineHeight: 17, color: COLORS.faint, marginTop: 4 },
   autoMsg: { fontSize: 13, lineHeight: 19, color: COLORS.ink, marginTop: 12 },

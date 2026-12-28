@@ -33,8 +33,8 @@ import { COLORS } from './src/theme';
 const TABS = [
   { key: 'shelf', label: '书架', icon: 'shelf' },
   { key: 'discover', label: '发现', icon: 'search' },
-  { key: 'listen', label: '听书', icon: 'headphone' },
   { key: 'reading', label: '阅读', icon: 'book' },
+  { key: 'listen', label: '听书', icon: 'headphone' },
   { key: 'mine', label: '我的', icon: 'mine' },
 ];
 

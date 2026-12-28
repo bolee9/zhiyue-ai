@@ -10,7 +10,7 @@ import DiscoverScreen from './src/screens/DiscoverScreen';
 import SourcesScreen from './src/screens/SourcesScreen';
 import ContinueScreen from './src/screens/ContinueScreen';
 import AiPanel from './src/components/AiPanel';
-import { READER_ACTIONS, BOOK_ACTIONS, buildSelectionExplainPrompt } from './src/core/ai';
+import { READER_ACTIONS, BOOK_ACTIONS, buildSelectionAction } from './src/core/ai';
 import MineScreen from './src/screens/MineScreen';
 import VocabScreen from './src/screens/VocabScreen';
 import BrainScreen from './src/screens/BrainScreen';
@@ -76,13 +76,17 @@ export default function App() {
   useEffect(() => {
     loadPodcastProgress().then(p => { podcastProgressRef.current = p; setPodcastProgress(p); });
   }, []);
-  const [pendingExplain, setPendingExplain] = useState('');
+  const [pendingExplain, setPendingExplain] = useState(null); // {display,prompt,nonce}
   // AI 面板（取消独立 Tab）：阅读悬浮入口/选区解释/详情辅助共用同一面板与历史
   const [aiPanel, setAiPanel] = useState(null); // {book,content,position,actions,pendingAction}
+  const [aiVisible, setAiVisible] = useState(false);
   const [showBrain, setShowBrain] = useState(false); // 脑洞版：从 AI 助手快捷区进入
   const openAiPanel = (book, content, position, actions, pendingAction) => {
     setAiPanel({ book, content, position, actions, pendingAction });
+    setAiVisible(true);
   };
+  // 关闭只隐藏不清空书籍状态，避免收起动画中闪「先打开一本书」
+  const closeAiPanel = () => { setAiVisible(false); setPendingExplain(null); };
   const [refreshKey, setRefreshKey] = useState(0);
   const [settingsSection, setSettingsSection] = useState(null); // 设置子页深链（如 AI 未配置直达 AI 服务）
   const playerRef = useRef(null);
@@ -607,15 +611,18 @@ export default function App() {
               const sess = { ...readerSessionRef.current, book };
               readerSessionRef.current = sess; setReaderSession(sess);
             }}
-            onAiExplain={text => {
-              // 选区 AI 解释：自动带选区+书名章节上下文，面板覆盖阅读页不离开
+            onAiExplain={(text, kind) => {
+              // 选区 AI 解释/对照翻译：自动发送简洁气泡，内部 Prompt 不进输入框
               const chTitle = readerSession.content.chapters[readPosition.chapter]?.title || '';
-              setPendingExplain(buildSelectionExplainPrompt(readerSession.book, chTitle, text));
+              setPendingExplain({
+                ...buildSelectionAction(readerSession.book, chTitle, text, kind),
+                nonce: Date.now(),
+              });
               openAiPanel(readerSession.book, readerSession.content, readPosition,
                 READER_ACTIONS, null);
             }}
             onOpenAi={() => {
-              setPendingExplain('');
+              setPendingExplain(null);
               openAiPanel(readerSession.book, readerSession.content, readPosition,
                 READER_ACTIONS, null);
             }}
@@ -703,7 +710,7 @@ export default function App() {
         onSpeed={podcastSpeed}
         onSelectEpisode={ep => playPodcastEpisode({ name: podcastNow.subName }, ep, podcastNow.episodes)}
       />
-      <AiPanel visible={!!aiPanel && !showBrain} settings={settings}
+      <AiPanel visible={aiVisible && !showBrain} settings={settings}
         book={aiPanel?.book || null} content={aiPanel?.content || null}
         position={aiPanel?.position || null}
         pendingExplain={pendingExplain} pendingAction={aiPanel?.pendingAction || null}
@@ -716,15 +723,15 @@ export default function App() {
           // 同帧切换导致提示/页面滞后到关闭后才在「我的」页弹出。
           const book = pickedBook || aiPanel?.book || readerSession?.book || listenSession?.book;
           if (!book) return; // 无书时 AI 页不显示该入口、改走页内选书，不在此弹滞后提示
-          setAiPanel(null); setPendingExplain('');
+          closeAiPanel();
           setTimeout(() => {
             if (listenSessionRef.current?.book?.id === book.id) {
               setMiniHidden(false); setShowPlayer(true);
             } else startListen(book);
           }, 380);
         }}
-        onOpenSettings={() => { setAiPanel(null); openSettings('ai'); }}
-        onClose={() => { setAiPanel(null); setPendingExplain(''); }} />
+        onOpenSettings={() => { closeAiPanel(); openSettings('ai'); }}
+        onClose={closeAiPanel} />
       {showBrain && (
         <View style={styles.brainOverlay}>
           <BrainScreen settings={settings} onSettingsChange={changeSettings}

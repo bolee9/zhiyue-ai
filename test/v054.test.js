@@ -131,4 +131,18 @@ for (const f of ['ReaderScreen', 'PlayerScreen', 'SettingsScreen']) {
   const src = fs.readFileSync(path.join(__dirname, '..', 'src/screens', f + '.js'), 'utf8');
   ok(src.includes('EdgeSwipeBack'), f + ' 接入边缘返回');
 }
+// 划词菜单 Bug 修复
+const { buildSelectionAction } = require('../src/core/ai');
+const act = buildSelectionAction({ title: '书' }, '第一章', '一段文字', 'explain');
+ok(act.display === '解释：「一段文字」' && act.prompt.includes('请解释'), 'AI解释简洁气泡+内部Prompt分离');
+const tr = buildSelectionAction({ title: '书' }, '', 'hello world', 'translate');
+ok(tr.display.startsWith('对照翻译') && tr.prompt.includes('原文 / 译文'), '对照翻译简洁气泡');
+const { lookupWord } = require('../src/core/dict');
+ok(lookupWord('之乎者也矣焉哉兮曰云谓盖夫故') === null || lookupWord('之乎者也矣焉哉兮曰云谓盖夫故').meaning.length < 80, '整句不逐字查词典');
+const aiScreen = fs.readFileSync(path.join(__dirname, '..', 'src/screens/AiScreen.js'), 'utf8');
+ok(aiScreen.includes('pendingExplain.display') && !aiScreen.includes('setInput(pendingExplain)'), '自动发送不塞输入框');
+ok(appSrc.includes('aiVisible') && appSrc.includes('closeAiPanel'), '关AI弹窗不清空书籍状态');
+ok(reader.includes("captureRef") && reader.includes("format: 'png'") && reader.includes('width: 1080'), '金句卡片 PNG 1080 导出');
+ok(reader.includes('选区太长') && reader.includes('showSelMore'), '词典超长提示/菜单更多折叠');
+ok(!reader.includes('dragPoint && selection'), '去重复黑气泡');
 console.log('v054 ok -', n, 'assertions');

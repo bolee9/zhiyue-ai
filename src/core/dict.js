@@ -34,7 +34,7 @@ function lookupWord(raw) {
     }
   }
   if (ZH_CHAR[word]) return { word, meaning: ZH_CHAR[word], source: 'offline', lang: 'zh' };
-  if (word.length > 1) {
+  if (word.length > 1 && word.length <= 4) { // 整句不逐字查
     const chars = [...word].filter(c => ZH_CHAR[c]).map(c => c + '：' + ZH_CHAR[c]);
     if (chars.length) return { word, meaning: chars.join('；'), source: 'offline', lang: 'zh' };
   }

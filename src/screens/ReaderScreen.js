@@ -17,6 +17,7 @@ import {
 } from '../core/selection';
 import { Clipboard } from 'react-native';
 import EdgeSwipeBack from '../components/EdgeSwipeBack';
+import { captureRef } from 'react-native-view-shot';
 import { isEdgeSwipeBack } from '../core/edgeSwipe';
 import { updateBook, addNote, deleteNote, updateNote, loadVocab, saveVocab } from '../core/store';
 import { lookupWord } from '../core/dict';
@@ -123,12 +124,15 @@ export default function ReaderScreen({
   const [selMenu, setSelMenu] = useState(null); // selection | highlight
   const [activeNoteId, setActiveNoteId] = useState(null);
   const [showColors, setShowColors] = useState(false);
+  const [showSelMore, setShowSelMore] = useState(false);
+  const [quoteCard, setQuoteCard] = useState(null); // 金句卡片预览 {text}
+  const quoteRef = useRef(null);
   const [dragPoint, setDragPoint] = useState(null); // 放大镜反馈位置
   const [zoomImage, setZoomImage] = useState(null); // 点击放大的图片名
   const imageUri = name => FileSystem.documentDirectory + 'images/' + book.id + '/' + name;
   const selectingRef = useRef(false); // 长按拖选进行中
   const anchorRef = useRef(null);    // 长按落点（拖选锚点）
-  const clearSelection = () => { setSelection(null); setSelMenu(null); setActiveNoteId(null); setShowColors(false); setDragPoint(null); };
+  const clearSelection = () => { setSelection(null); setSelMenu(null); setActiveNoteId(null); setShowColors(false); setShowSelMore(false); setDragPoint(null); };
   const viewableRef = useRef([]); // 滚动模式可见段落
   const longPressTimerRef = useRef(null);
   useEffect(() => {
@@ -534,6 +538,13 @@ export default function ReaderScreen({
   // v0.4 划词词典/生词/金句
   const lookupSelection = () => {
     const t = selectionText(ch.paragraphs, selection).trim();
+    if (t.length > 12 || /[。！？；]/.test(t)) {
+      Alert.alert('选区太长', '词典适合查单个词，建议缩小选区选词，或用 AI 解释整句。', [
+        { text: 'AI 解释', onPress: () => { clearSelection(); onAiExplain && onAiExplain(t); } },
+        { text: '关闭', style: 'cancel' },
+      ]);
+      return;
+    }
     const hit = lookupWord(t);
     if (hit) {
       Alert.alert(hit.word, hit.meaning + '\n（离线词典）', [
@@ -559,12 +570,23 @@ export default function ReaderScreen({
     Alert.alert('已加入生词本', entry.word);
     clearSelection();
   };
-  const quoteSelection = async () => {
+  const quoteSelection = () => {
     const t = selectionText(ch.paragraphs, selection).trim();
-    const uri = FileSystem.cacheDirectory + 'quote-card.svg';
-    await FileSystem.writeAsStringAsync(uri, quoteCardSvg(t, book.title, book.author));
     clearSelection();
-    await Share.share({ title: '金句卡片', url: uri, message: t });
+    setQuoteCard({ text: t }); // 先预览卡片，再导出 PNG（旧版分享 805 字节 SVG 多数应用打不开）
+  };
+  const exportQuotePng = async () => {
+    try {
+      const uri = await captureRef(quoteRef, {
+        format: 'png', quality: 1, result: 'tmpfile', width: 1080,
+      });
+      await Share.share({ title: '金句卡片', url: uri, message: quoteCard.text });
+    } catch (e) {
+      // 渲染失败回退 SVG，不假装导出成功
+      const uri = FileSystem.cacheDirectory + 'quote-card.svg';
+      await FileSystem.writeAsStringAsync(uri, quoteCardSvg(quoteCard.text, book.title, book.author));
+      await Share.share({ title: '金句卡片', url: uri, message: quoteCard.text });
+    }
   };
 
   // 笔记/划线/书签条目复制：原文摘录 + 笔记内容（有则一并）
@@ -898,7 +920,7 @@ export default function ReaderScreen({
               settings.featTranslation && 'translate', settings.featQuoteCard && 'quote',
             ].filter(Boolean);
             const menuH = 74 + (showColors || selMenu === 'highlight' ? 44 : 0) +
-              (sceneActions.length ? 40 : 0);
+              (showSelMore && sceneActions.length ? 40 : 0);
             const pos = menuPosition(selectionRects, layout.w, layout.h, menuW, menuH);
             const selText = selectionText(ch.paragraphs, selection);
             const Item = ({ icon, label, onPress }) => (
@@ -912,9 +934,9 @@ export default function ReaderScreen({
                 <View style={styles.selBarRow}>
                   <Item icon="⎘" label="复制" onPress={() => { copyText('选中文字', selText); clearSelection(); }} />
                   <Item icon="﹏" label="划线" onPress={() => setShowColors(v => !v)} />
-                  <Item icon="✎" label="写想法" onPress={selMenu === 'highlight' ? promptHighlightNote : promptSelectionNote} />
+                  <Item icon="✎" label="笔记" onPress={selMenu === 'highlight' ? promptHighlightNote : promptSelectionNote} />
                   <Item icon="✦" label="AI解释" onPress={() => { clearSelection(); onAiExplain && onAiExplain(selText); }} />
-                  <Item icon="▶" label="听当前" onPress={listenFromSelection} />
+                  <Item icon="›" label="更多" onPress={() => setShowSelMore(v => !v)} />
                 </View>
                 {(showColors || selMenu === 'highlight') && (
                   <View style={styles.selBarColors}>
@@ -931,8 +953,11 @@ export default function ReaderScreen({
                     )}
                   </View>
                 )}
-                {sceneActions.length > 0 && (
+                {showSelMore && (
                   <View style={styles.selBarColors}>
+                    <TouchableOpacity onPress={listenFromSelection} hitSlop={6}>
+                      <Text style={styles.selBarExtra}>听当前</Text>
+                    </TouchableOpacity>
                     {!!settings.featDict && (
                       <TouchableOpacity onPress={lookupSelection} hitSlop={6}>
                         <Text style={styles.selBarExtra}>划词词典</Text>
@@ -946,7 +971,7 @@ export default function ReaderScreen({
                     {!!settings.featTranslation && (
                       <TouchableOpacity hitSlop={6} onPress={() => {
                         clearSelection();
-                        onAiExplain && onAiExplain('请对照翻译下面文字：原文是外文译简体中文，原文是中文译英文；逐段输出「原文 / 译文」对照：\n' + selText);
+                        onAiExplain && onAiExplain(selText, 'translate');
                       }}>
                         <Text style={styles.selBarExtra}>对照翻译</Text>
                       </TouchableOpacity>
@@ -1000,15 +1025,26 @@ export default function ReaderScreen({
             onRelease={() => { setDragPoint(null); setSelMenu('selection'); }} />
         </>
       )}
-      {dragPoint && selection && (
-        <View pointerEvents="none" style={[styles.magnifier,
-          { left: Math.max(8, Math.min(layout.w - 168, dragPoint.x - 80)),
-            top: Math.max(48, dragPoint.y - 86) }]}>
-          <Text style={styles.magnifierText} numberOfLines={2}>
-            {selectionText(ch.paragraphs, selection).slice(-24)}
-          </Text>
+
+      <Modal visible={!!quoteCard} transparent animationType="fade"
+        onRequestClose={() => setQuoteCard(null)}>
+        <View style={styles.quoteBackdrop}>
+          <View ref={quoteRef} collapsable={false} style={styles.quoteCardBox}>
+            <Text style={styles.quoteMark}>“</Text>
+            <Text style={styles.quoteText}>{quoteCard?.text}</Text>
+            <Text style={styles.quoteFrom}>《{book.title}》{book.author ? ' · ' + book.author : ''}</Text>
+            <Text style={styles.quoteBrand}>知阅 AI</Text>
+          </View>
+          <View style={styles.quoteActions}>
+            <TouchableOpacity style={styles.quoteBtn} onPress={exportQuotePng}>
+              <Text style={styles.quoteBtnText}>导出 PNG 分享</Text>
+            </TouchableOpacity>
+            <TouchableOpacity style={styles.quoteBtnGhost} onPress={() => setQuoteCard(null)}>
+              <Text style={styles.quoteBtnGhostText}>关闭</Text>
+            </TouchableOpacity>
+          </View>
         </View>
-      )}
+      </Modal>
 
       <Modal visible={!!zoomImage} transparent animationType="fade"
         onRequestClose={() => setZoomImage(null)}>
@@ -1579,6 +1615,18 @@ const styles = StyleSheet.create({
            shadowColor: '#000', shadowOpacity: 0.22, shadowRadius: 6,
            shadowOffset: { width: 0, height: 3 }, elevation: 4 },
   aiFabText: { color: '#E8C87E', fontSize: 15, lineHeight: 20, fontWeight: '800' },
+  quoteBackdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.55)', alignItems: 'center', justifyContent: 'center', padding: 28 },
+  quoteCardBox: { width: '100%', maxWidth: 360, backgroundColor: '#F7F3EA', borderRadius: 18,
+    borderWidth: 1, borderColor: '#C9BFA5', paddingHorizontal: 32, paddingVertical: 36, alignItems: 'center' },
+  quoteMark: { fontSize: 56, lineHeight: 56, color: '#C49A4C', fontFamily: 'serif' },
+  quoteText: { fontSize: 21, lineHeight: 34, color: '#2B2620', textAlign: 'center', fontFamily: 'serif', marginTop: 8 },
+  quoteFrom: { fontSize: 14, lineHeight: 20, color: '#6B7F76', marginTop: 28 },
+  quoteBrand: { fontSize: 12, lineHeight: 17, color: '#A39B8A', marginTop: 6 },
+  quoteActions: { flexDirection: 'row', gap: 12, marginTop: 20 },
+  quoteBtn: { backgroundColor: '#1F3D33', borderRadius: 22, paddingHorizontal: 24, paddingVertical: 12 },
+  quoteBtnText: { color: '#fff', fontSize: 15, fontWeight: '700' },
+  quoteBtnGhost: { borderWidth: 1, borderColor: '#fff', borderRadius: 22, paddingHorizontal: 24, paddingVertical: 12 },
+  quoteBtnGhostText: { color: '#fff', fontSize: 15 },
   chapterFoot: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 30 },
   footBtn: { borderWidth: 1, borderRadius: 22, paddingHorizontal: 34, paddingVertical: 12 },
   topBar: { position: 'absolute', top: 0, left: 0, right: 0, paddingTop: 54, paddingBottom: 12,

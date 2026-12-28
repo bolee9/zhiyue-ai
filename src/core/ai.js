@@ -81,6 +81,23 @@ function buildSelectionExplainPrompt(book, chapterTitle, text) {
     '的文字，包括含义、生僻词语和背景，并联系本章上下文说明它的重要性：\n' + text;
 }
 
+/** 选区动作：气泡只显示简洁文案，内部 Prompt 只发 API 不进输入框/气泡 */
+function buildSelectionAction(book, chapterTitle, text, kind) {
+  const t = String(text || '').trim();
+  const brief = t.length > 60 ? t.slice(0, 60) + '…' : t;
+  if (kind === 'translate') {
+    return {
+      display: '对照翻译：「' + brief + '」',
+      prompt: '请对照翻译下面文字：原文是外文译简体中文，原文是中文译英文；' +
+        '逐段输出「原文 / 译文」对照：\n' + t,
+    };
+  }
+  return {
+    display: '解释：「' + brief + '」',
+    prompt: buildSelectionExplainPrompt(book, chapterTitle, t),
+  };
+}
+
 /** 跨章节上下文：全书目录 + 各章开头节选（供全书导读/分析/跨章节提问） */
 function bookContext(content, maxChars) {
   const limit = maxChars || 8000;
@@ -181,6 +198,6 @@ async function askAiDirect(settings, messages) {
 
 module.exports = {
   isAiConfigured, chatCompletionsUrl, chapterContext, buildSystemPrompt,
-  QUICK_ACTIONS, READER_ACTIONS, BOOK_ACTIONS, GENERAL_ACTIONS, buildSelectionExplainPrompt,
+  QUICK_ACTIONS, READER_ACTIONS, BOOK_ACTIONS, GENERAL_ACTIONS, buildSelectionExplainPrompt, buildSelectionAction,
   bookContext, buildMessages, parseChatResponse, askAi, getAiService,
 };

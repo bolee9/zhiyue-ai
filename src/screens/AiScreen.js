@@ -67,8 +67,15 @@ export default function AiScreen({ settings, book: propBook, content: propConten
   }, [bookId]);
 
   const sentActionRef = useRef(0);
+  const sentExplainRef = useRef(0);
   useEffect(() => {
-    if (pendingExplain) setInput(pendingExplain);
+    // 选区解释/翻译：直接作为用户消息自动发送，气泡显示简洁文案，
+    // 内部 Prompt 不塞输入框、不拼接旧草稿
+    if (pendingExplain && pendingExplain.nonce !== sentExplainRef.current) {
+      sentExplainRef.current = pendingExplain.nonce;
+      send(pendingExplain.prompt, false, pendingExplain.display);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pendingExplain]);
   useEffect(() => {
     if (pendingAction && pendingAction.nonce !== sentActionRef.current) {
@@ -86,7 +93,7 @@ export default function AiScreen({ settings, book: propBook, content: propConten
     await saveAiChats(chats).catch(() => {});
   };
 
-  const send = async (text, bookLevel) => {
+  const send = async (text, bookLevel, displayText) => {
     const userText = String(text || '').trim();
     if (!userText || busy) return;
     if (!configured) {
@@ -96,9 +103,9 @@ export default function AiScreen({ settings, book: propBook, content: propConten
       return;
     }
     const sendGen = genRef.current;
-    const withUser = [...messages, { role: 'user', content: userText, at: Date.now() }];
+    const withUser = [...messages, { role: 'user', content: displayText || userText, at: Date.now() }];
     setMessages(withUser);
-    setInput('');
+    if (!displayText) setInput(''); // 自动发送不清空/拼接旧草稿
     setBusy(true);
     try {
       const contextText = content ? chapterContext(content, chapter, paragraph) : '';

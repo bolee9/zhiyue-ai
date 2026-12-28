@@ -8,6 +8,7 @@ import { testVoiceConfig, ttsCacheStats, clearTtsCache } from '../core/tts';
 import {
   PLATFORMS, voicesForPlatform, migrateTtsSettings, resolveActiveConfig,
   setActiveConfig, upsertConfig, removeConfig, setActiveVoice, setActiveStyle, defaultVoiceFor,
+  SILICONFLOW_BASE_URL, SILICONFLOW_MODELS,
 } from '../core/ttsConfig';
 import { exportBackup, importBackup, cacheSize, clearCache } from '../core/store';
 import { STYLE_OPTIONS } from '../core/ssml';
@@ -94,8 +95,13 @@ export default function SettingsScreen({ settings, onChange, onBack, onDataResto
   };
 
   // 语音配置表单草稿（添加/编辑），点保存才落盘
-  const blankVoiceForm = platform => ({ id: '', name: '', platform: platform || 'azure',
-    url: '', token: '', model: platform === 'openai' ? 'tts-1' : '',
+  const blankVoiceForm = platform => ({ id: '',
+    name: platform === 'siliconflow' ? '硅基流动' : '',
+    platform: platform || 'azure',
+    url: platform === 'siliconflow' ? SILICONFLOW_BASE_URL : '',
+    token: '',
+    model: platform === 'openai' ? 'tts-1'
+      : platform === 'siliconflow' ? SILICONFLOW_MODELS[0].id : '',
     voice: defaultVoiceFor(platform || 'azure') });
   const [voiceForm, setVoiceForm] = useState(null); // null=未打开表单
   const [voiceFormBase, setVoiceFormBase] = useState(null);
@@ -305,6 +311,7 @@ export default function SettingsScreen({ settings, onChange, onBack, onDataResto
                   </TouchableOpacity>
                 ))}
               </View>
+              {(activeConfig.platform === 'azure' || activeConfig.platform === 'custom') && (<>
               <Text style={[styles.inputLabel, { marginTop: 12 }]}>朗读风格（Azure 神经语音）</Text>
               <View style={[styles.chips, { justifyContent: 'flex-start' }]}>
                 {STYLE_OPTIONS.map(o => (
@@ -315,6 +322,7 @@ export default function SettingsScreen({ settings, onChange, onBack, onDataResto
                   </TouchableOpacity>
                 ))}
               </View>
+              </>)}
             </>
           )}
           {!voiceForm && (
@@ -332,7 +340,10 @@ export default function SettingsScreen({ settings, onChange, onBack, onDataResto
                   <TouchableOpacity key={pl.key}
                     onPress={() => setVoiceForm(f => ({ ...f, platform: pl.key,
                       voice: defaultVoiceFor(pl.key),
-                      model: pl.key === 'openai' ? (f.model || 'tts-1') : f.model }))}
+                      name: f.name || (pl.key === 'siliconflow' ? '硅基流动' : f.name),
+                      url: pl.key === 'siliconflow' && !f.url ? SILICONFLOW_BASE_URL : f.url,
+                      model: pl.key === 'openai' ? 'tts-1'
+                        : pl.key === 'siliconflow' ? SILICONFLOW_MODELS[0].id : f.model }))}
                     style={[styles.chip, voiceForm.platform === pl.key && styles.chipOn]}>
                     <Text style={[styles.chipText, voiceForm.platform === pl.key && styles.chipTextOn]}>{pl.label}</Text>
                   </TouchableOpacity>
@@ -344,17 +355,20 @@ export default function SettingsScreen({ settings, onChange, onBack, onDataResto
                 placeholderTextColor={COLORS.faint} value={voiceForm.name}
                 onChangeText={v => setVoiceForm(f => ({ ...f, name: v }))} />
               <Text style={[styles.inputLabel, { marginTop: 14 }]}>
-                {voiceForm.platform === 'openai' ? 'API 地址（如 https://api.openai.com/v1）' : '代理地址'}
+                {voiceForm.platform === 'siliconflow' ? 'API 地址（已预填，一般不用改）'
+                  : voiceForm.platform === 'openai' ? 'API 地址（如 https://api.openai.com/v1）' : '代理地址'}
               </Text>
               <TextInput style={styles.input} autoCapitalize="none"
-                placeholder={voiceForm.platform === 'openai' ? 'https://api.openai.com/v1' : 'https://your-tts-proxy.example.com'}
+                placeholder={voiceForm.platform === 'siliconflow' ? SILICONFLOW_BASE_URL
+                  : voiceForm.platform === 'openai' ? 'https://api.openai.com/v1' : 'https://your-tts-proxy.example.com'}
                 placeholderTextColor={COLORS.faint} value={voiceForm.url}
                 onChangeText={v => setVoiceForm(f => ({ ...f, url: v }))} />
               <Text style={[styles.inputLabel, { marginTop: 14 }]}>
-                {voiceForm.platform === 'openai' ? 'API Key（仅保存在本机）' : '代理令牌（可选，X-Proxy-Token）'}
+                {voiceForm.platform === 'siliconflow' ? '硅基流动 API Key（必填，仅保存在本机）'
+                  : voiceForm.platform === 'openai' ? 'API Key（仅保存在本机）' : '代理令牌（可选，X-Proxy-Token）'}
               </Text>
               <TextInput style={styles.input} autoCapitalize="none" secureTextEntry
-                placeholder={voiceForm.platform === 'openai' ? 'sk-…' : '可选'}
+                placeholder={voiceForm.platform === 'azure' || voiceForm.platform === 'custom' ? '可选' : 'sk-…'}
                 placeholderTextColor={COLORS.faint} value={voiceForm.token}
                 onChangeText={v => setVoiceForm(f => ({ ...f, token: v }))} />
               {voiceForm.platform === 'openai' && (
@@ -363,6 +377,23 @@ export default function SettingsScreen({ settings, onChange, onBack, onDataResto
                   <TextInput style={styles.input} autoCapitalize="none" placeholder="tts-1"
                     placeholderTextColor={COLORS.faint} value={voiceForm.model}
                     onChangeText={v => setVoiceForm(f => ({ ...f, model: v }))} />
+                </>
+              )}
+              {voiceForm.platform === 'siliconflow' && (
+                <>
+                  <Text style={[styles.inputLabel, { marginTop: 14 }]}>语音模型</Text>
+                  <View style={[styles.chips, { justifyContent: 'flex-start' }]}>
+                    {SILICONFLOW_MODELS.map(m => (
+                      <TouchableOpacity key={m.id}
+                        onPress={() => setVoiceForm(f => ({ ...f, model: m.id }))}
+                        style={[styles.chip, voiceForm.model === m.id && styles.chipOn]}>
+                        <Text style={[styles.chipText, voiceForm.model === m.id && styles.chipTextOn]}>{m.name}</Text>
+                      </TouchableOpacity>
+                    ))}
+                  </View>
+                  <Text style={styles.formHint}>
+                    费用：硅基流动语音按合成字符计费，从你的账户余额扣除，价格以硅基流动官网为准；Key 只保存在本机，不进云同步。
+                  </Text>
                 </>
               )}
               <Text style={[styles.inputLabel, { marginTop: 14 }]}>默认音色</Text>

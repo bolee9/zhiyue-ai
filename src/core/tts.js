@@ -2,7 +2,7 @@ import * as Speech from 'expo-speech';
 import { Audio } from 'expo-av';
 import * as FileSystem from 'expo-file-system';
 import {
-  AZURE_VOICES, resolveActiveConfig, buildTtsRequest, ttsCacheKey,
+  AZURE_VOICES, resolveActiveConfig, buildTtsRequest, describeTtsError, ttsCacheKey,
 } from './ttsConfig';
 import { chapterChunks } from './textChunks';
 import { normalizeSpeechText } from './speechText';
@@ -11,7 +11,7 @@ import { planChunk } from './smartSpeech';
 /**
  * TTS 多平台：
  * - system: 设备系统中文语音（免费、离线；后台受 iOS 限制）
- * - 当前语音配置（Azure 代理 / OpenAI 兼容 / 自定义代理）：神经语音，
+ * - 当前语音配置（Azure 代理 / 硅基流动 / OpenAI 兼容 / 自定义代理）：神经语音，
  *   支持后台/锁屏；密钥保存在代理服务端或本机配置，不硬编码。
  * 音频缓存按 配置+音色+语速+文本 区分，切换音色不会命中旧缓存。
  */
@@ -80,7 +80,7 @@ async function doSynthesize(text, config, speed, timeoutMs) {
     if (!res.ok) {
       let detail = '';
       try { detail = (await res.text()).slice(0, 160); } catch (e) {}
-      throw new Error('语音服务返回错误 ' + res.status + (detail ? '：' + detail : ''));
+      throw new Error(describeTtsError(res.status, detail, config && config.platform));
     }
     let base64;
     if (typeof res.arrayBuffer === 'function') {

@@ -40,7 +40,7 @@ export default function VoicePicker({ visible, settings, onSettingsChange, onClo
               selected={active?.id === c.id} onPress={() => pickConfig(c.id)} />
           ))}
           {(s.ttsConfigs || []).length === 0 && (
-            <Text style={styles.hint}>还没有语音配置，可在「我的 → 设置 → 语音配置」添加 Azure 代理 / OpenAI 兼容 / 自定义代理。</Text>
+            <Text style={styles.hint}>还没有语音配置，可在「我的 → 设置 → 语音配置」添加硅基流动 / Azure 代理 / OpenAI 兼容 / 自定义代理。</Text>
           )}
           {!!active && (
             <>

@@ -7,19 +7,23 @@
  * 关闭时 planChunk 返回 {voiceId:null, speed:baseSpeed}，行为与旧版一致。
  */
 
-/** Azure 中文音色性别表（与 ttsConfig.AZURE_VOICES 对应；表外音色不自动切换） */
+/** 音色性别表（Azure + 硅基流动预置音色；表外音色不自动切换） */
 const VOICE_GENDER = {
   'zh-CN-XiaoxiaoNeural': 'female',
   'zh-CN-XiaoyiNeural': 'female',
   'zh-CN-YunxiNeural': 'male',
   'zh-CN-YunjianNeural': 'male',
   'zh-CN-YunyangNeural': 'male',
+  claire: 'female', anna: 'female', bella: 'female', diana: 'female',
+  alex: 'male', benjamin: 'male', charles: 'male', david: 'male',
 };
 /** 对话默认音色（当前音色已是同性别时保留用户所选，不强切） */
 const DIALOGUE_VOICES = {
   female: 'zh-CN-XiaoxiaoNeural',
   male: 'zh-CN-YunxiNeural',
 };
+/** 硅基流动音色对话默认（温柔女声 / 沉稳男声） */
+const SILICONFLOW_DIALOGUE_VOICES = { female: 'claire', male: 'alex' };
 
 const QUOTE_RE = /“[^”]*”|「[^」]*」|『[^』]*』|"[^"]*"/g;
 const SPEECH_VERBS = '说|道|问|喊|叫|答|笑|哭|怒|吼|嚷|叹|骂|嘀咕|喃喃|开口|出声';
@@ -79,7 +83,10 @@ function chooseDialogueVoice({ text, prevText, currentVoice, enabled }) {
   const a = analyzeChunk(text, prevText);
   if (!a.isDialogue || !a.speakerGender) return null;
   if (VOICE_GENDER[currentVoice] === a.speakerGender) return null;
-  return DIALOGUE_VOICES[a.speakerGender];
+  const table = ['claire', 'anna', 'bella', 'diana',
+    'alex', 'benjamin', 'charles', 'david'].includes(currentVoice)
+    ? SILICONFLOW_DIALOGUE_VOICES : DIALOGUE_VOICES;
+  return table[a.speakerGender];
 }
 
 function clampSpeed(v) {
@@ -123,6 +130,6 @@ function planChunk(text, opts) {
 }
 
 module.exports = {
-  VOICE_GENDER, DIALOGUE_VOICES, analyzeChunk, chooseDialogueVoice,
+  VOICE_GENDER, DIALOGUE_VOICES, SILICONFLOW_DIALOGUE_VOICES, analyzeChunk, chooseDialogueVoice,
   adaptiveSpeed, titlePlan, planChunk, clampSpeed,
 };

@@ -10,11 +10,16 @@
  *            密钥放代理服务端，客户端不硬编码签名逻辑）
  *  - openai: OpenAI 兼容 TTS POST {url}/audio/speech {model,input,voice,speed}
  *            Authorization: Bearer <token>，返回音频
+ *  - siliconflow: 硅基流动预设（同 OpenAI 兼容端点），地址预填
+ *            https://api.siliconflow.cn/v1，用户自填 Key 只存手机；
+ *            模型 FunAudioLLM/CosyVoice2-0.5B / fnlp/MOSS-TTSD-v0.5，
+ *            voice 须为「模型:音色名」（官方文档），本地只存音色名、请求时拼前缀
  * 旧单代理设置（ttsEngine/ttsProxyUrl/ttsVoice）自动迁移为一条 Azure 代理配置。
  */
 
 const PLATFORMS = [
   { key: 'azure', label: 'Azure 代理', desc: 'POST {地址}/tts，Azure 神经语音经自建代理' },
+  { key: 'siliconflow', label: '硅基流动', desc: 'CosyVoice 中文语音，填自己的 API Key 即可；按字符计费，需自备余额，价格以硅基流动官网为准' },
   { key: 'openai', label: 'OpenAI 兼容', desc: 'POST {地址}/audio/speech，Bearer Key' },
   { key: 'custom', label: '自定义代理', desc: '同代理协议；讯飞/阿里/腾讯等签名平台请经自建代理接入，密钥放服务端' },
 ];
@@ -27,11 +32,29 @@ const AZURE_VOICES = [
   { id: 'zh-CN-YunyangNeural', name: '云扬 · 播音男声' },
 ];
 
+const SILICONFLOW_BASE_URL = 'https://api.siliconflow.cn/v1';
+const SILICONFLOW_MODELS = [
+  { id: 'FunAudioLLM/CosyVoice2-0.5B', name: 'CosyVoice2-0.5B（推荐朗读）' },
+  { id: 'fnlp/MOSS-TTSD-v0.5', name: 'MOSS-TTSD-v0.5（对话播客）' },
+];
+/** 官方系统预置 8 音色；请求 voice = 模型 + ':' + id */
+const SILICONFLOW_VOICES = [
+  { id: 'claire', name: '温柔女声 claire（推荐朗读）' },
+  { id: 'anna', name: '沉稳女声 anna' },
+  { id: 'bella', name: '激情女声 bella' },
+  { id: 'diana', name: '欢快女声 diana' },
+  { id: 'alex', name: '沉稳男声 alex（推荐朗读）' },
+  { id: 'benjamin', name: '低沉男声 benjamin' },
+  { id: 'charles', name: '磁性男声 charles' },
+  { id: 'david', name: '欢快男声 david' },
+];
+
 const OPENAI_VOICES = ['alloy', 'echo', 'fable', 'onyx', 'nova', 'shimmer']
   .map(id => ({ id, name: id }));
 
 function voicesForPlatform(platform) {
   if (platform === 'openai') return OPENAI_VOICES;
+  if (platform === 'siliconflow') return SILICONFLOW_VOICES;
   return AZURE_VOICES; // azure / custom 默认 Azure 音色表（代理可自行映射）
 }
 
@@ -49,14 +72,21 @@ function newConfigId() {
 function normalizeConfig(c) {
   const platform = PLATFORMS.some(p => p.key === c.platform) ? c.platform : 'azure';
   const voices = voicesForPlatform(platform);
+  let voiceIn = String(c.voice || '');
+  if (platform === 'siliconflow' && voiceIn.includes(':')) {
+    voiceIn = voiceIn.split(':').pop();
+  }
   return {
     id: c.id || newConfigId(),
     name: String(c.name || '').trim() || PLATFORMS.find(p => p.key === platform).label,
     platform,
-    url: String(c.url || '').trim().replace(/\/+$/, ''),
-    token: String(c.token || ''),
-    model: String(c.model || '').trim() || (platform === 'openai' ? 'tts-1' : ''),
-    voice: voices.some(v => v.id === c.voice) ? c.voice : defaultVoiceFor(platform),
+    url: String(c.url || '').trim().replace(/\/+$/, '') ||
+      (platform === 'siliconflow' ? SILICONFLOW_BASE_URL : ''),
+    token: String(c.token || '').trim(),
+    model: String(c.model || '').trim() ||
+      (platform === 'openai' ? 'tts-1'
+        : platform === 'siliconflow' ? SILICONFLOW_MODELS[0].id : ''),
+    voice: voices.some(v => v.id === voiceIn) ? voiceIn : defaultVoiceFor(platform),
     style: String(c.style || ''),
   };
 }
@@ -162,6 +192,24 @@ function buildTtsRequest(config, text, speed) {
   const cfg = normalizeConfig(config);
   if (!cfg.url) throw new Error('语音配置缺少地址，请先填写并保存');
   const rate = Math.min(2.5, Math.max(0.8, Number(speed) || 1));
+  if (cfg.platform === 'siliconflow') {
+    if (!cfg.token) throw new Error('硅基流动语音缺少 API Key，请先填写并保存');
+    const base = cfg.url.replace(/\/audio\/speech$/, '');
+    const model = cfg.model || SILICONFLOW_MODELS[0].id;
+    return {
+      url: base + '/audio/speech',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: 'Bearer ' + cfg.token,
+      },
+      body: JSON.stringify({
+        model, input: text,
+        voice: cfg.voice.includes(':') ? cfg.voice : model + ':' + cfg.voice,
+        response_format: 'mp3',
+        speed: Math.min(4, Math.max(0.25, rate)),
+      }),
+    };
+  }
   if (cfg.platform === 'openai') {
     const base = cfg.url.replace(/\/audio\/speech$/, '');
     return {
@@ -185,6 +233,23 @@ function buildTtsRequest(config, text, speed) {
     },
     body: JSON.stringify({ text, voice: cfg.voice, speed: rate, style: cfg.style || '' }),
   };
+}
+
+/** 语音服务错误友好提示（纯逻辑）：区分 Key 无效/余额/模型/限流 */
+function describeTtsError(status, detail, platform) {
+  const d = String(detail || '');
+  const who = platform === 'siliconflow' ? '硅基流动' : '语音服务';
+  if (status === 401 || /token is invalid|invalid.*key|unauthorized/i.test(d)) {
+    return who + ' API Key 无效（401）：请检查 Key 是否完整复制、首尾无空格，并已点保存';
+  }
+  if (status === 402 || /balance|insufficient|余额/i.test(d)) {
+    return who + ' 余额不足（' + status + '）：请到官网充值或查看免费额度后重试';
+  }
+  if (/model.*(not exist|not found)|模型不存在/i.test(d)) {
+    return who + ' 模型不存在（' + status + '）：请在语音配置里改选预设模型';
+  }
+  if (status === 429) return who + ' 请求过频/额度受限（429）：稍后再试';
+  return who + '返回错误 ' + status + (d ? '：' + d.slice(0, 160) : '');
 }
 
 /** 缓存键：配置(平台/地址/音色/模型)+语速+文本 全区分，切换音色绝不命中旧缓存 */
@@ -211,8 +276,9 @@ function playbackFingerprint(settings) {
 }
 
 module.exports = {
-  PLATFORMS, AZURE_VOICES, OPENAI_VOICES, voicesForPlatform, defaultVoiceFor,
+  PLATFORMS, AZURE_VOICES, OPENAI_VOICES, SILICONFLOW_BASE_URL,
+  SILICONFLOW_MODELS, SILICONFLOW_VOICES, voicesForPlatform, defaultVoiceFor,
   normalizeConfig, migrateTtsSettings, resolveActiveConfig, isSystemVoice,
   setActiveConfig, upsertConfig, removeConfig, setActiveVoice, setActiveStyle,
-  buildTtsRequest, ttsCacheKey, playbackFingerprint,
+  buildTtsRequest, describeTtsError, ttsCacheKey, playbackFingerprint,
 };

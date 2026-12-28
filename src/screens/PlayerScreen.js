@@ -7,6 +7,7 @@ import { COLORS } from '../theme';
 import VoicePicker from '../components/VoicePicker';
 import PlayerChrome from '../components/PlayerChrome';
 import PlayerIcon from '../components/PlayerIcon';
+import Accordion from '../components/Accordion';
 import { coverSize, seekBySeconds, positionFromRatio } from '../core/playerLayout';
 import { voicesForPlatform, resolveActiveConfig } from '../core/ttsConfig';
 import {
@@ -466,6 +467,10 @@ export default function PlayerScreen({
                           ? '已缓存' : '›'}
                     </Text>
                   </TouchableOpacity>
+                  <Accordion title="高级功能" icon="voice" flat
+                    count={[settings.featAudiobook, settings.featSummaryHead,
+                      settings.featRoleVoicing, settings.featVoiceCompanion]
+                      .filter(Boolean).length}>
                   {!!settings.featAudiobook && (
                     <TouchableOpacity style={styles.sheetRow} onPress={() => doExportAudiobook(false)}>
                       <Text style={styles.sheetLabel}>导出本章有声书 MP3</Text>
@@ -506,6 +511,7 @@ export default function PlayerScreen({
                       {!!companionAnswer && <Text style={styles.companionAnswer}>{companionAnswer}</Text>}
                     </View>
                   )}
+                  </Accordion>
                   <Text style={styles.sheetHint}>
                     {activeConfig
                       ? '云端神经语音支持后台播放与锁屏控制'

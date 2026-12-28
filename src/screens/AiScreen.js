@@ -6,6 +6,7 @@ import {
 import { loadAiChats, saveAiChats, clearAiChat, addNote } from '../core/store';
 import { isAiConfigured, chapterContext, bookContext, READER_ACTIONS, buildMessages, getAiService } from '../core/ai';
 import { COLORS } from '../theme';
+import Accordion from '../components/Accordion';
 
 /**
  * AI 助手：结合当前书籍章节原文回答。
@@ -132,19 +133,20 @@ export default function AiScreen({ settings, book, content, position, pendingExp
         </TouchableOpacity>
       )}
 
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.quickRow}
-        contentContainerStyle={{ paddingHorizontal: 20, paddingVertical: 3, alignItems: 'center' }}>
-        {quickActions.map(a => (
-          <TouchableOpacity key={a.key} style={styles.quickChip} disabled={busy}
-            onPress={() => {
-              if (!content) {
-                Alert.alert('先打开一本书', '快捷功能需要结合当前书籍章节内容');
-              } else send(a.prompt, a.bookLevel);
-            }}>
-            <Text style={styles.quickText}>{a.label}</Text>
-          </TouchableOpacity>
-        ))}
-      </ScrollView>
+      <Accordion title="AI 功能" icon="voice" count={quickActions.length}>
+        <View style={styles.quickGrid}>
+          {quickActions.map(a => (
+            <TouchableOpacity key={a.key} style={styles.quickChip} disabled={busy}
+              onPress={() => {
+                if (!content) {
+                  Alert.alert('先打开一本书', '快捷功能需要结合当前书籍章节内容');
+                } else send(a.prompt, a.bookLevel);
+              }}>
+              <Text style={styles.quickText}>{a.label}</Text>
+            </TouchableOpacity>
+          ))}
+        </View>
+      </Accordion>
 
       <FlatList
         ref={listRef}
@@ -203,9 +205,9 @@ const styles = StyleSheet.create({
                 borderWidth: 0.5, borderColor: '#E8C87E', padding: 16 },
   configTitle: { fontSize: 16, lineHeight: 22, fontWeight: '700', color: '#8A683C' },
   configHint: { fontSize: 13, lineHeight: 20, color: '#8A683C', marginTop: 6 },
-  quickRow: { marginTop: 14, height: 50, flexGrow: 0, flexShrink: 0 },
+  quickGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, paddingVertical: 6 },
   quickChip: { paddingHorizontal: 15, paddingVertical: 8, borderRadius: 17, marginRight: 8,
-               backgroundColor: COLORS.accentSoft },
+               backgroundColor: COLORS.accentSoft, marginRight: 0 },
   quickText: { fontSize: 14, lineHeight: 20, color: COLORS.accent, fontWeight: '600' },
   list: { paddingHorizontal: 20, paddingTop: 16, paddingBottom: 60 },
   emptyText: { fontSize: 14, lineHeight: 22, color: COLORS.faint, textAlign: 'center',

@@ -4,6 +4,7 @@ import { listBooks, loadStats, loadWishlist } from '../core/store';
 import { summarize, formatDuration } from '../core/stats';
 import { bookStatus } from '../core/library';
 import { COLORS } from '../theme';
+import Accordion from '../components/Accordion';
 
 /** 我的 Tab：阅读数据总览入口 / 笔记 / 想读 / 设置 / 版本 */
 export default function MineScreen({ settings, onOpenStats, onOpenNotes, onOpenWishlist, onOpenAccount, onOpenSettings, onOpenToolbox, onOpenAi, refreshKey }) {
@@ -53,19 +54,21 @@ export default function MineScreen({ settings, onOpenStats, onOpenNotes, onOpenW
         </Text>
       </TouchableOpacity>
 
-      <View style={styles.card}>
+      <Accordion title="阅读与数据" icon="text" count={3}>
         <Entry label="阅读数据" value={sum ? '累计 ' + formatDuration(sum.total) : ''} onPress={onOpenStats} />
         <Entry label="我的笔记与划线" value={notesCount + ' 条'} onPress={onOpenNotes} />
-        <Entry label="想读收藏" value={wishCount + ' 本'} onPress={onOpenWishlist} />
-        <Entry label="账号与同步" value="多设备" onPress={onOpenAccount} />
+        <Entry label="想读收藏" value={wishCount + ' 本'} onPress={onOpenWishlist} last />
+      </Accordion>
+      <Accordion title="智能功能" icon="voice" count={2}>
         <Entry label="AI 助手" value="结合当前书问答" onPress={onOpenAi} />
-        <Entry label="高级工具箱" value="词典·生词·导图·小测" onPress={onOpenToolbox} />
-        <Entry label="设置" value="" onPress={onOpenSettings} last />
-      </View>
+        <Entry label="高级工具箱" value="词典·生词·导图·小测" onPress={onOpenToolbox} last />
+      </Accordion>
+      <Accordion title="账号与设置" icon="timer" count={3}>
+        <Entry label="账号与同步" value="多设备" onPress={onOpenAccount} />
+        <Entry label="设置" value="" onPress={onOpenSettings} />
+        <Entry label="知阅 AI" value="v0.4.8" onPress={onOpenSettings} last />
+      </Accordion>
 
-      <View style={styles.card}>
-        <Entry label="知阅 AI" value="v0.4.5" onPress={onOpenSettings} last />
-      </View>
       <Text style={styles.hint}>
         未登录时书籍、进度与笔记只保存在本地；登录后同步到你自己的 Cloudflare 服务。
         云端朗读与 AI 助手仅在你配置后，把当前文本发送给你自己的服务商。
@@ -88,7 +91,7 @@ const styles = StyleSheet.create({
   card: { marginHorizontal: 20, marginTop: 20, backgroundColor: '#FFFDF7', borderRadius: 16,
           borderWidth: 0.5, borderColor: COLORS.line, overflow: 'hidden' },
   entry: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',
-           paddingHorizontal: 18, paddingVertical: 17 },
+           paddingHorizontal: 2, paddingVertical: 15 },
   entryBorder: { borderBottomWidth: 0.5, borderBottomColor: COLORS.line },
   entryLabel: { fontSize: 16, lineHeight: 22, color: COLORS.ink },
   entryValue: { fontSize: 14, lineHeight: 20, color: COLORS.sub },

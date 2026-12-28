@@ -161,6 +161,15 @@ function sourceHealth(status) {
   return status.ok ? 'ok' : 'failed';
 }
 
+/** URL 脱敏显示：token/key/secret 等参数与 userinfo 密码掩码为 ****+后4位 */
+function maskSourceUrl(url) {
+  const mask = v => '****' + String(v).slice(-4);
+  return String(url || '')
+    .replace(/([?&](?:token|key|api[_-]?key|apikey|secret|password|passwd|auth|access[_-]?token|books[_-]?token)=)([^&#]+)/gi,
+      (m, pre, v) => pre + mask(decodeURIComponent(v)))
+    .replace(/(\/\/[^:\/@]+:)([^@\/]+)(@)/, (m, pre, v, at) => pre + mask(v) + at);
+}
+
 function addCustomSource(settings, name, url, extra) {
   const list = settings.customSources || [];
   if (list.some(c => c.url === url && (c.kind || 'opds') === ((extra && extra.kind) || 'opds'))) return settings;
@@ -344,7 +353,7 @@ module.exports = {
   normalizeOpdsEntry, availabilityOf,
   buildSourceList, addCustomSource, removeCustomSource, setSourceEnabled,
   recordSourceStatus, sourceTestUrl, updateCustomSource, duplicateCustomSource,
-  moveSource, sortByPriority, sourceHealth,
+  moveSource, sortByPriority, sourceHealth, maskSourceUrl,
   parseRestResults, restSearchUrl, getPath,
   exportSourceConfig, validateSourceConfig, importSourceConfig,
   pushSearchHistory, toggleWishlist,

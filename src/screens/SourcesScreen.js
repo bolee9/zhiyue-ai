@@ -8,7 +8,7 @@ import * as FileSystem from 'expo-file-system';
 import {
   buildSourceList, addCustomSource, removeCustomSource, setSourceEnabled,
   recordSourceStatus, sourceTestUrl, updateCustomSource, duplicateCustomSource,
-  moveSource, sourceHealth, exportSourceConfig, importSourceConfig,
+  moveSource, sourceHealth, exportSourceConfig, importSourceConfig, maskSourceUrl,
   restSearchUrl,
 } from '../core/sources';
 import { COLORS } from '../theme';
@@ -27,7 +27,11 @@ export default function SourcesScreen({ settings, onSettingsChange, onBack }) {
   const [formBase, setFormBase] = useState(null); // 表单打开时的快照，用于未保存判定
   const formDirty = formBase !== null &&
     JSON.stringify(form) !== JSON.stringify(formBase);
-  const formTouched = !editingId && Object.values(form).some(v => v && v !== 'opds');
+  // 未保存仅实际填写/修改后显示：只切类型不算
+  const formTouched = !editingId &&
+    Object.entries(form).some(([k, v]) => k !== 'kind' && v && String(v).trim());
+  const [autoOpen, setAutoOpen] = useState(false);
+  const [advOpen, setAdvOpen] = useState(false);
   const [testing, setTesting] = useState(null);
   const [autoTesting, setAutoTesting] = useState(false);
   const [autoBusy, setAutoBusy] = useState('');
@@ -123,6 +127,7 @@ export default function SourcesScreen({ settings, onSettingsChange, onBack }) {
       downloadField: c.mapping?.downloadField || '' };
     setForm(snapshot);
     setFormBase(snapshot);
+    setAdvOpen(!!(snapshot.headerName || snapshot.headerValue));
   };
 
   const handleBack = () => {
@@ -199,7 +204,7 @@ export default function SourcesScreen({ settings, onSettingsChange, onBack }) {
         <Text style={styles.meta}>
           {item.type} · 搜索/封面 · 可下载：{item.formats} · {item.capability}
         </Text>
-        <Text style={styles.desc}>{item.desc}</Text>
+        <Text style={styles.desc} numberOfLines={2}>{maskSourceUrl(item.desc)}</Text>
         <Text style={[styles.status,
           health === 'ok' && styles.statusOk, health === 'failed' && styles.statusBad]}>
           {health === 'untested' ? '状态：未测试'
@@ -214,33 +219,24 @@ export default function SourcesScreen({ settings, onSettingsChange, onBack }) {
               ? <ActivityIndicator size="small" color={COLORS.accent} />
               : <Text style={styles.actionText}>测试连接</Text>}
           </TouchableOpacity>
-          <TouchableOpacity style={styles.actionBtn}
-            onPress={() => apply(moveSource(settingsRef.current, item.key, -1))}>
-            <Text style={styles.actionText}>上移</Text>
+          <TouchableOpacity style={styles.actionBtn} onPress={() => startEdit(item)}>
+            <Text style={styles.actionText}>编辑</Text>
           </TouchableOpacity>
-          <TouchableOpacity style={styles.actionBtn}
-            onPress={() => apply(moveSource(settingsRef.current, item.key, 1))}>
-            <Text style={styles.actionText}>下移</Text>
-          </TouchableOpacity>
-          {(
-            <>
-              <TouchableOpacity style={styles.actionBtn} onPress={() => startEdit(item)}>
-                <Text style={styles.actionText}>编辑</Text>
-              </TouchableOpacity>
-              <TouchableOpacity style={styles.actionBtn}
-                onPress={() => apply(duplicateCustomSource(settingsRef.current, item.key))}>
-                <Text style={styles.actionText}>复制</Text>
-              </TouchableOpacity>
-              <TouchableOpacity style={styles.actionBtn}
-                onPress={() => Alert.alert('删除书源', '确定删除「' + item.name + '」？', [
+          <TouchableOpacity style={styles.actionBtn} hitSlop={8}
+            onPress={() => Alert.alert(item.name, undefined, [
+              { text: '上移', onPress: () => apply(moveSource(settingsRef.current, item.key, -1)) },
+              { text: '下移', onPress: () => apply(moveSource(settingsRef.current, item.key, 1)) },
+              { text: '复制', onPress: () => apply(duplicateCustomSource(settingsRef.current, item.key)) },
+              { text: '删除', style: 'destructive', onPress: () =>
+                Alert.alert('删除书源', '确定删除「' + item.name + '」？', [
                   { text: '删除', style: 'destructive',
                     onPress: () => apply(removeCustomSource(settingsRef.current, item.key)) },
                   { text: '取消', style: 'cancel' },
-                ])}>
-                <Text style={[styles.actionText, { color: COLORS.danger }]}>删除</Text>
-              </TouchableOpacity>
-            </>
-          )}
+                ]) },
+              { text: '取消', style: 'cancel' },
+            ])}>
+            <Text style={styles.actionText}>⋯</Text>
+          </TouchableOpacity>
         </View>
       </View>
     );
@@ -265,9 +261,18 @@ export default function SourcesScreen({ settings, onSettingsChange, onBack }) {
         {autoTesting ? '正在逐个检测书源可用性…' :
           '这里全部是你自己添加的书源（无内置书源）。启用的书源参与发现页统一搜索，结果按下方优先级排序；失效源标红。'}
       </Text>
+      <FlatList
+        data={sources}
+        keyExtractor={s => s.key}
+        contentContainerStyle={styles.list}
+        renderItem={renderItem}
+        ListHeaderComponent={<View style={{ marginBottom: 4 }}>
       {!!settings.featSourceAuto && (
         <View style={styles.autoCard}>
-          <Text style={styles.autoTitle}>书源自动搜集（合法源）</Text>
+          <TouchableOpacity onPress={() => setAutoOpen(o => !o)} hitSlop={6}>
+            <Text style={styles.autoTitle}>书源自动搜集（合法源） {autoOpen ? '▾' : '›'}</Text>
+          </TouchableOpacity>
+          {autoOpen && (<>
           <Text style={styles.autoHint}>仅导入公版/开放授权书源（中文优先），不收录盗版源。</Text>
           <View style={styles.topActions}>
             <TouchableOpacity style={styles.actionBtn} disabled={!!autoBusy} onPress={doSourceUpdate}>
@@ -280,6 +285,7 @@ export default function SourcesScreen({ settings, onSettingsChange, onBack }) {
             </TouchableOpacity>
           </View>
           {!!autoMsg && <Text style={styles.autoMsg}>{autoMsg}</Text>}
+          </>)}
         </View>
       )}
       <View style={styles.topActions}>
@@ -290,11 +296,7 @@ export default function SourcesScreen({ settings, onSettingsChange, onBack }) {
           <Text style={styles.actionText}>导入配置</Text>
         </TouchableOpacity>
       </View>
-      <FlatList
-        data={sources}
-        keyExtractor={s => s.key}
-        contentContainerStyle={styles.list}
-        renderItem={renderItem}
+        </View>}
         ListEmptyComponent={
           <View style={styles.emptyCard}>
             <Text style={styles.emptyTitle}>还没有书源</Text>
@@ -328,15 +330,24 @@ export default function SourcesScreen({ settings, onSettingsChange, onBack }) {
                 ? 'REST API：填搜索 URL 模板，{query} 会替换为搜索词；返回 JSON 按下方字段映射解析出书名/作者/封面/下载链接。'
                 : '网页导入：填文章网页地址，导入时抓取正文解析为一本书加入书架。'}
             </Text>
-            {field('名称', 'name', '名称（如：我的 Calibre）')}
+            {field('名称', 'name',
+              form.kind === 'web' ? '名称（如：我的网页导入）'
+              : form.kind === 'rest' ? '名称（如：我的搜索接口）'
+              : '名称（如：我的 Calibre）')}
             {field('地址', 'url',
               form.kind === 'rest' ? 'https://api.example.com/search?q={query}'
               : form.kind === 'web' ? 'https://example.com/article/123'
               : 'https://example.com/opds', { autoCapitalize: 'none' })}
-            {field('授权 Header 名（可选）', 'headerName', '授权 Header 名（可选，如 Authorization）',
-              { autoCapitalize: 'none' })}
-            {field('授权 Header 值（可选，存本地）', 'headerValue', '授权 Header 值（可选，仅存手机本地）',
-              { autoCapitalize: 'none' })}
+            <TouchableOpacity onPress={() => setAdvOpen(o => !o)} hitSlop={6}
+              style={{ paddingVertical: 8 }}>
+              <Text style={styles.actionText}>高级选项（授权 Header） {advOpen ? '▾' : '›'}</Text>
+            </TouchableOpacity>
+            {advOpen && (<>
+              {field('授权 Header 名（可选）', 'headerName', '授权 Header 名（可选，如 Authorization）',
+                { autoCapitalize: 'none' })}
+              {field('授权 Header 值（可选，存本地）', 'headerValue', '授权 Header 值（可选，仅存手机本地）',
+                { autoCapitalize: 'none', secureTextEntry: true })}
+            </>)}
             {form.kind === 'rest' && (
               <>
                 <Text style={styles.mappingHint}>

@@ -88,4 +88,15 @@ ok(cont.includes('上次读到') && cont.includes('>继续阅读<'), '小标题�
 ok(cont.includes('progressTrack') && cont.includes('height: 3'), '细绿进度条');
 ok(cont.includes('marginRight: 10') && cont.includes('marginRight: 6'), '历史长书名避箭头');
 ok(cont.includes('今日已读') && cont.includes('goalMin'), '今日已读单行');
+// 书源中心优化
+const { maskSourceUrl } = require('../src/core/sources');
+ok(maskSourceUrl('https://h/opds?token=abcdef123456') === 'https://h/opds?token=****3456', 'token 脱敏 ****后4位');
+ok(maskSourceUrl('https://h/s?api_key=xyz98765&q=1').includes('api_key=****8765'), 'api_key 脱敏');
+ok(maskSourceUrl('https://h/opds') === 'https://h/opds', '无敏感参数不变');
+const srcScreen = fs.readFileSync(path.join(__dirname, '..', 'src/screens/SourcesScreen.js'), 'utf8');
+ok(srcScreen.includes('maskSourceUrl(item.desc)'), '卡片 URL 脱敏显示');
+ok(srcScreen.includes('ListHeaderComponent') && srcScreen.includes('autoOpen'), '自动搜集/导出导入进滚动区折叠');
+ok(srcScreen.includes("k !== 'kind'"), '未保存仅实际修改显示');
+ok(srcScreen.includes('我的网页导入') && srcScreen.includes('高级选项（授权 Header）'), '占位按类型动态/Header 折叠');
+ok(srcScreen.includes('⋯') && srcScreen.includes("text: '上移'"), '上移下移复制删除收菜单');
 console.log('v054 ok -', n, 'assertions');

@@ -13,6 +13,7 @@ import {
 import { exportBackup, importBackup, cacheSize, clearCache } from '../core/store';
 import { STYLE_OPTIONS } from '../core/ssml';
 import { COLORS, THEMES, FONT_OPTIONS } from '../theme';
+import EdgeSwipeBack from '../components/EdgeSwipeBack';
 import Constants from 'expo-constants';
 import { scheduleDailyReminder, cancelDailyReminder } from '../core/reminder';
 import { featureOn } from '../core/remoteConfig';
@@ -213,6 +214,7 @@ export default function SettingsScreen({ settings, onChange, onBack, onDataResto
   };
 
   return (
+    <View style={{ flex: 1 }}>
     <ScrollView style={styles.root} contentContainerStyle={{ paddingBottom: 240 }}>
       <View style={styles.header}>
         {onBack || section ? (
@@ -695,6 +697,8 @@ export default function SettingsScreen({ settings, onChange, onBack, onDataResto
       </Card>
       </>)}
     </ScrollView>
+    <EdgeSwipeBack onBack={handleBack} />
+    </View>
   );
 }
 

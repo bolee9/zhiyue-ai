@@ -8,6 +8,7 @@ import VoicePicker from '../components/VoicePicker';
 import PlayerChrome from '../components/PlayerChrome';
 import PlayerIcon from '../components/PlayerIcon';
 import Accordion from '../components/Accordion';
+import EdgeSwipeBack from '../components/EdgeSwipeBack';
 import { coverSize, seekBySeconds, positionFromRatio } from '../core/playerLayout';
 import { voicesForPlatform, resolveActiveConfig } from '../core/ttsConfig';
 import {
@@ -576,6 +577,7 @@ export default function PlayerScreen({
       )}
       <VoicePicker visible={showVoicePicker} settings={settings}
         onSettingsChange={onSettingsChange} onClose={() => setShowVoicePicker(false)} />
+      <EdgeSwipeBack onBack={onClose} />
     </Modal>
   );
 }

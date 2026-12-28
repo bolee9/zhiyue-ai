@@ -16,6 +16,8 @@ import {
   highlightRange, hitTestRects, menuPosition, toLocalPoint, handleDragPoint,
 } from '../core/selection';
 import { Clipboard } from 'react-native';
+import EdgeSwipeBack from '../components/EdgeSwipeBack';
+import { isEdgeSwipeBack } from '../core/edgeSwipe';
 import { updateBook, addNote, deleteNote, updateNote, loadVocab, saveVocab } from '../core/store';
 import { lookupWord } from '../core/dict';
 import { addVocab, quoteCardSvg } from '../core/advanced';
@@ -401,7 +403,8 @@ export default function ReaderScreen({
         }
         if (selectionRef.current) { clearSelection(); return; } // 点空白取消选区
       }
-      if (action === 'next') turnRef.current(1);
+      if (isEdgeSwipeBack(g)) { onBack && onBack(); } // 左边缘右滑返回，优先于翻页
+      else if (action === 'next') turnRef.current(1);
       else if (action === 'prev') turnRef.current(-1);
       else if (action === 'bars') setShowBars(v => !v);
       Animated.timing(pageAnim, { toValue: 0, duration: 160, useNativeDriver: true }).start();
@@ -962,6 +965,7 @@ export default function ReaderScreen({
             );
           })()}
 
+      <EdgeSwipeBack onBack={onBack} />
       {/* AI 入口：默认不常驻，呼出工具栏时显示；设置开启常驻则半透明贴边 */}
       {!selMenu && !selection && (showBars || settings.aiFabAlways) && (
         <TouchableOpacity style={[styles.aiFab,

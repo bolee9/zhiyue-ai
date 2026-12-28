@@ -119,4 +119,16 @@ const reader = fs.readFileSync(path.join(__dirname, '..', 'src/screens/ReaderScr
 ok(reader.includes('showBars || settings.aiFabAlways'), 'AI 按钮默认随工具栏');
 ok(reader.includes("textAlign: 'justify'"), '中文两端对齐');
 ok(reader.includes('isDupTitle(it.text, ch.title)'), '分页标题去重');
+// 边缘右滑返回
+const { isEdgeSwipeBack, shouldCaptureEdge, EDGE_WIDTH } = require('../src/core/edgeSwipe');
+ok(EDGE_WIDTH === 28, '边缘热区 28px');
+ok(isEdgeSwipeBack({ x0: 10, dx: 90, dy: 10, vx: 0.2 }), '左边缘右滑返回');
+ok(!isEdgeSwipeBack({ x0: 120, dx: 90, dy: 10, vx: 0.2 }), '非边缘不返回（翻页）');
+ok(!isEdgeSwipeBack({ x0: 10, dx: 80, dy: 90, vx: 0.2 }), '纵向占优不返回');
+ok(isEdgeSwipeBack({ x0: 5, dx: 40, dy: 5, vx: 0.6 }), '快速甩动返回');
+ok(shouldCaptureEdge({ x0: 10, dx: 20, dy: 5 }) && !shouldCaptureEdge({ x0: 100, dx: 20, dy: 5 }), 'capture 抢占判定');
+for (const f of ['ReaderScreen', 'PlayerScreen', 'SettingsScreen']) {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'src/screens', f + '.js'), 'utf8');
+  ok(src.includes('EdgeSwipeBack'), f + ' 接入边缘返回');
+}
 console.log('v054 ok -', n, 'assertions');

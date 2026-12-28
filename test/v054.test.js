@@ -61,4 +61,24 @@ ok(ps.includes("label: '前情提要'") && ps.includes("'角色配音 · '"), '�
 ok(ps.includes("onAsk={() => setPanel('ask')}") && !ps.includes("onMore={() => setPanel('more')}"), '右上改提问入口');
 ok(ps.includes("flexBasis: '31.5%'"), '倍速 3x2 网格');
 ok(!ps.includes('activeConfig.name'), '音色名去配置前缀');
+
+const { parseOpds } = require('../src/core/discover');
+const { normalizeOpdsEntry, availabilityOf: avail } = require('../src/core/sources');
+const feed = parseOpds(`<feed><title>Unglue.it</title>
+<entry><title>Popular</title><link rel="subsection" type="application/atom+xml;profile=opds-catalog;kind=navigation" href="/popular"/></entry>
+<entry><title>某书</title><author><name>作者</name></author><link rel="http://opds-spec.org/acquisition" type="application/epub+zip" href="/b.epub"/></entry>
+<entry><title>Partial书</title><author><name>作者</name></author><link rel="http://opds-spec.org/acquisition" type="application/atom+xml;profile=opds-catalog;kind=acquisition" href="/entry/1"/></entry>
+</feed>`, 'https://unglue.it/opds/');
+ok(feed.entries[0].kind === 'catalog' && !feed.entries[0].download, 'Popular 目录 entry 分类为 catalog');
+ok(feed.entries[1].kind === 'book' && !!feed.entries[1].download, '单本下载 entry 分类为 book');
+ok(feed.entries[2].kind === 'partial', 'partial entry 分类');
+ok(normalizeOpdsEntry(feed.entries[0], 's1', '我').kind === 'catalog', 'normalize 透传 kind');
+ok(avail(normalizeOpdsEntry(feed.entries[0], 's1', '我')).label === '目录', '目录徽章');
+const disc = readSrc('src/screens/DiscoverScreen.js');
+ok(disc.includes("item.kind === 'catalog'") && disc.includes('只浏览导航，绝不探下载'), '目录点击只浏览');
+ok(disc.includes('resultsMap') && disc.includes('loadingMap'), '按书源独立列表/加载状态');
+ok(disc.includes("item.kind !== 'catalog'") && disc.includes('♡ 想读'), '目录项隐藏想读');
+ok(disc.includes('当前目录内筛选') && disc.includes('opdsNoSearch'), '不支持搜索改目录内筛选');
+ok(disc.includes('functionRow') && disc.includes('sourceSegments'), '顶栏功能Tab与书源条分开');
+ok(disc.includes("'书源·' + item.sourceName"), '单字徽章改书源·我');
 console.log('v054 ok -', n, 'assertions');

@@ -97,9 +97,10 @@ function normalizeOpdsEntry(e, sourceKey, sourceName) {
     source: sourceKey || 'opds', sourceName: sourceName || '',
     title: e.title, author: e.author,
     year: null, languages: [], coverUrl: '', summary: e.summary || '',
-    download: e.download, pageUrl: e.navUrl || '',
-    downloadable: !!e.download, navUrl: e.navUrl || '',
-    note: e.download ? '可下载' : e.navUrl ? '子目录' : '无下载链接',
+    download: e.download, pageUrl: e.kind === 'catalog' ? '' : (e.navUrl || ''),
+    downloadable: !!e.download, navUrl: e.navUrl || '', kind: e.kind || 'metadata',
+    note: e.download ? '可下载' : e.kind === 'catalog' ? '子目录'
+      : e.kind === 'partial' ? '打开解析下载' : '无下载链接',
   };
 }
 
@@ -108,7 +109,8 @@ function availabilityOf(item) {
   if (!item) return { kind: 'metadata', label: '仅书目信息' };
   if (item.download) return { kind: 'download', label: '可下载 ' + (item.download.ext || '').toUpperCase() };
   if (item.webImportUrl) return { kind: 'download', label: '网页正文导入' };
-  if (item.navUrl) return { kind: 'metadata', label: '目录' };
+  if (item.kind === 'partial') return { kind: 'download', label: '可下载' };
+  if (item.kind === 'catalog' || item.navUrl) return { kind: 'metadata', label: '目录' };
   return { kind: 'metadata', label: '仅书目信息' };
 }
 

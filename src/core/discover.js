@@ -13,7 +13,8 @@ function decodeEntities(s) {
 }
 
 function attr(tag, name) {
-  const m = new RegExp(name + '="([^"]*)"').exec(tag);
+  const m = new RegExp(name + '="([^"]*)"').exec(tag) ||
+    new RegExp(name + "='([^']*)'").exec(tag);
   return m ? decodeEntities(m[1]) : '';
 }
 
@@ -49,21 +50,39 @@ function parseOpds(xml, baseUrl) {
       (/<(?:summary|content)[^>]*>([\s\S]*?)<\/(?:summary|content)>/.exec(block) || [])[1] || '')
       .replace(/<[^>]+>/g, '').slice(0, 200);
     let download = null;
-    let navUrl = '';
+    let catalogUrl = ''; // 子目录：rel=subsection 或 kind=navigation，只浏览绝不下载
+    let partialUrl = ''; // 单本 partial entry：acquisition + atom，打开解析下载
+    let altUrl = '';
     for (const m of block.matchAll(/<link\s+[^>]*>/gi)) {
       const tag = m[0];
       const rel = attr(tag, 'rel');
       const type = attr(tag, 'type');
       const href = resolveUrl(attr(tag, 'href'), baseUrl);
       if (!href) continue;
-      if (rel.includes('acquisition')) {
-        if (type.includes('epub')) download = { url: href, ext: 'epub' };
-        else if (!download && type.startsWith('text/plain')) download = { url: href, ext: 'txt' };
-      } else if (!navUrl && type.includes('atom+xml')) {
-        navUrl = href;
+      if (rel.includes('acquisition') && type.includes('epub')) {
+        download = { url: href, ext: 'epub' };
+      } else if (rel.includes('acquisition') && type.startsWith('text/plain')) {
+        if (!download) download = { url: href, ext: 'txt' };
+      } else if (rel.includes('subsection') || type.includes('kind=navigation')) {
+        if (!catalogUrl) catalogUrl = href;
+      } else if (rel.includes('acquisition') && type.includes('atom+xml')) {
+        if (!partialUrl) partialUrl = href;
+      } else if (type.includes('atom+xml')) {
+        if (!altUrl) altUrl = href;
       }
     }
-    entries.push({ id: 'opds-' + entries.length + '-' + title, title, author, summary, download, navUrl });
+    // entry 类型判断：有明确下载=单本；子目录链接=目录（优先于 partial 探测，
+    // 如 Unglue.it「Popular」目录点击只能浏览，不能误下目录里第一本书）；
+    // 仅 alternate 链接时有作者按单本 partial、无作者按目录。
+    const kind = download ? 'book'
+      : catalogUrl ? 'catalog'
+      : partialUrl ? 'partial'
+      : altUrl ? (author ? 'partial' : 'catalog')
+      : 'metadata';
+    const navUrl = kind === 'catalog' ? (catalogUrl || altUrl)
+      : kind === 'partial' ? (partialUrl || altUrl) : (catalogUrl || partialUrl || altUrl);
+    entries.push({ id: 'opds-' + entries.length + '-' + title, title, author, summary,
+      download, navUrl, kind });
   }
   return { title: feedTitle, entries, searchLink };
 }

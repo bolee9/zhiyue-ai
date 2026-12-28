@@ -25,26 +25,35 @@ export default function DiscoverScreen({ settings, onSettingsChange, onImported,
   const mySources = buildSourceList(settings); // 已按优先级排序
   const enabledSources = mySources.filter(s => s.enabled);
   const hasSources = mySources.length > 0;
-  const segments = [
-    { key: 'all', label: '统一搜索' },
+  const sourceSegments = [
+    { key: 'all', label: '全部书源' },
     ...enabledSources.map(s => ({ key: s.key, label: s.name && s.name.length > 2 ? s.name : '书源·' + (s.name || '未命名') })),
-    { key: 'web', label: '网页导入' },
-    { key: 'wishlist', label: '想读' },
   ];
-  const [segment, setSegment] = useState('all');
+  const [functionTab, setFunctionTab] = useState('find'); // find 找书 | web 网页导入 | wishlist 想读
+  const [segment, setSegment] = useState('all'); // all 统一搜索 | 书源 id
   const [query, setQuery] = useState('');
-  const [results, setResults] = useState(() => discoverCache.results || []); // 缓存展示，避免空白等待
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
+  // 按书源独立的列表/加载/错误状态：切 Tab 立刻显示该源缓存或骨架屏，不残留旧源列表
+  const [resultsMap, setResultsMap] = useState(() => ({ all: discoverCache.results || [] }));
+  const [loadingMap, setLoadingMap] = useState({});
+  const [errorMap, setErrorMap] = useState({});
+  const [opdsMetaMap, setOpdsMetaMap] = useState({}); // sourceId -> {title,catalogUrl,template}
   const [downloadingId, setDownloadingId] = useState(null);
   const [webUrl, setWebUrl] = useState('');
   const [wishlist, setWishlist] = useState([]);
   const [history, setHistory] = useState([]);
   const [sourceErrors, setSourceErrors] = useState([]);
-  // 单个 OPDS 源浏览状态：当前目录地址/标题/搜索模板（null 未检测，'' 不支持搜索）
-  const [opdsCatalogUrl, setOpdsCatalogUrl] = useState('');
-  const [opdsTitle, setOpdsTitle] = useState('');
-  const [opdsTemplate, setOpdsTemplate] = useState(null);
+  const results = resultsMap[segment] || [];
+  const loading = functionTab === 'web' ? !!loadingMap.web : !!loadingMap[segment];
+  const error = functionTab === 'web' ? (errorMap.web || '') : (errorMap[segment] || '');
+  const opdsMeta = opdsMetaMap[segment] || {};
+  const opdsCatalogUrl = opdsMeta.catalogUrl || '';
+  const opdsTitle = opdsMeta.title || '';
+  const opdsTemplate = opdsMeta.template === undefined ? null : opdsMeta.template;
+  const putResults = (key, items) => setResultsMap(m => ({ ...m, [key]: items }));
+  const putLoading = (key, v) => setLoadingMap(m => ({ ...m, [key]: v }));
+  const putError = (key, v) => setErrorMap(m => ({ ...m, [key]: v }));
+  const putOpdsMeta = (key, patch) =>
+    setOpdsMetaMap(m => ({ ...m, [key]: { ...(m[key] || {}), ...patch } }));
 
   useEffect(() => {
     loadWishlist().then(setWishlist);
@@ -54,8 +63,8 @@ export default function DiscoverScreen({ settings, onSettingsChange, onImported,
 
   // 当前分段对应的书源被删除/停用时回退到统一搜索
   useEffect(() => {
-    if (!segments.some(sg => sg.key === segment)) setSegment('all');
-  }, [segments.map(sg => sg.key).join(','), segment]); // eslint-disable-line
+    if (!sourceSegments.some(sg => sg.key === segment)) setSegment('all');
+  }, [sourceSegments.map(sg => sg.key).join(','), segment]); // eslint-disable-line
 
   const recordHistory = async q => {
     if (!q.trim()) return;
@@ -105,8 +114,8 @@ export default function DiscoverScreen({ settings, onSettingsChange, onImported,
   }, []);
 
   const loadUnified = useCallback(async q => {
-    if (!enabledSources.length) { setResults([]); setSourceErrors([]); return; }
-    setLoading(true); setError('');
+    if (!enabledSources.length) { putResults('all', []); setSourceErrors([]); return; }
+    putLoading('all', true); putError('all', '');
     const settled = await Promise.allSettled(
       enabledSources.map(s => fetchSource(s.raw, q)));
     const items = []; const errs = [];
@@ -116,64 +125,55 @@ export default function DiscoverScreen({ settings, onSettingsChange, onImported,
     });
     const sorted = sortByPriority(items, settings);
     setSourceErrors(errs);
-    setResults(sorted); discoverCache.results = sorted;
+    putResults('all', sorted); discoverCache.results = sorted;
     if (!sorted.length) {
-      setError(q.trim() ? '你的书源里没有找到相关书籍，换个关键词试试'
+      putError('all', q.trim() ? '你的书源里没有找到相关书籍，换个关键词试试'
         : '输入书名或作者，一次搜索你添加的全部书源');
     }
-    setLoading(false);
+    putLoading('all', false);
   }, [fetchSource, settings]); // eslint-disable-line
 
   /** 打开单个 OPDS 源的目录（支持子目录导航与源内搜索） */
   const loadOpdsCatalog = async (custom, url) => {
     const target = (url || custom.url).trim();
-    setLoading(true); setError('');
+    putLoading(custom.id, true); putError(custom.id, '');
     try {
       const res = await fetch(target, { headers: headersOf(custom) });
       if (!res.ok) throw new Error('书源服务返回 ' + res.status);
       const feed = parseOpds(await res.text(), target);
-      setOpdsTitle(feed.title);
-      setOpdsCatalogUrl(target);
-      setOpdsTemplate(null);
-      setResults(feed.entries.map(e => normalizeOpdsEntry(e, custom.id, custom.name)));
+      putOpdsMeta(custom.id, { title: feed.title, catalogUrl: target, template: null });
+      putResults(custom.id, feed.entries.map(e => normalizeOpdsEntry(e, custom.id, custom.name)));
       fetchOpdsSearchTemplate(target, headersOf(custom), feed)
-        .then(t => setOpdsTemplate(t || ''))
-        .catch(() => setOpdsTemplate(''));
-      if (!feed.entries.length) setError('这个目录下没有书籍条目');
+        .then(t => putOpdsMeta(custom.id, { template: t || '' }))
+        .catch(() => putOpdsMeta(custom.id, { template: '' }));
+      if (!feed.entries.length) putError(custom.id, '这个目录下没有书籍条目');
     } catch (e) {
-      setResults([]);
-      setError('拉取 OPDS 目录失败：' + e.message);
-    } finally { setLoading(false); }
+      putResults(custom.id, []);
+      putError(custom.id, '拉取 OPDS 目录失败：' + e.message);
+    } finally { putLoading(custom.id, false); }
   };
 
   const searchOpdsInSource = async (custom, q) => {
     if (!q.trim()) { loadOpdsCatalog(custom, opdsCatalogUrl || custom.url); return; }
-    if (opdsTemplate === '') {
-      Alert.alert('该源不支持搜索', '这个 OPDS 目录没有提供搜索接口，仅浏览目录。');
-      return;
-    }
-    setLoading(true); setError('');
+    if ((opdsMetaMap[custom.id] || {}).template === '') return; // 不支持搜索：当前目录内筛选
+    putLoading(custom.id, true); putError(custom.id, '');
     try {
       const catalog = opdsCatalogUrl || custom.url;
-      let template = opdsTemplate;
+      let template = (opdsMetaMap[custom.id] || {}).template;
       if (!template) template = await fetchOpdsSearchTemplate(catalog, headersOf(custom));
-      setOpdsTemplate(template || '');
-      if (!template) { setError('该源不支持搜索，仅浏览目录'); return; }
+      putOpdsMeta(custom.id, { template: template || '' });
+      if (!template) return; // 转为当前目录内筛选
       const url = opdsSearchUrl(template, q);
       const res = await fetch(url, { headers: headersOf(custom) });
       if (!res.ok) throw new Error('书源服务返回 ' + res.status);
       const feed = parseOpds(await res.text(), url);
-      setResults(feed.entries.map(e => {
-        const n = normalizeOpdsEntry(e, custom.id, custom.name);
-        return n.navUrl && !n.download
-          ? { ...n, downloadable: true, note: '可下载（打开单书目录解析）' } : n;
-      }));
-      if (!feed.entries.length) setError('没有找到相关书籍，换个关键词试试');
+      putResults(custom.id, feed.entries.map(e => normalizeOpdsEntry(e, custom.id, custom.name)));
+      if (!feed.entries.length) putError(custom.id, '没有找到相关书籍，换个关键词试试');
       recordHistory(q);
     } catch (e) {
-      setResults([]);
-      setError('OPDS 搜索失败：' + e.message);
-    } finally { setLoading(false); }
+      putResults(custom.id, []);
+      putError(custom.id, 'OPDS 搜索失败：' + e.message);
+    } finally { putLoading(custom.id, false); }
   };
 
   const currentCustom = () => (settings.customSources || []).find(c => c.id === segment);
@@ -185,30 +185,37 @@ export default function DiscoverScreen({ settings, onSettingsChange, onImported,
     const custom = (settings.customSources || []).find(c => c.id === target);
     if (!custom) return;
     if ((custom.kind || 'opds') === 'opds') { searchOpdsInSource(custom, q); return; }
-    setLoading(true); setError('');
+    putLoading(target, true); putError(target, '');
     fetchSource(custom, q)
       .then(items => {
-        setResults(items);
-        if (!items.length) setError('没有找到相关书籍，换个关键词试试');
+        putResults(target, items);
+        if (!items.length) putError(target, '没有找到相关书籍，换个关键词试试');
       })
-      .catch(e => { setResults([]); setError('连接「' + custom.name + '」失败：' + e.message); })
-      .finally(() => setLoading(false));
+      .catch(e => { putResults(target, []); putError(target, '连接「' + custom.name + '」失败：' + e.message); })
+      .finally(() => putLoading(target, false));
   };
 
   const switchSegment = key => {
-    setSegment(key); setError(''); setSourceErrors([]);
+    // 立刻切到该源自己的缓存列表（无缓存则骨架屏），后台刷新，不残留旧源
+    setSegment(key);
     if (key === 'all') { loadUnified(query); return; }
-    if (key === 'web' || key === 'wishlist') { setResults([]); return; }
     const custom = (settings.customSources || []).find(c => c.id === key);
-    if (!custom) { setResults([]); return; }
+    if (!custom) return;
     if ((custom.kind || 'opds') === 'opds') loadOpdsCatalog(custom, custom.url);
     else search(query, key);
   };
+  const switchFunction = tab => setFunctionTab(tab);
 
   const downloadAndImport = async item => {
-    if (item.webImportUrl) { setWebUrl(item.webImportUrl); setSegment('web'); return; }
+    if (item.webImportUrl) { setWebUrl(item.webImportUrl); setFunctionTab('web'); return; }
+    if (item.kind === 'catalog' && item.navUrl) {
+      // 子目录只浏览导航，绝不探下载（Unglue.it Popular 等目录误下书修复）
+      const custom = (settings.customSources || []).find(c => c.id === item.source);
+      if (custom) { setFunctionTab('find'); setSegment(custom.id); loadOpdsCatalog(custom, item.navUrl); }
+      return;
+    }
     if (item.navUrl && !item.download) {
-      // 先尝试把导航链接当单书目录解析下载文件；没有则作为子目录浏览
+      // 仅单本 partial entry 打开解析下载；解析不到则作为子目录浏览
       const custom = (settings.customSources || []).find(c => c.id === item.source);
       setDownloadingId(item.id);
       try {
@@ -252,7 +259,7 @@ export default function DiscoverScreen({ settings, onSettingsChange, onImported,
       Alert.alert('地址不正确', '请输入以 http:// 或 https:// 开头的网页地址');
       return;
     }
-    setLoading(true); setError('');
+    putLoading('web', true); putError('web', '');
     try {
       const res = await fetch(url);
       if (!res.ok) throw new Error('网页返回 ' + res.status);
@@ -267,8 +274,8 @@ export default function DiscoverScreen({ settings, onSettingsChange, onImported,
           { text: '继续找书', style: 'cancel' },
         ]);
     } catch (e) {
-      setError('网页导入失败：' + e.message + '。部分网站会拦截抓取，可换个地址重试。');
-    } finally { setLoading(false); }
+      putError('web', '网页导入失败：' + e.message + '。部分网站会拦截抓取，可换个地址重试。');
+    } finally { putLoading('web', false); }
   };
 
   const toggleWish = async item => {
@@ -277,13 +284,18 @@ export default function DiscoverScreen({ settings, onSettingsChange, onImported,
     saveWishlist(next).catch(() => {});
   };
 
-  const shownResults = segment === 'wishlist' ? wishlist : results;
   const custom = currentCustom();
   const isOpdsSegment = !!custom && (custom.kind || 'opds') === 'opds';
+  const opdsNoSearch = isOpdsSegment && opdsTemplate === '';
+  const shownResults = functionTab === 'wishlist' ? wishlist
+    : opdsNoSearch && query.trim()
+      ? results.filter(it => (it.title + ' ' + (it.author || '')).toLowerCase()
+          .includes(query.trim().toLowerCase()))
+      : results;
 
   const renderItem = ({ item }) => {
     const wished = wishlist.some(w => w.id === item.id);
-    const canDownload = item.downloadable || item.download || item.navUrl;
+    const canDownload = item.downloadable || item.download || item.kind === 'partial' || item.kind === 'catalog';
     return (
       <View style={styles.item}>
         {item.coverUrl ? (
@@ -301,7 +313,7 @@ export default function DiscoverScreen({ settings, onSettingsChange, onImported,
               item.summary].filter(Boolean).join(' · ')}
           </Text>
           <View style={styles.badgeRow}>
-            {!!item.sourceName && <Text style={styles.sourceBadge}>{item.sourceName}</Text>}
+            {!!item.sourceName && <Text style={styles.sourceBadge}>{item.sourceName.length === 1 ? '书源·' + item.sourceName : item.sourceName}</Text>}
             <Text style={[styles.availBadge,
               availabilityOf(item).kind === 'metadata' && styles.availBadgeOff]}>
               {availabilityOf(item).label}
@@ -309,11 +321,13 @@ export default function DiscoverScreen({ settings, onSettingsChange, onImported,
           </View>
           {!!item.note && <Text style={styles.itemNote} numberOfLines={2}>{item.note}</Text>}
           <View style={styles.itemActions}>
-            <TouchableOpacity onPress={() => toggleWish(item)} hitSlop={6}>
-              <Text style={[styles.wishBtn, wished && styles.wishBtnOn]}>
-                {wished ? '♥ 已想读' : '♡ 想读'}
-              </Text>
-            </TouchableOpacity>
+            {item.kind !== 'catalog' && (
+              <TouchableOpacity onPress={() => toggleWish(item)} hitSlop={6}>
+                <Text style={[styles.wishBtn, wished && styles.wishBtnOn]}>
+                  {wished ? '♥ 已想读' : '♡ 想读'}
+                </Text>
+              </TouchableOpacity>
+            )}
             {!!item.pageUrl && !item.navUrl && (
               <TouchableOpacity onPress={() => Linking.openURL(item.pageUrl)} hitSlop={6}>
                 <Text style={styles.pageBtn}>官方页面</Text>
@@ -328,7 +342,7 @@ export default function DiscoverScreen({ settings, onSettingsChange, onImported,
           {downloadingId === item.id
             ? <ActivityIndicator size="small" color="#fff" />
             : <Text style={styles.dlText}>
-                {item.navUrl && !item.download ? '打开' : canDownload ? '下载' : '无下载'}
+                {item.kind === 'catalog' ? '打开目录' : canDownload ? '下载' : '无下载'}
               </Text>}
         </TouchableOpacity>
       </View>
@@ -351,7 +365,7 @@ export default function DiscoverScreen({ settings, onSettingsChange, onImported,
           <View style={styles.remoteChipRow}>
             {hotWords.map(w => (
               <TouchableOpacity key={w} style={styles.historyChip}
-                onPress={() => { setSegment('all'); setQuery(w); search(w); }}>
+                onPress={() => { setFunctionTab('find'); setSegment('all'); setQuery(w); search(w, 'all'); }}>
                 <Text style={styles.historyText}>{w}</Text>
               </TouchableOpacity>
             ))}
@@ -392,7 +406,7 @@ export default function DiscoverScreen({ settings, onSettingsChange, onImported,
               <TouchableOpacity key={b.id} style={styles.bookRecCard} activeOpacity={0.85}
                 onPress={() => {
                   if (b.link) Linking.openURL(b.link).catch(() => {});
-                  else { setSegment('all'); setQuery(b.title); search(b.title); }
+                  else { setFunctionTab('find'); setSegment('all'); setQuery(b.title); search(b.title, 'all'); }
                 }}>
                 {b.coverUrl ? (
                   <Image source={{ uri: b.coverUrl }} style={styles.bookRecCover} />
@@ -415,7 +429,7 @@ export default function DiscoverScreen({ settings, onSettingsChange, onImported,
   // 小屏（375x667）下列表区不被固定区挤压。
   const listHeaderExtra = (
     <View style={{ marginHorizontal: -20, marginTop: -6, marginBottom: 4 }}>
-      {segment === 'all' && (
+      {functionTab === 'find' && segment === 'all' && (
         <>
           {history.length > 0 && (
             <View style={styles.historyRow}>
@@ -423,7 +437,7 @@ export default function DiscoverScreen({ settings, onSettingsChange, onImported,
               <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ height: 38, flexGrow: 0, flexShrink: 0 }} contentContainerStyle={{ alignItems: 'center', paddingRight: 20 }}>
                 {history.map(h => (
                   <TouchableOpacity key={h} style={styles.historyChip}
-                    onPress={() => { setQuery(h); search(h); }}>
+                    onPress={() => { setQuery(h); search(h, 'all'); }}>
                     <Text style={styles.historyText}>{h}</Text>
                   </TouchableOpacity>
                 ))}
@@ -442,21 +456,21 @@ export default function DiscoverScreen({ settings, onSettingsChange, onImported,
           {remoteSections}
         </>
       )}
-      {isOpdsSegment && (
+      {functionTab === 'find' && isOpdsSegment && (
         <Text style={styles.hint} numberOfLines={2}>
           {opdsTitle ? '当前目录：' + opdsTitle : custom.name + '（OPDS 目录）'}
-          {opdsTemplate === '' ? ' · 该源不支持搜索，仅浏览目录' : ''}
+          {opdsTemplate === '' ? ' · 该源不支持搜索，可在当前目录内筛选' : ''}
         </Text>
       )}
-      {!!custom && !isOpdsSegment && (
+      {functionTab === 'find' && !!custom && !isOpdsSegment && (
         <Text style={styles.hint} numberOfLines={2}>
           {custom.kind === 'web' ? '网页正文导入源' : 'REST API 书源，搜索结果按你配置的字段映射解析'}
         </Text>
       )}
-      {segment === 'web' && (
+      {functionTab === 'web' && (
         <Text style={styles.hint}>抓取网页正文并解析为书籍加入书架；部分网站可能拦截抓取</Text>
       )}
-      {segment === 'wishlist' && (
+      {functionTab === 'wishlist' && (
         <Text style={styles.hint}>想读收藏保存在本地，可随时下载加入书架</Text>
       )}
     </View>
@@ -471,7 +485,7 @@ export default function DiscoverScreen({ settings, onSettingsChange, onImported,
         </TouchableOpacity>
       </View>
 
-      {!hasSources && segment !== 'web' && segment !== 'wishlist' ? (
+      {!hasSources && functionTab === 'find' ? (
         <View style={styles.center}>
           <Text style={styles.emptyTitle}>还没有书源</Text>
           <Text style={styles.errorText}>
@@ -483,40 +497,55 @@ export default function DiscoverScreen({ settings, onSettingsChange, onImported,
           </TouchableOpacity>
           {remoteSections}
           <View style={{ flexDirection: 'row', gap: 12, marginTop: 16 }}>
-            <TouchableOpacity style={styles.altBtn} onPress={() => switchSegment('web')}>
+            <TouchableOpacity style={styles.altBtn} onPress={() => switchFunction('web')}>
               <Text style={styles.altBtnText}>网页导入</Text>
             </TouchableOpacity>
-            <TouchableOpacity style={styles.altBtn} onPress={() => switchSegment('wishlist')}>
+            <TouchableOpacity style={styles.altBtn} onPress={() => switchFunction('wishlist')}>
               <Text style={styles.altBtnText}>想读</Text>
             </TouchableOpacity>
           </View>
         </View>
       ) : (
         <>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.segmentRow}
-            contentContainerStyle={styles.chipRowContent}>
-            {segments.map(s => (
-              <TouchableOpacity key={s.key} onPress={() => switchSegment(s.key)}
-                style={[styles.segment, segment === s.key && styles.segmentOn]}>
-                <Text style={[styles.segmentText, segment === s.key && styles.segmentTextOn]}>{s.label}</Text>
+          {/* 顶栏两层：功能 Tab 与书源筛选条分开 */}
+          <View style={styles.functionRow}>
+            {[['find', '找书'], ['web', '网页导入'], ['wishlist', '想读']].map(([k, label]) => (
+              <TouchableOpacity key={k} onPress={() => switchFunction(k)}
+                style={[styles.functionTab, functionTab === k && styles.functionTabOn]}>
+                <Text style={[styles.functionText, functionTab === k && styles.functionTextOn]}>{label}</Text>
               </TouchableOpacity>
             ))}
-          </ScrollView>
+          </View>
+          {functionTab === 'find' && hasSources && (
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.segmentRow}
+              contentContainerStyle={styles.chipRowContent}>
+              {sourceSegments.map(s => (
+                <TouchableOpacity key={s.key} onPress={() => switchSegment(s.key)}
+                  style={[styles.segment, segment === s.key && styles.segmentOn]}>
+                  <Text style={[styles.segmentText, segment === s.key && styles.segmentTextOn]}>{s.label}</Text>
+                </TouchableOpacity>
+              ))}
+            </ScrollView>
+          )}
 
-          {(segment === 'all' || !!custom) && (
+          {functionTab === 'find' && (segment === 'all' || !!custom) && (
             <View style={styles.searchWrap}>
               <TextInput style={styles.search}
-                placeholder={segment === 'all' ? '书名 / 作者（你的全部书源）'
+                placeholder={opdsNoSearch ? '当前目录内筛选书名/作者'
+                  : segment === 'all' ? '书名 / 作者（你的全部书源）'
                   : '在「' + custom.name + '」中搜索书名/作者'}
                 placeholderTextColor={COLORS.faint} value={query} onChangeText={setQuery}
-                returnKeyType="search" onSubmitEditing={() => search(query)} />
-              <TouchableOpacity onPress={() => search(query)}>
-                <Text style={styles.searchBtn}>搜索</Text>
-              </TouchableOpacity>
+                returnKeyType="search"
+                onSubmitEditing={() => { if (!opdsNoSearch) search(query); }} />
+              {!opdsNoSearch && (
+                <TouchableOpacity onPress={() => search(query)}>
+                  <Text style={styles.searchBtn}>搜索</Text>
+                </TouchableOpacity>
+              )}
             </View>
           )}
 
-          {segment === 'web' && (
+          {functionTab === 'web' && (
             <View style={styles.searchWrap}>
               <TextInput style={styles.search} placeholder="粘贴文章网页地址 https://…"
                 placeholderTextColor={COLORS.faint} value={webUrl} onChangeText={setWebUrl}
@@ -540,10 +569,10 @@ export default function DiscoverScreen({ settings, onSettingsChange, onImported,
               ))}
               <Text style={styles.centerText}>正在从你的书源加载…</Text>
             </View>
-          ) : error && segment !== 'wishlist' ? (
+          ) : error && functionTab !== 'wishlist' ? (
             <View style={styles.center}>
               <Text style={styles.errorText}>{error}</Text>
-              {(segment === 'all' || !!custom) && (
+              {functionTab === 'find' && (segment === 'all' || !!custom) && (
                 <TouchableOpacity style={styles.retryBtn} onPress={() => search(query)}>
                   <Text style={styles.retryText}>重试</Text>
                 </TouchableOpacity>
@@ -556,7 +585,7 @@ export default function DiscoverScreen({ settings, onSettingsChange, onImported,
               ListHeaderComponent={(
                 <>
                   {listHeaderExtra}
-                  {segment === 'all' && sourceErrors.length > 0 && (
+                  {functionTab === 'find' && segment === 'all' && sourceErrors.length > 0 && (
                     <Text style={styles.sourceErrorText}>
                       部分书源暂时不可用：{sourceErrors.join('；')}
                     </Text>
@@ -567,7 +596,7 @@ export default function DiscoverScreen({ settings, onSettingsChange, onImported,
               contentContainerStyle={styles.list}
               ListEmptyComponent={
                 <Text style={styles.emptyText}>
-                  {segment === 'wishlist' ? '还没有想读的书，在搜索结果点「♡ 想读」收藏'
+                  {functionTab === 'wishlist' ? '还没有想读的书，在搜索结果点「♡ 想读」收藏'
                     : segment === 'all' ? '输入书名或作者，搜索你添加的书源'
                     : '暂无结果'}
                 </Text>
@@ -596,6 +625,12 @@ const styles = StyleSheet.create({
   sourceErrorText: { fontSize: 12, lineHeight: 18, color: COLORS.gold, marginBottom: 12 },
   loadMoreBtn: { alignItems: 'center', paddingVertical: 14 },
   loadMoreText: { fontSize: 15, lineHeight: 21, color: COLORS.accent, fontWeight: '600' },
+  functionRow: { flexDirection: 'row', marginHorizontal: 20, marginTop: 14,
+                 backgroundColor: '#EFE9DA', borderRadius: 12, padding: 3 },
+  functionTab: { flex: 1, alignItems: 'center', paddingVertical: 9, borderRadius: 10 },
+  functionTabOn: { backgroundColor: COLORS.accent },
+  functionText: { fontSize: 14, lineHeight: 20, color: COLORS.sub },
+  functionTextOn: { color: '#fff', fontWeight: '700' },
   segmentRow: { marginTop: 10, height: 48, width: '100%', flexGrow: 0, flexShrink: 0 },
   chipRowContent: { paddingHorizontal: 20, paddingVertical: 3, alignItems: 'center' },
   segment: { paddingHorizontal: 16, paddingVertical: 9, borderRadius: 19, marginRight: 8, justifyContent: 'center',

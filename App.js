@@ -559,12 +559,24 @@ export default function App() {
     );
   };
 
-  // 迷你播放器显隐（与播放状态分离）：×只隐藏不停音频，切页不自动重现
-  const miniVisible = shouldShowMiniPlayer({
+  // 迷你播放器：只在 5 个一级 Tab 显示，二级页（阅读/设置子页/书源/脑洞/圆桌/
+  // AI生成/AI面板/全屏播放）自动隐藏；常驻开关只豁免×与暂停自动收起，不豁免二级页
+  const onPrimaryTab = !inReader && !minePage && !showSources && !showBrain &&
+    !podcastGen && !showRoundtable && !aiVisible;
+  const miniVisible = onPrimaryTab && shouldShowMiniPlayer({
     hasSession: !!(podcastNow || listenSession), hidden: miniHidden,
     alwaysShow: !!settings.miniPlayerAlwaysShow,
     fullscreenOpen: showPlayer || showPodcastPlayer,
-  }) && (!inReader || !!settings.miniPlayerAlwaysShow);
+  });
+  // 暂停超过 15 秒平滑收起（常驻开关开时不收；恢复播放/主动进播放器重新显示）
+  const miniPlaying = podcastNow ? podcastNow.playing : playing;
+  useEffect(() => {
+    if (miniPlaying || settings.miniPlayerAlwaysShow) return undefined;
+    if (!podcastNow && !listenSession) return undefined;
+    const t = setTimeout(() => setMiniHidden(true), 15000);
+    return () => clearTimeout(t);
+  }, [miniPlaying, settings.miniPlayerAlwaysShow, podcastNow, listenSession]);
+  useEffect(() => { if (miniPlaying) setMiniHidden(false); }, [miniPlaying]);
 
   return (
     <View style={styles.root}>
@@ -589,7 +601,7 @@ export default function App() {
           </TouchableOpacity>
         );
       })()}
-      <View style={{ flex: 1 }}>
+      <View style={{ flex: 1, paddingBottom: miniVisible ? 4 : 0 }}>
         {inReader ? (
           <ReaderScreen
             book={readerSession.book}
@@ -643,8 +655,9 @@ export default function App() {
         podcastNow ? (
           <MiniPlayer
             title={podcastNow.ep.title}
-            subtitle={(podcastNow.playing ? '正在播放 · ' : '已暂停 · ') + podcastNow.subName +
-              ' · ' + formatTime(podcastNow.posSec) + '/' + formatTime(podcastNow.durSec)}
+            subtitle={podcastNow.subName + ' · ' + (podcastNow.playing ? '播放中' : '暂停中') +
+              ' ' + formatTime(podcastNow.posSec) + '/' + formatTime(podcastNow.durSec)}
+            progressRatio={podcastNow.durSec ? podcastNow.posSec / podcastNow.durSec : 0}
             playing={podcastNow.playing}
             onOpen={() => { setMiniHidden(false); setShowPodcastPlayer(true); }}
             onToggle={() => playPodcastEpisode({ name: podcastNow.subName }, podcastNow.ep, podcastNow.episodes)}
@@ -653,7 +666,9 @@ export default function App() {
         ) : (
           <MiniPlayer
             book={listenSession.book}
-            chapterTitle={listenSession.content.chapters[listenPosition.chapter]?.title || ''}
+            chapterTitle={'第' + (listenPosition.chapter + 1) + '章'}
+            progressRatio={listenSession.content.chapters.length
+              ? (listenPosition.chapter + 1) / listenSession.content.chapters.length : 0}
             playing={playing}
             onOpen={() => { setMiniHidden(false); setShowPlayer(true); }}
             onToggle={togglePlay}

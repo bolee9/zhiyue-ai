@@ -6,6 +6,8 @@ import { migrateSettings } from './sources';
 import { migrateTtsSettings } from './ttsConfig';
 import { migrateReaderLayout } from './pagination';
 import { listenProgressPatch, readProgressPatch } from './listen';
+import { splitSettingsSecrets, mergeSettingsSecrets, hasPlainSecrets } from './secureSecrets';
+import { secureGetJson, secureSetJson, SETTINGS_SECRETS_KEY } from './secureStore';
 
 const META_KEY = 'zhiyue.books.v1';
 const SETTINGS_KEY = 'zhiyue.settings.v1';
@@ -281,14 +283,25 @@ export const DEFAULT_SETTINGS = {
 
 export async function loadSettings() {
   const saved = await getJson(SETTINGS_KEY, {});
+  // v0.5.2 密钥迁移：旧明文密钥迁入 Keychain 并清除明文（幂等）
+  let secrets = await secureGetJson(SETTINGS_SECRETS_KEY);
+  if (hasPlainSecrets(saved)) {
+    const split = splitSettingsSecrets(saved);
+    const ok = await secureSetJson(SETTINGS_SECRETS_KEY, { ...(secrets || {}), ...split.secrets });
+    if (ok) { await setJson(SETTINGS_KEY, split.plain); secrets = { ...(secrets || {}), ...split.secrets }; }
+  }
+  const mergedSaved = mergeSettingsSecrets(saved, secrets);
   // v0.3.3 迁移：清除旧内置源记录，保留用户手动源（幂等）
   // v0.3.4 迁移：旧单语音代理 -> 多平台语音配置（幂等）
   // v0.3.5 迁移：旧默认版式 -> 微信读书式行距/边距/段距（幂等，用户改过的不动）
-  return migrateReaderLayout(migrateTtsSettings(migrateSettings({ ...DEFAULT_SETTINGS, ...saved })));
+  return migrateReaderLayout(migrateTtsSettings(migrateSettings({ ...DEFAULT_SETTINGS, ...mergedSaved })));
 }
 
 export async function saveSettings(settings) {
-  await setJson(SETTINGS_KEY, settings);
+  const { plain, secrets } = splitSettingsSecrets(settings);
+  const ok = await secureSetJson(SETTINGS_SECRETS_KEY, secrets);
+  // Keychain 不可用时降级明文保存，避免密钥丢失（正常设备走 Keychain）
+  await setJson(SETTINGS_KEY, ok ? plain : settings);
 }
 
 /* ---------------- 备份 / 恢复 / 缓存 ---------------- */
@@ -319,7 +332,7 @@ export async function exportBackup() {
   return JSON.stringify({
     app: 'zhiyue-ai', version: 3, exportedAt: new Date().toISOString(),
     books, contents, covers, bookImages,
-    settings: await loadSettings(),
+    settings: splitSettingsSecrets(await loadSettings()).plain, // 备份不含密钥
     wishlist: await loadWishlist(),
     searchHistory: await loadSearchHistory(),
     aiChats: await loadAiChats(),

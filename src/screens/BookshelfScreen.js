@@ -36,7 +36,7 @@ export default function BookshelfScreen({ settings, onSettingsChange, onOpen, on
   const shown = useMemo(
     () => sortBooks(filterBooks(books, { status, category, query }), sort),
     [books, status, category, query, sort]);
-  const cats = ['全部', ...new Set(books.map(b => b.category || '未分类'))];
+  const cats = [...new Set(books.map(b => b.category || '未分类'))].filter(c => c !== '全部');
 
   const pickFile = async () => {
     const res = await DocumentPicker.getDocumentAsync({
@@ -200,7 +200,7 @@ export default function BookshelfScreen({ settings, onSettingsChange, onOpen, on
       </View>
 
       <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.chipRow}
-        contentContainerStyle={{ paddingHorizontal: 20, paddingVertical: 3, alignItems: 'center' }}>
+        contentContainerStyle={{ paddingLeft: 20, paddingRight: 36, paddingVertical: 3, alignItems: 'center' }}>
         {STATUS_FILTERS.map(s => (
           <TouchableOpacity key={s.key} onPress={() => setStatus(s.key)}
             style={[styles.catChip, status === s.key && styles.catChipOn]}>
@@ -209,7 +209,7 @@ export default function BookshelfScreen({ settings, onSettingsChange, onOpen, on
         ))}
         <View style={styles.chipDivider} />
         {cats.map(c => (
-          <TouchableOpacity key={c} onPress={() => setCategory(c)}
+          <TouchableOpacity key={c} onPress={() => setCategory(category === c ? '全部' : c)}
             style={[styles.catChip, category === c && styles.catChipOn]}>
             <Text style={[styles.catText, category === c && styles.catTextOn]}>{c}</Text>
           </TouchableOpacity>

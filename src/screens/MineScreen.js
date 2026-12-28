@@ -5,6 +5,7 @@ import { summarize, formatDuration } from '../core/stats';
 import { bookStatus } from '../core/library';
 import { COLORS } from '../theme';
 import Accordion from '../components/Accordion';
+import Constants from 'expo-constants';
 
 /** 我的 Tab：阅读数据总览入口 / 笔记 / 想读 / 设置 / 版本 */
 export default function MineScreen({ settings, onOpenStats, onOpenNotes, onOpenWishlist, onOpenAccount, onOpenSettings, onOpenToolbox, onOpenAi, refreshKey }) {
@@ -66,7 +67,7 @@ export default function MineScreen({ settings, onOpenStats, onOpenNotes, onOpenW
       <Accordion title="账号与设置" icon="timer" count={3}>
         <Entry label="账号与同步" value="多设备" onPress={onOpenAccount} />
         <Entry label="设置" value="" onPress={onOpenSettings} />
-        <Entry label="知阅 AI" value="v0.4.9" onPress={onOpenSettings} last />
+        <Entry label="知阅 AI" value={'v' + (Constants.expoConfig?.version || '')} onPress={onOpenSettings} last />
       </Accordion>
 
       <Text style={styles.hint}>

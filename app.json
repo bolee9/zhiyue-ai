@@ -15,6 +15,22 @@
         "NSDocumentsFolderUsageDescription": "知阅 AI 需要访问你的文档以导入电子书",
         "UIBackgroundModes": [
           "audio"
+        ],
+        "NSMicrophoneUsageDescription": "知阅 AI 需要使用麦克风进行语音提问和转写",
+        "CFBundleDevelopmentRegion": "zh-Hans",
+        "CFBundleName": "知阅 AI",
+        "CFBundleDisplayName": "知阅 AI",
+        "UISupportedInterfaceOrientations": [
+          "UIInterfaceOrientationPortrait"
+        ],
+        "UISupportedInterfaceOrientations~ipad": [
+          "UIInterfaceOrientationPortrait",
+          "UIInterfaceOrientationPortraitUpsideDown",
+          "UIInterfaceOrientationLandscapeLeft",
+          "UIInterfaceOrientationLandscapeRight"
+        ],
+        "CFBundleLocalizations": [
+          "zh-Hans"
         ]
       },
       "supportsTablet": true
@@ -22,11 +38,12 @@
     "name": "知阅 AI",
     "orientation": "portrait",
     "plugins": [
-      "expo-notifications"
+      "expo-notifications",
+      "expo-secure-store"
     ],
     "scheme": "zhiyueai",
     "slug": "zhiyue-ai",
     "userInterfaceStyle": "automatic",
-    "version": "0.5.1"
+    "version": "0.5.2"
   }
 }

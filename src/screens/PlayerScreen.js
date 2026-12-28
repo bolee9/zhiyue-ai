@@ -45,6 +45,7 @@ export default function PlayerScreen({
   const [advBusy, setAdvBusy] = useState('');
   const [advMsg, setAdvMsg] = useState('');
   const [sleepDim, setSleepDim] = useState(0);
+  const [progressScope, setProgressScope] = useState('book'); // book 全书 | chapter 本章
   const sleepTimerRef = useRef(null);
   const roleStopRef = useRef(null);
   const recordingRef = useRef(null);
@@ -331,14 +332,19 @@ export default function PlayerScreen({
           </TouchableOpacity>
         )}
         hint={advMsg}
-        progressRatio={percent / 100}
+        progressRatio={progressScope === 'chapter' ? (ch?.paragraphs.length ? paragraph / ch.paragraphs.length : 0) : percent / 100}
         posLabel={timeEst.pos}
         totalLabel={timeEst.total}
-        centerLabel={'全书 ' + percent + '%'}
+        centerLabel={progressScope === 'chapter' ? '本章 ' + Math.round((ch?.paragraphs.length ? paragraph / ch.paragraphs.length : 0) * 100) + '%（点按切换全书）' : '全书 ' + percent + '%（点按切换本章）'}
         onSeekRatio={ratio => {
-          const target = positionFromRatio(content, ratio);
-          if (onJump) onJump(target.chapter, target.paragraph);
+          if (progressScope === 'chapter') {
+            if (onJump) onJump(chapter, Math.min((ch?.paragraphs.length || 1) - 1, Math.floor(ratio * (ch?.paragraphs.length || 1))));
+          } else {
+            const target = positionFromRatio(content, ratio);
+            if (onJump) onJump(target.chapter, target.paragraph);
+          }
         }}
+        onCenterLabelPress={() => setProgressScope(v => v === 'book' ? 'chapter' : 'book')}
         playing={playing}
         onToggle={onToggle}
         onPrevChapter={() => onJumpChapter && onJumpChapter(Math.max(0, chapter - 1))}
@@ -351,11 +357,9 @@ export default function PlayerScreen({
         functions={[
           { icon: 'speed', label: '倍速 ' + settings.ttsSpeed + 'x',
             active: panel === 'speed', onPress: () => setPanel('speed') },
-          { icon: 'timer', label: '定时', active: settings.sleepTimer !== 'off',
+          { icon: 'timer', label: '定时关闭', active: settings.sleepTimer !== 'off' || sleepDim > 0,
             onPress: () => setPanel('timer') },
-          { icon: 'list', label: '播放列表', onPress: () => setPanel('catalog') },
-          { icon: 'timer', label: '睡眠', active: sleepDim > 0,
-            onPress: () => setPanel('sleep') },
+          { icon: 'list', label: '目录/章节', onPress: () => setPanel('catalog') },
           { icon: 'more', label: '更多', onPress: () => setPanel('more') },
         ]}
       />
@@ -384,6 +388,11 @@ export default function PlayerScreen({
               )}
               {panel === 'timer' && (
                 <View>
+                  <TouchableOpacity style={styles.sheetRow}
+                    onPress={() => { setPanel(null); doSleepMode(); }}>
+                    <Text style={styles.sheetLabel}>睡前模式（20 分钟渐弱渐慢调暗）</Text>
+                    <Text style={styles.sheetValue}>{sleepDim > 0 ? '渐弱中，点按关闭' : '开启 ›'}</Text>
+                  </TouchableOpacity>
                   {[{ v: 'off', l: '关闭' }, { v: '15', l: '15 分钟后停止' },
                     { v: '30', l: '30 分钟后停止' }, { v: '60', l: '60 分钟后停止' },
                     { v: 'chapter', l: '播完本章停止' }].map(o => (

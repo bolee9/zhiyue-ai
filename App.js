@@ -489,7 +489,7 @@ export default function App() {
     hasSession: !!(podcastNow || listenSession), hidden: miniHidden,
     alwaysShow: !!settings.miniPlayerAlwaysShow,
     fullscreenOpen: showPlayer || showPodcastPlayer,
-  });
+  }) && (!inReader || !!settings.miniPlayerAlwaysShow);
 
   return (
     <View style={styles.root}>

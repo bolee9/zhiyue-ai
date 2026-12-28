@@ -18,7 +18,7 @@ const C = PLAYER_UI.colors;
  */
 export default function PlayerChrome({
   sourceLabel, title, subtitle, coverNode, scriptNode, hint,
-  progressRatio, posLabel, totalLabel, centerLabel, onSeekRatio,
+  progressRatio, posLabel, totalLabel, centerLabel, onSeekRatio, onCenterLabelPress,
   playing, onToggle, onPrevChapter, onNextChapter, onSeekBack, onSeekForward,
   functions, onClose, onMore,
 }) {
@@ -99,7 +99,7 @@ export default function PlayerChrome({
         </View>
         <View style={styles.timeRow}>
           <Text style={styles.time}>{posLabel}</Text>
-          {!!centerLabel && <Text style={styles.timeCenter} numberOfLines={1}>{centerLabel}</Text>}
+          {!!centerLabel && <Text style={styles.timeCenter} numberOfLines={1} onPress={onCenterLabelPress}>{centerLabel}</Text>}
           <Text style={styles.time}>{totalLabel}</Text>
         </View>
       </View>

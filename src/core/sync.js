@@ -2,6 +2,8 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as FileSystem from 'expo-file-system';
 import { listBooks, saveBooksMeta, loadSettings, saveSettings } from './store';
 import { buildRecords, diffLocal, applyRemoteToBooks } from './syncCore';
+import { splitSyncSecrets, mergeSyncSecrets } from './secureSecrets';
+import { secureGetJson, secureSetJson, SYNC_SECRETS_KEY } from './secureStore';
 
 /**
  * 知阅 AI — 账号同步客户端
@@ -20,11 +22,22 @@ const DEFAULT_STATE = {
 export async function loadSyncState() {
   try {
     const raw = await AsyncStorage.getItem(SYNC_KEY);
-    return { ...DEFAULT_STATE, ...(raw ? JSON.parse(raw) : {}) };
+    const plain = raw ? JSON.parse(raw) : {};
+    let secrets = await secureGetJson(SYNC_SECRETS_KEY);
+    if (plain.token || plain.refreshToken) { // 旧明文令牌迁移
+      const split = splitSyncSecrets(plain);
+      if (await secureSetJson(SYNC_SECRETS_KEY, split.secrets)) {
+        await AsyncStorage.setItem(SYNC_KEY, JSON.stringify(split.plain));
+        secrets = split.secrets;
+      }
+    }
+    return { ...DEFAULT_STATE, ...mergeSyncSecrets(plain, secrets) };
   } catch (e) { return { ...DEFAULT_STATE }; }
 }
 export async function saveSyncState(state) {
-  await AsyncStorage.setItem(SYNC_KEY, JSON.stringify(state));
+  const { plain, secrets } = splitSyncSecrets(state);
+  const ok = await secureSetJson(SYNC_SECRETS_KEY, secrets);
+  await AsyncStorage.setItem(SYNC_KEY, JSON.stringify(ok ? plain : state));
 }
 
 const trimUrl = u => String(u || '').trim().replace(/\/+$/, '');

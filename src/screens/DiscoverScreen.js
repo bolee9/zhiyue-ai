@@ -15,6 +15,7 @@ import {
 } from '../core/sources';
 import { COLORS } from '../theme';
 
+const discoverCache = { results: [] };
 /**
  * 发现页（v0.3.3 起）：无内置书源，全部为用户自己添加的书源。
  * 统一搜索只查已添加且启用的源；无书源时引导去书源中心添加。
@@ -25,13 +26,13 @@ export default function DiscoverScreen({ settings, onImported, onOpenSources }) 
   const hasSources = mySources.length > 0;
   const segments = [
     { key: 'all', label: '统一搜索' },
-    ...enabledSources.map(s => ({ key: s.key, label: s.name })),
+    ...enabledSources.map(s => ({ key: s.key, label: s.name && s.name.length > 2 ? s.name : '书源·' + (s.name || '未命名') })),
     { key: 'web', label: '网页导入' },
     { key: 'wishlist', label: '想读' },
   ];
   const [segment, setSegment] = useState('all');
   const [query, setQuery] = useState('');
-  const [results, setResults] = useState([]);
+  const [results, setResults] = useState(() => discoverCache.results || []); // 缓存展示，避免空白等待
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [downloadingId, setDownloadingId] = useState(null);
@@ -114,7 +115,7 @@ export default function DiscoverScreen({ settings, onImported, onOpenSources }) 
     });
     const sorted = sortByPriority(items, settings);
     setSourceErrors(errs);
-    setResults(sorted);
+    setResults(sorted); discoverCache.results = sorted;
     if (!sorted.length) {
       setError(q.trim() ? '你的书源里没有找到相关书籍，换个关键词试试'
         : '输入书名或作者，一次搜索你添加的全部书源');
@@ -447,10 +448,18 @@ export default function DiscoverScreen({ settings, onImported, onOpenSources }) 
             </View>
           )}
 
-          {loading ? (
-            <View style={styles.center}>
-              <ActivityIndicator size="large" color={COLORS.accent} />
-              <Text style={styles.centerText}>加载中…</Text>
+          {loading && !results.length ? (
+            <View style={styles.skeletonWrap}>
+              {[0,1,2,3,4].map(i => (
+                <View key={i} style={styles.skeletonRow}>
+                  <View style={styles.skeletonCover} />
+                  <View style={{ flex: 1 }}>
+                    <View style={[styles.skeletonLine, { width: '72%' }]} />
+                    <View style={[styles.skeletonLine, { width: '45%', marginTop: 10 }]} />
+                  </View>
+                </View>
+              ))}
+              <Text style={styles.centerText}>正在从你的书源加载…</Text>
             </View>
           ) : error && segment !== 'wishlist' ? (
             <View style={styles.center}>
@@ -547,6 +556,10 @@ const styles = StyleSheet.create({
            paddingVertical: 10, justifyContent: 'center', marginLeft: 12, minWidth: 64, alignItems: 'center' },
   dlBtnOff: { backgroundColor: COLORS.faint },
   dlText: { color: '#fff', fontSize: 14, lineHeight: 20, fontWeight: '600' },
+  skeletonWrap: { paddingHorizontal: 20, paddingTop: 18 },
+  skeletonRow: { flexDirection: 'row', gap: 14, marginBottom: 18 },
+  skeletonCover: { width: 52, height: 70, borderRadius: 8, backgroundColor: '#E7DFCC' },
+  skeletonLine: { height: 15, borderRadius: 7, backgroundColor: '#E7DFCC' },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 40 },
   centerText: { color: COLORS.sub, marginTop: 14, fontSize: 14 },
   errorText: { color: COLORS.sub, fontSize: 14, lineHeight: 22, textAlign: 'center' },

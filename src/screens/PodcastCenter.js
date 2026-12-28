@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  View, Text, TouchableOpacity, StyleSheet, Alert, TextInput, ActivityIndicator,
+  View, Text, TouchableOpacity, StyleSheet, Alert, TextInput, ActivityIndicator, Image,
   ScrollView, LayoutAnimation,
 } from 'react-native';
 import { COLORS } from '../theme';
@@ -47,12 +47,13 @@ export default function PodcastCenter({ podcastNow, podcastProgress, onPlayEpiso
       const res = await fetch(sub.url);
       if (!res.ok) throw new Error('HTTP ' + res.status);
       const xml = await res.text();
-      const { title, episodes: eps } = parsePodcastFeed(xml);
+      const { title, coverUrl, episodes: eps } = parsePodcastFeed(xml);
       if (!eps.length) throw new Error('该 RSS 没有带音频附件的节目');
       setEpisodes(prev => ({ ...prev, [sub.id]: eps.slice(0, 30) }));
       setOpenId(sub.id);
-      if (title && sub.name !== title) {
-        await persistSubs((list || subs || []).map(s => s.id === sub.id ? { ...s, name: title } : s));
+      if ((title && sub.name !== title) || (coverUrl && sub.coverUrl !== coverUrl)) {
+        await persistSubs((list || subs || []).map(s => s.id === sub.id
+          ? { ...s, name: title || s.name, coverUrl: coverUrl || s.coverUrl } : s));
       }
       setMsg('✓ 已刷新 ' + eps.length + ' 期节目');
     } catch (e) {
@@ -140,11 +141,16 @@ export default function PodcastCenter({ podcastNow, podcastProgress, onPlayEpiso
               return (
                 <TouchableOpacity key={sub.id} style={styles.subItem} activeOpacity={0.8}
                   onPress={() => (active && openEps.length ? null : fetchFeed(sub))}>
-                  <View style={[styles.avatar, active && styles.avatarOn]}>
-                    <Text style={[styles.avatarText, active && styles.avatarTextOn]}>
-                      {podcastAvatarText(sub.name)}
-                    </Text>
-                  </View>
+                  {sub.coverUrl ? (
+                    <Image source={{ uri: sub.coverUrl }}
+                      style={[styles.avatar, styles.avatarImg, active && styles.avatarOn]} />
+                  ) : (
+                    <View style={[styles.avatar, active && styles.avatarOn]}>
+                      <Text style={[styles.avatarText, active && styles.avatarTextOn]}>
+                        {podcastAvatarText(sub.name)}
+                      </Text>
+                    </View>
+                  )}
                   <Text style={[styles.subName, active && styles.subNameOn]} numberOfLines={1}>
                     {busyId === sub.id ? '刷新中…' : sub.name}
                   </Text>
@@ -231,6 +237,7 @@ const styles = StyleSheet.create({
     alignItems: 'center', justifyContent: 'center',
     borderWidth: 2, borderColor: 'transparent',
   },
+  avatarImg: { resizeMode: 'cover' },
   avatarOn: { backgroundColor: COLORS.accent, borderColor: COLORS.gold },
   avatarText: { fontSize: 20, lineHeight: 26, fontWeight: '800', color: COLORS.accent },
   avatarTextOn: { color: '#fff' },

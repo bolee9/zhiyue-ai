@@ -29,6 +29,9 @@ function parsePodcastFeed(xml) {
   const text = String(xml || '');
   const channelHead = text.split('<item')[0];
   const title = tagText(channelHead, 'title');
+  const coverM = /<itunes:image[^>]*\bhref="([^"]+)"/.exec(channelHead) ||
+    /<image>[\s\S]*?<url>([^<]+)<\/url>/.exec(channelHead);
+  const coverUrl = coverM ? decodeEntities(coverM[1]) : '';
   const episodes = [];
   const itemRe = /<item(?:\s[^>]*)?>([\s\S]*?)<\/item>/g;
   let m;
@@ -54,7 +57,7 @@ function parsePodcastFeed(xml) {
       desc: tagText(body, 'description').replace(/<[^>]+>/g, '').slice(0, 200),
     });
   }
-  return { title, episodes };
+  return { title, coverUrl, episodes };
 }
 
 function validFeedUrl(url) {

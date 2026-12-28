@@ -7,6 +7,7 @@ import { loadAiChats, saveAiChats, clearAiChat, addNote } from '../core/store';
 import { isAiConfigured, chapterContext, bookContext, READER_ACTIONS, buildMessages, getAiService } from '../core/ai';
 import { COLORS } from '../theme';
 import Accordion from '../components/Accordion';
+import MarkdownText from '../components/MarkdownText';
 
 /**
  * AI 助手：结合当前书籍章节原文回答。
@@ -162,9 +163,11 @@ export default function AiScreen({ settings, book, content, position, pendingExp
         renderItem={({ item }) => (
           <View style={[styles.bubbleWrap, item.role === 'user' && styles.bubbleWrapUser]}>
             <View style={[styles.bubble, item.role === 'user' ? styles.bubbleUser : styles.bubbleAi]}>
-              <Text style={[styles.bubbleText, item.role === 'user' && styles.bubbleTextUser]}>
-                {item.content}
-              </Text>
+              {item.role === 'user' ? (
+                <Text style={[styles.bubbleText, styles.bubbleTextUser]}>{item.content}</Text>
+              ) : (
+                <MarkdownText text={item.content} />
+              )}
             </View>
             {item.role === 'assistant' && !item.error && (
               <TouchableOpacity onPress={() => saveToNotes(item)} hitSlop={6}>

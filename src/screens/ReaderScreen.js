@@ -283,7 +283,7 @@ export default function ReaderScreen({
 
   const animateTurn = dir => {
     pageAnim.setValue(dir * 36);
-    Animated.timing(pageAnim, { toValue: 0, duration: 180, useNativeDriver: true }).start();
+    pageAnim.stopAnimation(() => { pageAnim.setValue(dir * 36); Animated.timing(pageAnim, { toValue: 0, duration: 180, useNativeDriver: true }).start(({finished}) => { if (finished) pageAnim.setValue(0); }); });
   };
   const turnPage = (dir, opts = {}) => {
     if (!opts.keepSelection) clearSelection();
@@ -759,8 +759,8 @@ export default function ReaderScreen({
             }
           }}>
           <Animated.View style={{ flex: 1, transform: [{ translateX: pageAnim }],
-            paddingLeft: settings.marginH ?? READER_LAYOUT.marginH,
-            paddingRight: dualPage ? layout.w / 2 + 12 : (settings.marginH ?? READER_LAYOUT.marginH),
+            paddingLeft: Math.max(18, settings.marginH ?? READER_LAYOUT.marginH),
+            paddingRight: dualPage ? layout.w / 2 + 12 : Math.max(18, settings.marginH ?? READER_LAYOUT.marginH),
             paddingTop: READER_LAYOUT.topPad, paddingBottom: READER_LAYOUT.bottomReserve }}>
             {page === 0 && (
               <Text style={[styles.chapterTitle, { color: theme.text, marginBottom: 16 }]}
@@ -771,7 +771,7 @@ export default function ReaderScreen({
                 onPress={() => setZoomImage(imageParaName(it.text))}
                 style={{ marginBottom: settings.paraSpacing ?? READER_LAYOUT.defaultParaSpacing }}>
                 <Image source={{ uri: imageUri(imageParaName(it.text)) }}
-                  style={{ width: '100%', height: 240, borderRadius: 8 }}
+                  style={{ width: '100%', height: 240, borderRadius: 12, backgroundColor: theme.bg }}
                   resizeMode="contain" />
               </TouchableOpacity>
             ) : (
@@ -864,7 +864,7 @@ export default function ReaderScreen({
             <TouchableOpacity onPress={() => setZoomImage(imageParaName(item))}
               style={{ marginBottom: settings.paraSpacing ?? READER_LAYOUT.defaultParaSpacing }}>
               <Image source={{ uri: imageUri(imageParaName(item)) }}
-                style={{ width: '100%', height: 260, borderRadius: 8 }} resizeMode="contain" />
+                style={{ width: '100%', height: 260, borderRadius: 12, backgroundColor: theme.bg }} resizeMode="contain" />
             </TouchableOpacity>
           ) : (
             <View onLayout={e => registerRowFrame('s' + index, e.nativeEvent.layout)}
@@ -1500,7 +1500,7 @@ const styles = StyleSheet.create({
   chapterTitle: { fontSize: 22, fontWeight: '700', lineHeight: 30 },
   chapterMeta: { fontSize: 12, lineHeight: 17, marginTop: 8 },
   para: { marginBottom: 16, textAlign: 'left', borderRadius: 4 },
-  segRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'flex-start' },
+  segRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'flex-start', width: '100%', paddingRight: 2 },
   aiFab: { position: 'absolute', right: 16, bottom: 96, width: 46, height: 46,
            borderRadius: 23, backgroundColor: 'rgba(31,61,51,0.92)',
            alignItems: 'center', justifyContent: 'center',
@@ -1513,8 +1513,8 @@ const styles = StyleSheet.create({
             paddingHorizontal: 18, flexDirection: 'row', alignItems: 'center',
             borderBottomWidth: 0.5 },
   topBtn: { fontSize: 15, lineHeight: 21 },
-  topTitle: { flex: 1, textAlign: 'center', fontSize: 16, lineHeight: 22, fontWeight: '600', marginHorizontal: 12 },
-  topActions: { flexDirection: 'row', gap: 18 },
+  topTitle: { flex: 1, flexShrink: 1, textAlign: 'center', fontSize: 16, lineHeight: 22, fontWeight: '600', marginHorizontal: 16 },
+  topActions: { flexDirection: 'row', gap: 20, flexShrink: 0, marginLeft: 8 },
   bottomBar: { position: 'absolute', bottom: 0, left: 0, right: 0, paddingHorizontal: 20,
                paddingTop: 14, paddingBottom: 30, borderTopWidth: 0.5 },
   progressRow: { flexDirection: 'row', alignItems: 'center', gap: 14 },

@@ -13,6 +13,7 @@ import {
 import { exportBackup, importBackup, cacheSize, clearCache } from '../core/store';
 import { STYLE_OPTIONS } from '../core/ssml';
 import { COLORS, THEMES, FONT_OPTIONS } from '../theme';
+import Constants from 'expo-constants';
 
 function Card({ title, children }) {
   return (
@@ -67,6 +68,7 @@ export default function SettingsScreen({ settings, onChange, onBack, onDataResto
   const [cacheBytes, setCacheBytes] = useState(null);
   const [ttsCache, setTtsCache] = useState(null);
   const [busy, setBusy] = useState(false);
+  const [section, setSection] = useState('reading'); // 二级菜单：reading/voice/ai/sources/data
   const [feedback, setFeedback] = useState('');
   const feedbackTimer = React.useRef(null);
   const flash = msg => {
@@ -195,7 +197,17 @@ export default function SettingsScreen({ settings, onChange, onBack, onDataResto
         <View style={styles.feedback}><Text style={styles.feedbackText}>✓ {feedback}</Text></View>
       )}
 
-      <Card title="阅读">
+
+      <View style={styles.sectionMenu}>
+        {[['reading','阅读偏好'],['voice','朗读与音色'],['ai','AI 服务'],['sources','书源管理'],['data','数据与备份']].map(([k,label]) => (
+          <TouchableOpacity key={k} onPress={() => setSection(k)}
+            style={[styles.sectionChip, section === k && styles.sectionChipOn]}>
+            <Text style={[styles.sectionChipText, section === k && styles.sectionChipTextOn]}>{label}</Text>
+          </TouchableOpacity>
+        ))}
+      </View>
+      {section === 'reading' && (<>
+      <Card title="阅读偏好">
         <Row label="字号">
           <Chips value={settings.fontSize} onChange={v => set({ fontSize: v })}
             options={[16, 18, 19, 21, 24].map(n => ({ value: n, label: String(n) }))} />
@@ -221,7 +233,9 @@ export default function SettingsScreen({ settings, onChange, onBack, onDataResto
         </Row>
       </Card>
 
-      <Card title="语音配置（多平台）">
+      </>)}
+      {section === 'voice' && (<>
+      <Card title="朗读与音色（多平台语音）">
         <Row label="语速">
           <Chips value={migrated.ttsSpeed} onChange={v => set({ ttsSpeed: v })}
             options={[0.8, 1.0, 1.25, 1.5, 2.0, 2.5].map(n => ({ value: n, label: n + 'x' }))} />
@@ -435,6 +449,8 @@ export default function SettingsScreen({ settings, onChange, onBack, onDataResto
           : '系统语音免费离线可用；iOS 后台播放受系统限制，锁屏听书请添加并切换云端语音配置。'}
       </Text>
 
+      </>)}
+      {section === 'ai' && (<>
       <Card title="AI 服务（助手）">
         <View style={styles.inputWrap}>
           <Text style={styles.inputLabel}>API 地址（OpenAI 兼容，如 https://api.deepseek.com/v1）</Text>
@@ -464,7 +480,9 @@ export default function SettingsScreen({ settings, onChange, onBack, onDataResto
         AI 助手会把当前章节原文节选与你的问题发送给你配置的 AI 服务商。未配置时不会生成任何回答。
       </Text>
 
-      <Card title="书源中心">
+      </>)}
+      {section === 'sources' && (<>
+      <Card title="书源管理">
         <TouchableOpacity onPress={onOpenSources} style={{ paddingVertical: 6 }}>
           <Text style={{ fontSize: 16, lineHeight: 22, color: COLORS.accent, fontWeight: '600' }}>
             打开书源中心（检测 / 添加 / 排序 / 导入导出）›
@@ -476,7 +494,9 @@ export default function SettingsScreen({ settings, onChange, onBack, onDataResto
         （OPDS / REST API / 网页导入），增删改无需重新编译。
       </Text>
 
-      <Card title="数据">
+      </>)}
+      {section === 'data' && (<>
+      <Card title="数据与备份">
         <Row label="备份导出（含书籍正文）">
           <TouchableOpacity onPress={doExport} disabled={busy}>
             <Text style={styles.actionBtn}>{busy ? '处理中…' : '导出'}</Text>
@@ -518,10 +538,11 @@ export default function SettingsScreen({ settings, onChange, onBack, onDataResto
 
       <Card title="关于">
         <Row label="知阅 AI" last>
-          <Text style={styles.version}>v0.3.5</Text>
+          <Text style={styles.version}>v{Constants.expoConfig?.version || ''}</Text>
         </Row>
       </Card>
       <Text style={styles.hint}>个人本地 AI 阅读器：书架、发现、沉浸阅读、AI 朗读与助手。</Text>
+      </>)}
     </ScrollView>
   );
 }
@@ -562,6 +583,11 @@ const styles = StyleSheet.create({
   privacyText: { fontSize: 14, lineHeight: 22, color: COLORS.ink },
   actionBtn: { fontSize: 15, lineHeight: 21, color: COLORS.accent, fontWeight: '600' },
   version: { fontSize: 15, lineHeight: 21, color: COLORS.sub },
+  sectionMenu: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, paddingHorizontal: 20, marginTop: 18 },
+  sectionChip: { borderWidth: 1, borderColor: COLORS.line, borderRadius: 18, paddingHorizontal: 15, paddingVertical: 9, backgroundColor: '#FFFDF7' },
+  sectionChipOn: { backgroundColor: COLORS.accent, borderColor: COLORS.accent },
+  sectionChipText: { fontSize: 14, lineHeight: 20, color: COLORS.sub },
+  sectionChipTextOn: { color: '#fff', fontWeight: '700' },
   feedback: { marginHorizontal: 20, marginTop: 14, backgroundColor: COLORS.accentSoft,
               borderRadius: 10, paddingHorizontal: 14, paddingVertical: 10 },
   feedbackText: { color: COLORS.accent, fontSize: 14, lineHeight: 20, fontWeight: '600' },

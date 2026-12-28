@@ -27,17 +27,6 @@ export default function ContinueScreen({ settings, onOpen, onListen, onGoShelf, 
     <ScrollView style={styles.root} contentContainerStyle={{ paddingBottom: 120 }}>
       <Text style={styles.title}>阅读</Text>
 
-      <View style={styles.goalCard}>
-        <View style={{ flex: 1 }}>
-          <Text style={styles.goalTitle}>今日阅读 {formatDuration(todaySec)}</Text>
-          <Text style={styles.goalSub}>
-            每日目标 {settings.dailyGoalMin || 30} 分钟 · {goalRatio >= 1 ? '已达成 🎉' : '已完成 ' + Math.round(goalRatio * 100) + '%'}
-          </Text>
-        </View>
-        <View style={styles.goalTrack}>
-          <View style={[styles.goalFill, { width: Math.round(goalRatio * 100) + '%' }]} />
-        </View>
-      </View>
 
       {current ? (
         <View style={styles.currentCard}>

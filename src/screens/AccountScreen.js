@@ -43,7 +43,7 @@ export default function AccountScreen({ onBack, onSynced }) {
         flash('✓ 已连接同步服务');
       } catch (e) {
         Alert.alert('连接失败', '地址已保存，但连不上服务：' + e.message +
-          '\n请确认同步服务已部署（部署说明见项目 sync-worker/README.md）。');
+          '\n请确认同步服务已部署（高级/自建服务）。');
       }
     }
   };
@@ -128,7 +128,7 @@ export default function AccountScreen({ onBack, onSynced }) {
       <View style={styles.card}>
         <Text style={styles.cardTitle}>同步服务地址{urlDirty ? ' · 未保存' : ''}</Text>
         <Text style={styles.hint}>
-          填你自己部署的 Cloudflare Worker 地址（部署约 5 分钟，说明见项目 sync-worker/README.md）。
+          填你自己部署的同步服务地址（高级/自建服务，部署约 5 分钟）。
           未部署/未登录时 App 完全本地可用，不会假装同步。
         </Text>
         <TextInput style={styles.input} value={urlDraft} onChangeText={setUrlDraft}

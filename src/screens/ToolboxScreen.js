@@ -314,7 +314,7 @@ export default function ToolboxScreen({ settings, onSettingsChange, onBack, sess
 
       {!!settings.featIntel && (
         <Card title="简报中心（播客订阅）">
-          <PodcastCenter podcastNow={podcastNow} podcastProgress={podcastProgress} onPlayEpisode={onPlayEpisode} />
+          <PodcastCenter embedded podcastNow={podcastNow} podcastProgress={podcastProgress} onPlayEpisode={onPlayEpisode} />
         </Card>
       )}
 

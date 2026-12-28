@@ -90,9 +90,56 @@ function podcastAvatarText(name) {
   return s ? s[0] : '播';
 }
 
+/* ---- v0.5.3 听书 Tab 重设计：分段视图 + 去重 + 播客收束 ---- */
+
+const { recentListenBooks, listenShelfBooks } = require('./listen');
+
+/** v0.5.3 新增规范（沿用 LISTEN_UI 基础边距） */
+const LISTEN_V053 = {
+  segmentHeight: 38,        // 分段切换高度
+  segmentRadius: 19,
+  gridColumns: 3,           // 听书书架 3 列网格
+  gridGap: 14,              // 网格列间距
+  gridCoverRadius: 10,
+  subCardSize: 104,         // 订阅源圆角方形卡片
+  subCardRadius: 16,
+  epCoverSize: 48,          // 节目行左侧小封面
+  epCoverRadius: 10,
+  latestLimit: 5,           // 播客首页最新节目条数
+  toastMs: 2000,            // Toast 自动消失
+};
+
+/** 3 列网格封面宽：屏宽 - 两侧边距 - 两道列间距，再均分 */
+function gridCoverWidth(screenWidth) {
+  const w = Number(screenWidth) || 375;
+  return Math.floor((w - LISTEN_UI.pagePadding * 2 -
+    LISTEN_V053.gridGap * (LISTEN_V053.gridColumns - 1)) / LISTEN_V053.gridColumns);
+}
+
+/**
+ * 继续收听主卡选书：正在朗读的书优先，其次最近收听第一本。
+ * 返回书架列表中的最新元数据（进度实时落盘），无则 null。
+ */
+function continueListenBook(books, nowBookId) {
+  const list = books || [];
+  if (nowBookId) {
+    const hit = list.find(b => b && b.id === nowBookId);
+    if (hit) return hit;
+  }
+  return recentListenBooks(list, 1)[0] || null;
+}
+
+/**
+ * 听书书架网格：全部本机书（最近听的在前），排除主卡那本避免首屏重复。
+ */
+function shelfGridBooks(books, excludeId) {
+  return listenShelfBooks(books).filter(b => b.id !== excludeId);
+}
+
 module.exports = {
-  LISTEN_UI, CHARS_PER_SECOND,
+  LISTEN_UI, LISTEN_V053, CHARS_PER_SECOND,
   formatListenDuration, estimateListenTimes,
   shelfProgressText, nowProgressText,
   listenCenterBottomPadding, podcastAvatarText,
+  gridCoverWidth, continueListenBook, shelfGridBooks,
 };

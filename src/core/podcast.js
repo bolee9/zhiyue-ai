@@ -102,7 +102,79 @@ function formatTime(sec) {
   return (h ? h + ':' : '') + mm + ':' + String(s).padStart(2, '0');
 }
 
+/* ---- v0.5.3 播客视图收束：最新合并 / 搜索筛选 / 行文案 ---- */
+
+/** 节目日期 -> 时间戳（无法解析为 0，排序沉底） */
+function episodeTime(ep) {
+  const t = Date.parse((ep && ep.date) || '');
+  return Number.isNaN(t) ? 0 : t;
+}
+
+/**
+ * 跨订阅合并最新节目：episodesBySub {subId: eps}，每条附 sub 引用，
+ * 按发布日期倒序取 limit 条（首页只展示最新 5 期，不平铺全部）。
+ */
+function latestEpisodes(episodesBySub, subs, limit) {
+  const byId = {};
+  (subs || []).forEach(s => { byId[s.id] = s; });
+  const all = [];
+  Object.keys(episodesBySub || {}).forEach(id => {
+    const sub = byId[id];
+    if (!sub) return;
+    (episodesBySub[id] || []).forEach(ep => all.push({ ep, sub }));
+  });
+  all.sort((a, b) => episodeTime(b.ep) - episodeTime(a.ep));
+  return limit > 0 ? all.slice(0, limit) : all;
+}
+
+/** 已播判定：听完或已开始听（进度 >5 秒） */
+function episodePlayed(progress, episodeId) {
+  const p = (progress || {})[episodeId];
+  return !!(p && (p.done || p.posSec > 5));
+}
+
+/**
+ * 节目搜索 + 已播/未播筛选。
+ * filter: 'all' | 'played' | 'unplayed'；query 匹配标题（不分大小写）。
+ */
+function filterEpisodes(episodes, progress, opts) {
+  const o = opts || {};
+  const q = String(o.query || '').trim().toLowerCase();
+  const filter = o.filter || 'all';
+  return (episodes || []).filter(ep => {
+    if (q && String(ep.title || '').toLowerCase().indexOf(q) < 0) return false;
+    if (filter === 'played') return episodePlayed(progress, ep.id);
+    if (filter === 'unplayed') return !episodePlayed(progress, ep.id);
+    return true;
+  });
+}
+
+/** 节目日期短格式：同年 M月D日，跨年 YYYY年M月D日，无日期为空 */
+function formatEpisodeDate(dateStr, now) {
+  const t = Date.parse(dateStr || '');
+  if (Number.isNaN(t)) return '';
+  const d = new Date(t);
+  const y = (now ? new Date(now) : new Date()).getFullYear();
+  const md = (d.getMonth() + 1) + '月' + d.getDate() + '日';
+  return d.getFullYear() === y ? md : d.getFullYear() + '年' + md;
+}
+
+/** 节目行灰色副标题：播客名 · 日期 · 时长 · 进度（缺项自动省略） */
+function episodeMetaText(ep, subName, progress, now) {
+  const parts = [];
+  if (subName) parts.push(subName);
+  const date = formatEpisodeDate(ep && ep.date, now);
+  if (date) parts.push(date);
+  if (ep && ep.durationSec) parts.push(formatTime(ep.durationSec));
+  const p = (progress || {})[ep && ep.id];
+  if (p && p.done) parts.push('已听完');
+  else if (p && p.posSec > 5) parts.push('听到 ' + formatTime(p.posSec));
+  return parts.join(' · ');
+}
+
 module.exports = {
   DEFAULT_PODCAST_SUBS, parsePodcastFeed, validFeedUrl,
   addSubscription, removeSubscription, saveProgress, resumePosition, formatTime,
+  episodeTime, latestEpisodes, episodePlayed, filterEpisodes,
+  formatEpisodeDate, episodeMetaText,
 };

@@ -1,83 +1,69 @@
-import React, { useEffect, useState, useCallback, useRef } from 'react';
+import React, { useEffect, useState, useCallback } from 'react';
 import {
-  View, Text, TouchableOpacity, StyleSheet, ScrollView, Switch, LayoutAnimation,
+  View, Text, TouchableOpacity, StyleSheet, ScrollView, Switch, RefreshControl,
+  useWindowDimensions, LayoutAnimation,
 } from 'react-native';
 import { listBooks } from '../core/store';
+import { listenProgressRatio } from '../core/listen';
 import {
-  listenProgressText, listenProgressRatio, recentListenBooks, listenShelfBooks,
-} from '../core/listen';
-import {
-  LISTEN_UI, shelfProgressText, nowProgressText, listenCenterBottomPadding,
+  LISTEN_UI, LISTEN_V053, nowProgressText, listenCenterBottomPadding,
+  gridCoverWidth, continueListenBook, shelfGridBooks,
 } from '../core/listenCenter';
-import { formatTime } from '../core/podcast';
 import BookCover from '../components/BookCover';
-import Accordion from '../components/Accordion';
 import PlayerIcon from '../components/PlayerIcon';
 import PodcastCenter from './PodcastCenter';
 import { COLORS } from '../theme';
 
 /**
- * 听书中心（v0.4.9 整体升级，已确认方案）：
- * 米白背景 + 深绿强调，四区权重递减——
- * ①正在播放（浅绿卡片，展示内容+进入全屏播放器；与跨页快速控制的
- *   迷你播放器分工明确，不重复堆叠）
- * ②最近收听（横向滑动）③听书书架（默认折叠）④播客订阅（独立分区）。
- * 听书进度与阅读进度独立保存；同步开关默认关。
- * 滚动区底部留白随迷你播放器显隐动态调整，Tab 栏/迷你条在布局流内不遮挡。
+ * 听书 Tab（v0.5.3 重设计）：
+ * 顶部 Segmented Control「听书 | 播客」彻底分开，米白 + 深绿极简。
+ * - 听书视图去重：只留 1 张继续收听主卡（封面/书名/当前章/细进度条/
+ *   实心深绿播放钮）+ 下方听书书架 3 列封面网格（书名 + 已听%），
+ *   主卡的书不在网格重复出现；删说明文案与最近收听/折叠双重分组。
+ * - 「同步阅读进度」低频开关移出首屏，收进右上角「...」菜单
+ *   （设置页亦有同一开关）。
+ * - 播客视图见 PodcastCenter（订阅卡片/最新5期/详情页/下拉刷新/Toast）；
+ *   进入播客详情页时隐藏本页标题与分段条，详情独立成页。
+ * 听书进度与阅读进度独立保存；迷你播放器分工与关闭逻辑不变，
+ * 底部留白随迷你条显隐动态调整。
  */
 export default function ListenScreen({
   settings, onSettingsChange, refreshKey,
   listenSession, listenPosition, playing,
   podcastNow, podcastProgress, onPlayEpisode,
-  onListenBook, onOpenPlayer, onTogglePlay, onOpenPodcastPlayer, onTogglePodcast,
+  onListenBook, onOpenPlayer, onTogglePlay,
   onGoShelf, miniPlayerVisible,
 }) {
   const [books, setBooks] = useState([]);
-  const [shelfOpen, setShelfOpen] = useState(false);
-  const scrollRef = useRef(null);
-  const shelfYRef = useRef(0);
+  const [view, setView] = useState('listen'); // listen | podcast
+  const [podcastDetail, setPodcastDetail] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const { width: screenWidth } = useWindowDimensions();
   const refresh = useCallback(async () => setBooks(await listBooks()), []);
   useEffect(() => { refresh(); }, [refresh, refreshKey]);
 
   const syncOn = !!settings.syncReadListenProgress;
   const speed = settings.ttsSpeed || 1;
-  const recent = recentListenBooks(books, 10);
-  const shelf = listenShelfBooks(books);
   const nowBook = listenSession?.book || null;
   const nowChapter = listenSession?.content?.chapters?.[listenPosition?.chapter]?.title || '';
-  // 正在播放的书若不在书架列表最新元数据里，用列表中的同书算进度（听书进度实时落盘）
-  const nowBookMeta = nowBook ? (books.find(b => b.id === nowBook.id) || nowBook) : null;
+  const mainBook = continueListenBook(books, nowBook && nowBook.id);
+  const grid = shelfGridBooks(books, mainBook && mainBook.id);
+  const coverW = gridCoverWidth(screenWidth);
+  const coverH = Math.round(coverW * 4 / 3);
+  const bottomPad = listenCenterBottomPadding(!!miniPlayerVisible);
 
-  const openShelfAndScroll = () => {
+  const switchView = v => {
+    if (v === view) return;
     LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
-    setShelfOpen(true);
-    setTimeout(() => scrollRef.current?.scrollTo({ y: Math.max(0, shelfYRef.current - 12), animated: true }), 60);
+    setMenuOpen(false);
+    setView(v);
   };
 
-  const sectionHeader = (title, rightLabel, onRight) => (
-    <View style={styles.headerRow}>
-      <Text style={styles.sectionTitle}>{title}</Text>
-      {!!rightLabel && (
-        <TouchableOpacity style={styles.headerBtn} onPress={onRight} activeOpacity={0.75}
-          hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
-          <Text style={styles.headerBtnText}>{rightLabel}</Text>
-        </TouchableOpacity>
-      )}
-    </View>
-  );
-
-  const playCircle = (size, isPlaying, onPress) => (
-    <TouchableOpacity
-      style={[styles.playCircle, { width: size, height: size, borderRadius: size / 2 },
-        isPlaying && styles.playCircleOn]}
-      activeOpacity={0.85}
-      hitSlop={size < LISTEN_UI.hitMin
-        ? { top: 6, bottom: 6, left: 6, right: 6 } : undefined}
-      onPress={e => { e.stopPropagation(); onPress(); }}>
-      <PlayerIcon name={isPlaying ? 'pause' : 'play'}
-        size={Math.round(size * 0.42)} color={isPlaying ? '#fff' : COLORS.accent} />
-    </TouchableOpacity>
-  );
+  const onPullRefresh = async () => {
+    setRefreshing(true);
+    try { await refresh(); } finally { setRefreshing(false); }
+  };
 
   const progressTrack = ratio => (
     <View style={styles.track}>
@@ -85,187 +71,191 @@ export default function ListenScreen({
     </View>
   );
 
-  // ① 正在播放 / 继续收听入口
-  const renderNow = () => {
-    if (podcastNow) {
-      const ratio = podcastNow.durSec > 0 ? podcastNow.posSec / podcastNow.durSec : 0;
+  /** 继续收听主卡：正在朗读 / 已暂停 / 最近一本，三态同一张卡 */
+  const renderMainCard = () => {
+    if (!mainBook) {
       return (
-        <TouchableOpacity style={styles.nowCard} activeOpacity={0.9} onPress={onOpenPodcastPlayer}>
-          <View style={styles.nowPodCover}>
-            <PlayerIcon name="voice" size={30} color={COLORS.accent} />
-          </View>
-          <View style={styles.nowMeta}>
-            <Text style={styles.nowStatus}>{podcastNow.playing ? '正在播放 · 播客' : '已暂停 · 播客'}</Text>
-            <Text style={styles.nowTitle} numberOfLines={2}>{podcastNow.ep.title}</Text>
-            <Text style={styles.nowSub} numberOfLines={1}>{podcastNow.subName}</Text>
-            {progressTrack(ratio)}
-            <Text style={styles.nowTime}>
-              {formatTime(podcastNow.posSec)} / {formatTime(podcastNow.durSec)}
-            </Text>
-          </View>
-          {playCircle(LISTEN_UI.nowPlayBtn, podcastNow.playing,
-            () => onTogglePodcast && onTogglePodcast())}
+        <TouchableOpacity style={styles.emptyCard} activeOpacity={0.85} onPress={onGoShelf}>
+          <Text style={styles.emptyText}>暂无正在播放，去书架选一本开始听 ›</Text>
         </TouchableOpacity>
       );
     }
-    if (nowBook) {
-      return (
-        <TouchableOpacity style={styles.nowCard} activeOpacity={0.9} onPress={onOpenPlayer}>
-          <BookCover book={nowBookMeta} dims={LISTEN_UI.nowCover} showProgress={false} />
-          <View style={styles.nowMeta}>
-            <Text style={styles.nowStatus}>{playing ? '正在朗读' : '已暂停'}</Text>
-            <Text style={styles.nowTitle} numberOfLines={1}>{nowBook.title}</Text>
-            <Text style={styles.nowSub} numberOfLines={1}>{nowChapter || '—'}</Text>
-            {progressTrack(listenProgressRatio(nowBookMeta))}
-            <Text style={styles.nowTime}>{nowProgressText(nowBookMeta, speed)}</Text>
-          </View>
-          {playCircle(LISTEN_UI.nowPlayBtn, playing, onTogglePlay)}
-        </TouchableOpacity>
-      );
-    }
-    const cont = recent[0];
-    if (cont) {
-      return (
-        <TouchableOpacity style={styles.continueRow} activeOpacity={0.85}
-          onPress={() => onListenBook(cont)}>
-          <BookCover book={cont} dims={LISTEN_UI.shelfCover} showProgress={false} />
-          <View style={styles.rowMeta}>
-            <Text style={styles.continueLabel}>继续收听</Text>
-            <Text style={styles.rowTitle} numberOfLines={1}>{cont.title}</Text>
-            <Text style={styles.rowSub} numberOfLines={1}>{listenProgressText(cont)}</Text>
-          </View>
-          {playCircle(LISTEN_UI.shelfPlayBtn, false, () => onListenBook(cont))}
-        </TouchableOpacity>
-      );
-    }
+    const isNow = nowBook && nowBook.id === mainBook.id;
+    const status = isNow ? (playing ? '正在朗读' : '已暂停') : '继续收听';
+    const sub = isNow && nowChapter
+      ? nowChapter
+      : nowProgressText(mainBook, speed);
     return (
-      <TouchableOpacity style={styles.emptyCard} activeOpacity={0.85} onPress={onGoShelf}>
-        <Text style={styles.emptyText}>暂无正在播放，去书架选一本开始听 ›</Text>
+      <TouchableOpacity style={styles.nowCard} activeOpacity={0.9}
+        onPress={() => (isNow ? onOpenPlayer() : onListenBook(mainBook))}>
+        <BookCover book={mainBook} size="small" dims={LISTEN_UI.nowCover} showProgress={false} />
+        <View style={styles.nowMeta}>
+          <Text style={styles.nowStatus}>{status}</Text>
+          <Text style={styles.nowTitle} numberOfLines={1}>{mainBook.title}</Text>
+          <Text style={styles.nowSub} numberOfLines={1}>{sub}</Text>
+          {progressTrack(listenProgressRatio(mainBook))}
+          <Text style={styles.nowTime}>{nowProgressText(mainBook, speed)}</Text>
+        </View>
+        <TouchableOpacity style={styles.mainPlayBtn} activeOpacity={0.85}
+          onPress={e => {
+            e.stopPropagation();
+            if (isNow) onTogglePlay(); else onListenBook(mainBook);
+          }}>
+          <PlayerIcon name={isNow && playing ? 'pause' : 'play'} size={24} color="#fff" />
+        </TouchableOpacity>
       </TouchableOpacity>
     );
   };
 
-  const shelfRow = (book, isLast) => {
+  const gridItem = book => {
     const isNow = nowBook && nowBook.id === book.id;
-    const playingThis = isNow && playing;
     return (
-      <TouchableOpacity key={book.id}
-        style={[styles.shelfRow, !isLast && styles.shelfRowDivider]}
-        activeOpacity={0.75}
+      <TouchableOpacity key={book.id} style={[styles.gridItem, { width: coverW }]}
+        activeOpacity={0.85}
         onPress={() => (isNow ? onOpenPlayer() : onListenBook(book))}>
-        <BookCover book={book} dims={LISTEN_UI.shelfCover} showProgress={false} />
-        <View style={styles.rowMeta}>
-          <Text style={styles.rowTitle} numberOfLines={1}>{book.title}</Text>
-          <Text style={styles.rowSub} numberOfLines={1}>
-            {(book.author || '佚名') + ' · ' + shelfProgressText(book, speed)}
-          </Text>
-          {progressTrack(listenProgressRatio(book))}
-        </View>
-        {playCircle(LISTEN_UI.shelfPlayBtn, playingThis,
-          () => (isNow ? onTogglePlay() : onListenBook(book)))}
+        <BookCover book={book} size="small" showProgress={false}
+          dims={{ width: coverW, height: coverH, radius: LISTEN_V053.gridCoverRadius }} />
+        <Text style={styles.gridTitle} numberOfLines={2}>{book.title}</Text>
+        <Text style={styles.gridPct}>
+          {isNow && playing ? '正在朗读'
+            : '已听 ' + Math.round(listenProgressRatio(book) * 100) + '%'}
+        </Text>
       </TouchableOpacity>
     );
   };
+
+  const hideChrome = view === 'podcast' && podcastDetail;
 
   return (
-    <ScrollView ref={scrollRef} style={styles.root}
-      contentContainerStyle={[styles.content,
-        { paddingBottom: listenCenterBottomPadding(!!miniPlayerVisible) }]}>
-      <Text style={styles.title}>听书</Text>
-      <Text style={styles.subtitle}>语音播报独立一块，听书进度与阅读进度分开保存</Text>
+    <View style={styles.root}>
+      {!hideChrome && (
+        <View style={styles.chrome}>
+          <View style={styles.titleRow}>
+            <Text style={styles.title}>听书</Text>
+            <TouchableOpacity style={styles.moreBtn} activeOpacity={0.7}
+              onPress={() => setMenuOpen(v => !v)}
+              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+              <PlayerIcon name="more" size={24} color={COLORS.ink} />
+            </TouchableOpacity>
+          </View>
 
-      {/* ① 正在播放 */}
-      <View style={styles.section}>{renderNow()}</View>
-
-      {/* 同步开关（紧凑行，不抢四区权重） */}
-      <View style={styles.syncRow}>
-        <View style={{ flex: 1 }}>
-          <Text style={styles.syncTitle}>同步阅读进度</Text>
-          <Text style={styles.syncSub}>
-            {syncOn ? '已开启：听书与阅读互相跟随' : '已关闭：听书、阅读各记各的'}
-          </Text>
-        </View>
-        <Switch value={syncOn}
-          onValueChange={v => onSettingsChange({ ...settings, syncReadListenProgress: v })}
-          trackColor={{ true: COLORS.accent, false: COLORS.line }} />
-      </View>
-
-      {/* ② 最近收听：横向滑动 */}
-      {recent.length > 0 && (
-        <View style={styles.section}>
-          {sectionHeader('最近收听', '全部', openShelfAndScroll)}
-          <ScrollView horizontal showsHorizontalScrollIndicator={false}
-            contentContainerStyle={styles.recentStrip}>
-            {recent.map(book => {
-              const isNow = nowBook && nowBook.id === book.id;
-              return (
-                <TouchableOpacity key={book.id} style={styles.recentCard} activeOpacity={0.85}
-                  onPress={() => (isNow ? onOpenPlayer() : onListenBook(book))}>
-                  <BookCover book={book} dims={LISTEN_UI.recentCover} showProgress={false} />
-                  <Text style={styles.recentTitle} numberOfLines={2}>{book.title}</Text>
-                  <Text style={styles.recentPct}>
-                    {isNow && playing ? '正在朗读' :
-                      '已听 ' + Math.round(listenProgressRatio(book) * 100) + '%'}
+          {menuOpen && (
+            <View style={styles.menuCard}>
+              <View style={styles.menuRow}>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.menuTitle}>同步阅读进度</Text>
+                  <Text style={styles.menuSub}>
+                    {syncOn ? '听书与阅读互相跟随' : '听书、阅读各记各的'}
                   </Text>
-                </TouchableOpacity>
-              );
-            })}
-          </ScrollView>
+                </View>
+                <Switch value={syncOn}
+                  onValueChange={v =>
+                    onSettingsChange({ ...settings, syncReadListenProgress: v })}
+                  trackColor={{ true: COLORS.accent, false: COLORS.line }} />
+              </View>
+            </View>
+          )}
+
+          {/* Segmented Control：听书 | 播客 */}
+          <View style={styles.segment}>
+            {[['listen', '听书'], ['podcast', '播客']].map(([k, label]) => (
+              <TouchableOpacity key={k} activeOpacity={0.85} onPress={() => switchView(k)}
+                style={[styles.segmentItem, view === k && styles.segmentItemOn]}>
+                <Text style={[styles.segmentText, view === k && styles.segmentTextOn]}>
+                  {label}
+                </Text>
+              </TouchableOpacity>
+            ))}
+          </View>
         </View>
       )}
 
-      {/* ③ 听书书架：默认折叠 */}
-      <View style={styles.section}
-        onLayout={e => { shelfYRef.current = e.nativeEvent.layout.y; }}>
-        {shelf.length === 0 ? (
-          <>
-            {sectionHeader('听书书架')}
-            <TouchableOpacity style={styles.emptyCard} activeOpacity={0.85} onPress={onGoShelf}>
+      {view === 'listen' ? (
+        <ScrollView style={styles.flex} showsVerticalScrollIndicator={false}
+          contentContainerStyle={[styles.content, { paddingBottom: bottomPad }]}
+          refreshControl={
+            <RefreshControl refreshing={refreshing} onRefresh={onPullRefresh}
+              tintColor={COLORS.accent} colors={[COLORS.accent]} />
+          }>
+          {renderMainCard()}
+
+          {grid.length > 0 && (
+            <View style={styles.shelfSection}>
+              <View style={styles.headerRow}>
+                <Text style={styles.sectionTitle}>听书书架</Text>
+                <Text style={styles.countText}>{grid.length} 本</Text>
+              </View>
+              <View style={styles.grid}>{grid.map(gridItem)}</View>
+            </View>
+          )}
+          {grid.length === 0 && !mainBook && (
+            <TouchableOpacity style={[styles.emptyCard, styles.shelfSection]}
+              activeOpacity={0.85} onPress={onGoShelf}>
               <Text style={styles.emptyText}>书架还没有书，点这里去书架导入或下载 ›</Text>
             </TouchableOpacity>
-          </>
-        ) : (
-          <Accordion title="听书书架" icon="list" count={shelf.length} flat
-            open={shelfOpen} onToggle={setShelfOpen} style={{ marginTop: 0 }}>
-            {shelf.map((b, i) => shelfRow(b, i === shelf.length - 1))}
-          </Accordion>
-        )}
-      </View>
-
-      {/* ④ 播客订阅：独立分区 */}
-      <View style={[styles.section, styles.podcastSection]}>
-        <PodcastCenter podcastNow={podcastNow} podcastProgress={podcastProgress}
-          onPlayEpisode={onPlayEpisode} />
-      </View>
-    </ScrollView>
+          )}
+        </ScrollView>
+      ) : (
+        <View style={[styles.flex, hideChrome && styles.detailWrap]}>
+          <PodcastCenter podcastNow={podcastNow} podcastProgress={podcastProgress}
+            onPlayEpisode={onPlayEpisode} onDetailChange={setPodcastDetail}
+            bottomPadding={bottomPad} />
+        </View>
+      )}
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: COLORS.paper },
-  content: { paddingHorizontal: LISTEN_UI.pagePadding },
-  title: { fontSize: 28, lineHeight: 38, fontWeight: '800', color: COLORS.ink, marginTop: 56 },
-  subtitle: { fontSize: 13, lineHeight: 19, color: COLORS.sub, marginTop: 4 },
-  section: { marginTop: LISTEN_UI.sectionGap },
-  headerRow: {
+  flex: { flex: 1 },
+  detailWrap: { paddingTop: 48 },
+  chrome: { paddingHorizontal: LISTEN_UI.pagePadding },
+  content: { paddingHorizontal: LISTEN_UI.pagePadding, paddingTop: 18 },
+  titleRow: {
     flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
-    minHeight: LISTEN_UI.hitMin, marginBottom: LISTEN_UI.titleGap - 8,
+    marginTop: 48,
   },
-  sectionTitle: { fontSize: LISTEN_UI.sectionTitleSize, lineHeight: 22, fontWeight: '800', color: COLORS.ink },
-  headerBtn: { minHeight: 32, justifyContent: 'center', paddingHorizontal: 4 },
-  headerBtnText: { fontSize: 14, lineHeight: 20, color: COLORS.accent, fontWeight: '700' },
+  title: { fontSize: 28, lineHeight: 38, fontWeight: '800', color: COLORS.ink },
+  moreBtn: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
 
-  // ① 正在播放：米白/浅绿背景，深绿强调（不大面积深绿实心）
+  // 右上角菜单（同步开关收纳处）
+  menuCard: {
+    alignSelf: 'flex-end', minWidth: 260, backgroundColor: COLORS.card,
+    borderRadius: 16, borderWidth: 0.5, borderColor: COLORS.line,
+    shadowColor: '#3A3226', shadowOpacity: 0.14, shadowRadius: 10,
+    shadowOffset: { width: 0, height: 4 }, elevation: 4, marginBottom: 10,
+  },
+  menuRow: {
+    flexDirection: 'row', alignItems: 'center',
+    paddingHorizontal: 16, paddingVertical: 12,
+  },
+  menuTitle: { fontSize: 14, lineHeight: 20, fontWeight: '700', color: COLORS.ink },
+  menuSub: { fontSize: 12, lineHeight: 17, color: COLORS.sub, marginTop: 2, paddingRight: 10 },
+
+  // Segmented Control
+  segment: {
+    flexDirection: 'row', height: LISTEN_V053.segmentHeight,
+    borderRadius: LISTEN_V053.segmentRadius, backgroundColor: COLORS.accentSoft,
+    padding: 3, marginTop: 14,
+  },
+  segmentItem: {
+    flex: 1, borderRadius: LISTEN_V053.segmentRadius - 3,
+    alignItems: 'center', justifyContent: 'center',
+  },
+  segmentItemOn: {
+    backgroundColor: COLORS.card,
+    shadowColor: '#3A3226', shadowOpacity: 0.12, shadowRadius: 4,
+    shadowOffset: { width: 0, height: 1 }, elevation: 2,
+  },
+  segmentText: { fontSize: 15, lineHeight: 21, color: COLORS.sub, fontWeight: '600' },
+  segmentTextOn: { color: COLORS.accent, fontWeight: '800' },
+
+  // 继续收听主卡：浅绿底、深绿强调、实心播放钮
   nowCard: {
     flexDirection: 'row', alignItems: 'center',
     backgroundColor: COLORS.accentSoft, borderRadius: LISTEN_UI.cardRadius,
     borderWidth: 0.5, borderColor: COLORS.line, padding: 20,
-  },
-  nowPodCover: {
-    width: LISTEN_UI.nowCover.width, height: LISTEN_UI.nowCover.height,
-    borderRadius: LISTEN_UI.nowCover.radius, backgroundColor: COLORS.card,
-    alignItems: 'center', justifyContent: 'center',
-    borderWidth: 0.5, borderColor: COLORS.line,
   },
   nowMeta: { flex: 1, marginLeft: 16, marginRight: 12 },
   nowStatus: { fontSize: 12, lineHeight: 17, fontWeight: '700', color: COLORS.accent },
@@ -275,56 +265,38 @@ const styles = StyleSheet.create({
   },
   nowSub: { fontSize: 13, lineHeight: 19, color: COLORS.sub, marginTop: 3 },
   nowTime: { fontSize: 12, lineHeight: 17, color: COLORS.sub, marginTop: 6 },
-  continueRow: {
-    flexDirection: 'row', alignItems: 'center', backgroundColor: COLORS.card,
-    borderRadius: 16, borderWidth: 0.5, borderColor: COLORS.line, padding: 14,
+  mainPlayBtn: {
+    width: LISTEN_UI.nowPlayBtn, height: LISTEN_UI.nowPlayBtn,
+    borderRadius: LISTEN_UI.nowPlayBtn / 2, backgroundColor: COLORS.accent,
+    alignItems: 'center', justifyContent: 'center',
   },
-  continueLabel: { fontSize: 12, lineHeight: 17, fontWeight: '700', color: COLORS.accent },
   emptyCard: {
     backgroundColor: COLORS.card, borderRadius: 16, borderWidth: 0.5,
     borderColor: COLORS.line, padding: 16, minHeight: LISTEN_UI.hitMin, justifyContent: 'center',
   },
   emptyText: { fontSize: 13, lineHeight: 19, color: COLORS.sub },
-
-  syncRow: {
-    flexDirection: 'row', alignItems: 'center', marginTop: 16,
-    backgroundColor: COLORS.card, borderRadius: 16,
-    borderWidth: 0.5, borderColor: COLORS.line, paddingHorizontal: 16, paddingVertical: 10,
+  track: {
+    height: 3, borderRadius: 2, backgroundColor: COLORS.line,
+    marginTop: 10, overflow: 'hidden',
   },
-  syncTitle: { fontSize: 14, lineHeight: 20, fontWeight: '700', color: COLORS.ink },
-  syncSub: { fontSize: 12, lineHeight: 17, color: COLORS.sub, marginTop: 2, paddingRight: 10 },
+  fill: { height: 3, borderRadius: 2, backgroundColor: COLORS.accent },
 
-  // ② 最近收听
-  recentStrip: { paddingTop: 2, paddingBottom: 4, paddingRight: 4 },
-  recentCard: { width: LISTEN_UI.recentCover.width, marginRight: LISTEN_UI.recentCardGap },
-  recentTitle: {
+  // 听书书架 3 列网格
+  shelfSection: { marginTop: LISTEN_UI.sectionGap },
+  headerRow: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+    minHeight: 36, marginBottom: LISTEN_UI.titleGap - 4,
+  },
+  sectionTitle: { fontSize: LISTEN_UI.sectionTitleSize, lineHeight: 22, fontWeight: '800', color: COLORS.ink },
+  countText: { fontSize: 12, lineHeight: 17, color: COLORS.faint },
+  grid: {
+    flexDirection: 'row', flexWrap: 'wrap',
+    columnGap: LISTEN_V053.gridGap, rowGap: 20,
+  },
+  gridItem: {},
+  gridTitle: {
     fontSize: 13, lineHeight: 18, fontWeight: '600', color: COLORS.ink,
     marginTop: 8, minHeight: 36,
   },
-  recentPct: { fontSize: 12, lineHeight: 17, color: COLORS.accent, fontWeight: '600', marginTop: 2 },
-
-  // ③ 听书书架行
-  shelfRow: {
-    flexDirection: 'row', alignItems: 'center',
-    height: LISTEN_UI.shelfRowHeight, paddingVertical: 7,
-  },
-  shelfRowDivider: { borderBottomWidth: 0.5, borderBottomColor: COLORS.line },
-  rowMeta: { flex: 1, marginLeft: 12, marginRight: 10 },
-  rowTitle: { fontSize: 15, lineHeight: 21, fontWeight: '600', color: COLORS.ink },
-  rowSub: { fontSize: 12, lineHeight: 17, color: COLORS.sub, marginTop: 3 },
-  track: {
-    height: 4, borderRadius: 2, backgroundColor: COLORS.line,
-    marginTop: 8, overflow: 'hidden',
-  },
-  fill: { height: 4, borderRadius: 2, backgroundColor: COLORS.accent },
-  playCircle: {
-    borderWidth: 1.5, borderColor: COLORS.accent, backgroundColor: COLORS.card,
-    alignItems: 'center', justifyContent: 'center',
-  },
-  playCircleOn: { backgroundColor: COLORS.accent },
-
-  // ④ 播客独立分区：大间距 + 顶部分隔线与听书区区分
-  podcastSection: {
-    borderTopWidth: 0.5, borderTopColor: COLORS.line, paddingTop: 8,
-  },
+  gridPct: { fontSize: 12, lineHeight: 17, color: COLORS.accent, fontWeight: '600', marginTop: 2 },
 });

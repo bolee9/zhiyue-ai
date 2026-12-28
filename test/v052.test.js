@@ -37,7 +37,8 @@ ok(feed.coverUrl === 'https://x.com/c.jpg' && feed.episodes.length === 1, 'podca
 
 // app.json config
 const app = JSON.parse(fs.readFileSync(__dirname + '/../app.json', 'utf8')).expo;
-ok(app.version === '0.5.2', 'version');
+ok(/^\d+\.\d+\.\d+$/.test(app.version) &&
+   app.version === require('../package.json').version, 'version 与 package.json 一致');
 ok(!!app.ios.infoPlist.NSMicrophoneUsageDescription, 'mic permission');
 ok(app.ios.infoPlist.CFBundleDevelopmentRegion === 'zh-Hans', 'region');
 ok(app.ios.infoPlist.UISupportedInterfaceOrientations.length === 1, 'iphone portrait only');

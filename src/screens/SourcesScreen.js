@@ -9,6 +9,7 @@ import {
   buildSourceList, addCustomSource, removeCustomSource, setSourceEnabled,
   recordSourceStatus, sourceTestUrl, updateCustomSource, duplicateCustomSource,
   moveSource, sourceHealth, exportSourceConfig, importSourceConfig, maskSourceUrl,
+  classifySourceError, parseSourceManifest,
   restSearchUrl,
 } from '../core/sources';
 import { COLORS } from '../theme';
@@ -36,6 +37,7 @@ export default function SourcesScreen({ settings, onSettingsChange, onBack }) {
   const [autoTesting, setAutoTesting] = useState(false);
   const [autoBusy, setAutoBusy] = useState('');
   const [autoMsg, setAutoMsg] = useState('');
+  const [manifestUrl, setManifestUrl] = useState(settings.sourceManifestUrl || '');
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
   const sources = buildSourceList(settings);
@@ -52,14 +54,25 @@ export default function SourcesScreen({ settings, onSettingsChange, onBack }) {
     if (!target) return cur;
     const t0 = Date.now();
     try {
-      const res = await fetch(target, { headers });
+      const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      const timer = ctrl ? setTimeout(() => ctrl.abort(), 8000) : null;
+      const res = await fetch(target, { headers, signal: ctrl ? ctrl.signal : undefined });
+      if (timer) clearTimeout(timer);
       const ms = Date.now() - t0;
-      const msg = 'HTTP ' + res.status +
-        (res.status === 429 ? '（配额用完）' : res.status === 401 ? '（需要登录/授权）' :
-         res.status === 403 ? '（被拦截）' : '');
-      return recordSourceStatus(cur, src.key, res.ok, ms, msg);
+      if (!res.ok) {
+        return recordSourceStatus(cur, src.key, false, ms,
+          classifySourceError(res.status, '').label + '（HTTP ' + res.status + '）');
+      }
+      if ((raw?.kind || 'opds') === 'opds') {
+        const text = await res.text().catch(() => '');
+        if (!/<feed|<entry|<opds/i.test(text.slice(0, 2000))) {
+          return recordSourceStatus(cur, src.key, false, ms, '解析异常：不是有效的 OPDS 目录');
+        }
+      }
+      return recordSourceStatus(cur, src.key, true, ms, 'HTTP ' + res.status);
     } catch (e) {
-      return recordSourceStatus(cur, src.key, false, Date.now() - t0, e.message);
+      const msg = /abort/i.test(e.message) ? '超时（8 秒无响应）' : e.message;
+      return recordSourceStatus(cur, src.key, false, Date.now() - t0, msg);
     }
   };
 
@@ -144,16 +157,19 @@ export default function SourcesScreen({ settings, onSettingsChange, onBack }) {
     setAutoBusy('update');
     try {
       let updates = BUILTIN_SOURCE_UPDATES;
+      const manifest = (settingsRef.current.sourceManifestUrl || '').trim() || SOURCE_UPDATE_URL;
       try {
-        const res = await fetch(SOURCE_UPDATE_URL);
+        const res = await fetch(manifest);
         if (res.ok) {
-          const data = await res.json();
-          if (Array.isArray(data.sources) && data.sources.length) updates = data.sources;
+          const parsed = parseSourceManifest(await res.text());
+          if (parsed.length) updates = parsed;
         }
       } catch (e) { /* 离线用内置合法源清单 */ }
-      const { sources: next, added } = mergeSourceUpdates(settingsRef.current.customSources, updates);
-      apply({ ...settingsRef.current, customSources: next });
-      setAutoMsg(added ? '已导入 ' + added + ' 个合法书源，去发现页搜索吧' : '合法书源已是最新，无新增');
+      const r = mergeSourceUpdates(settingsRef.current.customSources, updates);
+      apply({ ...settingsRef.current, customSources: r.sources });
+      const msg = '新增 ' + r.added + ' · 更新 ' + r.updated + ' · 跳过 ' + r.skipped;
+      setAutoMsg(msg);
+      Alert.alert('书源搜集完成', msg);
     } catch (e) { Alert.alert('书源更新失败', e.message); }
     finally { setAutoBusy(''); }
   };
@@ -169,6 +185,29 @@ export default function SourcesScreen({ settings, onSettingsChange, onBack }) {
     apply(cur);
     setAutoMsg(lines.length ? lines.join('\n') : '还没有书源，先添加或一键导入');
     setAutoBusy('');
+  };
+
+  const removeFailed = () => {
+    const failed = buildSourceList(settingsRef.current)
+      .filter(x => x.status && !x.status.ok);
+    if (!failed.length) { Alert.alert('没有失效源'); return; }
+    Alert.alert('移除失效源', '将移除 ' + failed.length + ' 个失效书源：' +
+      failed.map(x => x.name).join('、') + '，确定吗？', [
+      { text: '移除', style: 'destructive', onPress: () => {
+        let cur = settingsRef.current;
+        for (const f of failed) cur = removeCustomSource(cur, f.key);
+        apply(cur);
+        setAutoMsg('已移除 ' + failed.length + ' 个失效源');
+      } },
+      { text: '取消', style: 'cancel' },
+    ]);
+  };
+  const sortBySpeed = () => {
+    const list = buildSourceList(settingsRef.current);
+    const ms = x => x.status ? (x.status.ok ? x.status.ms || 5000 : 99999) : 5000;
+    apply({ ...settingsRef.current,
+      sourceOrder: [...list].sort((a, b) => ms(a) - ms(b)).map(x => x.key) });
+    setAutoMsg('已按测速排序（快源优先）');
   };
 
   const exportConfig = async () => {
@@ -202,7 +241,9 @@ export default function SourcesScreen({ settings, onSettingsChange, onBack }) {
             trackColor={{ true: COLORS.accent }} />
         </View>
         <Text style={styles.meta}>
-          {item.type} · 搜索/封面 · 可下载：{item.formats} · {item.capability}
+          {item.capability} · 可下载：{item.formats}
+          {item.status?.ms != null ? ' · ' + item.status.ms + 'ms' : ''}
+          {!item.enabled && item.status?.failStreak >= 3 ? ' · 连败自动关闭' : ''}
         </Text>
         <Text style={styles.desc} numberOfLines={2}>{maskSourceUrl(item.desc)}</Text>
         <Text style={[styles.status,
@@ -284,6 +325,24 @@ export default function SourcesScreen({ settings, onSettingsChange, onBack }) {
                 : <Text style={styles.actionText}>检测全部书源失效</Text>}
             </TouchableOpacity>
           </View>
+          <View style={styles.topActions}>
+            <TouchableOpacity style={styles.actionBtn} onPress={sortBySpeed}>
+              <Text style={styles.actionText}>按速度排序</Text>
+            </TouchableOpacity>
+            <TouchableOpacity style={styles.actionBtn} onPress={removeFailed}>
+              <Text style={[styles.actionText, { color: COLORS.danger }]}>一键移除失效源</Text>
+            </TouchableOpacity>
+          </View>
+          <Text style={[styles.autoHint, { marginTop: 12 }]}>自定义远程清单 URL（sources.json / OPML，留空用默认清单）</Text>
+          <TextInput style={styles.input} value={manifestUrl} onChangeText={setManifestUrl}
+            placeholder={SOURCE_UPDATE_URL} placeholderTextColor={COLORS.faint}
+            autoCapitalize="none" autoCorrect={false} />
+          <TouchableOpacity style={styles.actionBtn} onPress={() => {
+            apply({ ...settingsRef.current, sourceManifestUrl: manifestUrl.trim() });
+            setAutoMsg(manifestUrl.trim() ? '清单地址已保存，下次搜集生效' : '已恢复默认清单');
+          }}>
+            <Text style={styles.actionText}>保存清单地址</Text>
+          </TouchableOpacity>
           {!!autoMsg && <Text style={styles.autoMsg}>{autoMsg}</Text>}
           </>)}
         </View>

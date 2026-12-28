@@ -167,4 +167,33 @@ ok(pagesB[restored].items.some(it => it.para === anchor.para &&
 ok(reader.includes('pageCacheRef') && reader.includes('预加载上下章'), '上下章分页预加载');
 ok(reader.includes('nextChapterCard'), '滚动章末下一章卡片');
 ok(reader.includes('g.dx * 0.85'), '横滑跟手');
+// 书源自动搜集升级
+const srcCore = require('../src/core/sources');
+ok(srcCore.normalizeSourceUrl('https://EXAMPLE.com:443/opds/?token=x&b=2&a=1') ===
+   'https://example.com/opds?a=1&b=2', '规范化URL去重键');
+const { mergeSourceUpdates } = require('../src/core/advanced');
+const merged = mergeSourceUpdates(
+  [{ id: 'a', name: '旧名', kind: 'opds', url: 'https://example.com/opds/' }],
+  [{ name: '新名', url: 'https://EXAMPLE.com/opds?token=y' },
+   { name: 'B', url: 'https://b.com/opds' },
+   { name: 'B', url: 'https://b.com/opds/' }]);
+ok(merged.added === 1 && merged.updated === 1 && merged.skipped === 1, '新增/更新/跳过计数');
+ok(srcCore.autoTagSource({ name: 'Gutenberg 中文公版', url: 'https://g.org/search.opds/?query=l.zh', kind: 'opds' })
+  .join(',').includes('中文') , '自动打标语言');
+ok(srcCore.classifySourceError(401, '').kind === 'auth' &&
+   srcCore.classifySourceError(404, '').kind === 'notfound' &&
+   srcCore.classifySourceError(null, 'timeout').kind === 'timeout' &&
+   srcCore.classifySourceError(null, '解析异常').kind === 'parse', '失败原因分类');
+let st = { customSources: [{ id: 's1', name: 'S', url: 'https://s/opds' }] };
+for (let i = 0; i < 3; i++) st = srcCore.recordSourceStatus(st, 's1', false, 100, 'HTTP 404');
+ok(st.sourcesEnabled.s1 === false && st.sourceStatus.s1.failStreak === 3, '连败3次自动关闭');
+st = srcCore.recordSourceStatus(st, 's1', true, 50, 'HTTP 200');
+ok(st.sourceStatus.s1.failStreak === 0, '成功重置连败');
+ok(srcCore.parseSourceManifest('{"sources":[{"name":"A","url":"https://a/opds"}]}').length === 1, 'JSON清单解析');
+ok(srcCore.parseSourceManifest('<opml><outline text="B" xmlUrl="https://b/opds"/></opml>')[0].name === 'B', 'OPML清单解析');
+const sorted = srcCore.sortByPriority(
+  [{ source: 'slow', title: 'x' }, { source: 'fast', title: 'y' }],
+  { customSources: [{ id: 'slow', name: '慢', url: 'https://slow' }, { id: 'fast', name: '快', url: 'https://fast' }],
+    sourceStatus: { slow: { ok: true, ms: 3000 }, fast: { ok: true, ms: 200 } } });
+ok(sorted[0].source === 'fast', '统一搜索优先快源');
 console.log('v054 ok -', n, 'assertions');

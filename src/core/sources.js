@@ -124,7 +124,8 @@ function buildSourceList(settings) {
     key: c.id, name: c.name, kind: c.kind || 'opds',
     type: c.kind === 'rest' ? 'REST API' : c.kind === 'web' ? '网页导入' : 'OPDS 目录',
     formats: c.kind === 'web' ? 'HTML 正文' : 'EPUB/TXT',
-    capability: c.kind === 'web' ? '网页正文导入' : '视源而定',
+    capability: autoTagSource(c).join(' · '),
+    tags: autoTagSource(c),
     desc: c.url, url: c.url, raw: c,
     enabled: enabled[c.id] !== false, status: status[c.id] || null,
   }));
@@ -146,13 +147,87 @@ function moveSource(settings, key, dir) {
   return { ...settings, sourceOrder: keys };
 }
 
-/** 统一搜索结果按书源优先级排序（同源内可下载优先） */
+/** 统一搜索优先快源：测速 ms 升序（未测居中、失效靠后），同速按用户优先级 */
 function sortByPriority(items, settings) {
-  const order = buildSourceList(settings).map(x => x.key);
+  const list = buildSourceList(settings);
+  const order = list.map(x => x.key);
   const rank = k => { const i = order.indexOf(k); return i < 0 ? 999 : i; };
+  const speed = k => {
+    const st = (settings.sourceStatus || {})[k];
+    if (!st) return 5000;
+    return st.ok ? (st.ms || 5000) : 99999;
+  };
   return [...items].sort((a, b) =>
+    speed(a.source) - speed(b.source) ||
     rank(a.source) - rank(b.source) ||
     (availabilityOf(a).kind === 'metadata' ? 1 : 0) - (availabilityOf(b).kind === 'metadata' ? 1 : 0));
+}
+
+/** 规范化 URL 去重键：host 小写、去尾斜杠/默认端口/token 参数、query 排序 */
+function normalizeSourceUrl(url) {
+  let u = String(url || '').trim();
+  u = u.replace(/^(https?:\/\/)([^\/:?#]+)(:\d+)?/i, (m, scheme, host, port) => {
+    const p = port && !((scheme.toLowerCase() === 'https://' && port === ':443') ||
+      (scheme.toLowerCase() === 'http://' && port === ':80')) ? port : '';
+    return scheme.toLowerCase() + host.toLowerCase() + p;
+  });
+  const [base, query] = u.split('?');
+  let out = base.replace(/\/+$/, '');
+  if (query) {
+    const params = query.split('&').filter(p =>
+      p && !/^(token|key|api[_-]?key|secret|password|auth)=/i.test(p)).sort();
+    if (params.length) out += '?' + params.join('&');
+  }
+  return out;
+}
+
+/** 自动打标：语言 / 类型 / 支持搜索 */
+function autoTagSource(src) {
+  const name = (src && src.name) || '';
+  const url = (src && src.url) || '';
+  const kind = (src && src.kind) || 'opds';
+  const tags = [];
+  if (/中文|汉语|l\.zh|zh[-_]|chinese/i.test(name + ' ' + url)) tags.push('中文');
+  else if (/gutenberg|unglue|english/i.test(name + ' ' + url)) tags.push('英文');
+  tags.push(kind === 'rest' ? 'REST API' : kind === 'web' ? '网页导入' : 'OPDS');
+  if (kind === 'rest' || /search|\{query\}|opensearch/i.test(url)) tags.push('支持搜索');
+  else if (kind === 'opds') tags.push('目录浏览');
+  return tags;
+}
+
+/** 失败原因分类：timeout/auth/notfound/parse/network/http */
+function classifySourceError(status, msg) {
+  const m = String(msg || '');
+  if (/timeout|timed out|超时|aborted/i.test(m)) return { kind: 'timeout', label: '超时' };
+  if (status === 401 || status === 403 || /HTTP 40[13]/.test(m)) return { kind: 'auth', label: '需要授权（401/403）' };
+  if (status === 404 || /HTTP 404/.test(m)) return { kind: 'notfound', label: '地址不存在（404）' };
+  if (/parse|解析|不是有效的|invalid/i.test(m)) return { kind: 'parse', label: '解析异常' };
+  if (status) return { kind: 'http', label: 'HTTP ' + status };
+  return { kind: 'network', label: '网络错误' };
+}
+
+/** 解析远程清单：JSON {sources:[]} / 数组 / OPML outline */
+function parseSourceManifest(text) {
+  const t = String(text || '').trim();
+  if (!t) return [];
+  if (t.startsWith('<')) {
+    const out = [];
+    const re = /<outline[^>]*>/gi;
+    let m;
+    while ((m = re.exec(t))) {
+      const tag = m[0];
+      const url = (tag.match(/xmlUrl="([^"]+)"/i) || tag.match(/htmlUrl="([^"]+)"/i) || [])[1];
+      if (!url) continue;
+      const name = (tag.match(/(?:text|title)="([^"]+)"/i) || [])[1] || url;
+      out.push({ name, url, kind: 'opds' });
+    }
+    return out;
+  }
+  const data = JSON.parse(t);
+  const arr = Array.isArray(data) ? data : (data.sources || []);
+  return arr.filter(x => x && x.url).map(x => ({
+    id: x.id, name: x.name || x.url, url: x.url, kind: x.kind || 'opds',
+  }));
 }
 
 /** 失效判定：最近一次检测失败即失效；从未检测为未测试 */
@@ -207,8 +282,16 @@ function setSourceEnabled(settings, key, on) {
 }
 
 function recordSourceStatus(settings, key, ok, ms, msg) {
-  return { ...settings, sourceStatus: { ...(settings.sourceStatus || {}),
-    [key]: { ok, at: Date.now(), ms, msg: msg || '' } } };
+  const prev = (settings.sourceStatus || {})[key] || {};
+  const failStreak = ok ? 0 : (prev.failStreak || 0) + 1;
+  const next = { ...settings, sourceStatus: { ...(settings.sourceStatus || {}),
+    [key]: { ok, at: Date.now(), ms, msg: msg || '', failStreak,
+      errorKind: ok ? '' : classifySourceError(null, msg).kind } } };
+  // 连败 3 次自动关闭（置灰），手动开关可重新开启
+  if (!ok && failStreak >= 3) {
+    next.sourcesEnabled = { ...(settings.sourcesEnabled || {}), [key]: false };
+  }
+  return next;
 }
 
 /** 连接测试用的轻量请求地址（手动源） */
@@ -354,6 +437,7 @@ module.exports = {
   buildSourceList, addCustomSource, removeCustomSource, setSourceEnabled,
   recordSourceStatus, sourceTestUrl, updateCustomSource, duplicateCustomSource,
   moveSource, sortByPriority, sourceHealth, maskSourceUrl,
+  normalizeSourceUrl, autoTagSource, classifySourceError, parseSourceManifest,
   parseRestResults, restSearchUrl, getPath,
   exportSourceConfig, validateSourceConfig, importSourceConfig,
   pushSearchHistory, toggleWishlist,

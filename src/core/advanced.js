@@ -5,6 +5,8 @@
  * 书源更新配置。全部可 node 单测；AI 调用走用户自填配置（core/ai.js）。
  */
 
+const { normalizeSourceUrl, autoTagSource } = require('./sources');
+
 /* ---------------- 生词本（SM-2 简化复习） ---------------- */
 function addVocab(list, entry, now) {
   const word = String(entry.word || '').trim();
@@ -248,18 +250,33 @@ const BUILTIN_SOURCE_UPDATES = [
 const SOURCE_UPDATE_URL =
   'https://raw.githubusercontent.com/bolee9/zhiyue-ai/main/sources-update.json';
 
-/** 合并更新源到现有手动源（按 id/url 去重，不覆盖用户已有） */
+/** 合并更新源：规范化 URL 去重；同源名称/类型变化计更新；其余跳过 */
 function mergeSourceUpdates(existing, updates) {
-  const list = [...(existing || [])];
-  const seen = new Set(list.flatMap(s => [s.id, s.url]));
-  let added = 0;
+  const list = (existing || []).map(s => ({ ...s }));
+  const byKey = new Map(list.map(s => [normalizeSourceUrl(s.url), s]));
+  let added = 0, updated = 0, skipped = 0;
   for (const u of updates || []) {
-    if (!u || !u.url || seen.has(u.id) || seen.has(u.url)) continue;
-    list.push({ id: u.id || ('custom-' + Date.now().toString(36) + added),
-      name: u.name || u.url, kind: u.kind || 'opds', url: u.url });
-    seen.add(u.id); seen.add(u.url); added++;
+    if (!u || !u.url) { skipped++; continue; }
+    const key = normalizeSourceUrl(u.url);
+    const found = byKey.get(key) || list.find(s => u.id && s.id === u.id);
+    if (found) {
+      const name = u.name || found.name;
+      const kind = u.kind || found.kind;
+      if (name !== found.name || kind !== found.kind) {
+        found.name = name; found.kind = kind;
+        found.tags = autoTagSource(found);
+        updated++;
+      } else skipped++;
+      continue;
+    }
+    const item = { id: u.id || ('custom-' + Date.now().toString(36) + added),
+      name: u.name || u.url, kind: u.kind || 'opds', url: u.url };
+    item.tags = autoTagSource(item);
+    list.push(item);
+    byKey.set(key, item);
+    added++;
   }
-  return { sources: list, added };
+  return { sources: list, added, updated, skipped };
 }
 
 module.exports = {

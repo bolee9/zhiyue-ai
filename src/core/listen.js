@@ -109,9 +109,22 @@ function listenShelfBooks(books) {
     });
 }
 
+/**
+ * 迷你播放器显示状态（与播放状态分离管理）：
+ * - × 真关闭只隐藏迷你条，不停音频、不清进度（hidden=true）
+ * - 切底部导航/分类不自动重现（hidden 不随 tab 变化清除）
+ * - 用户主动进阅读/播放器页时清除 hidden 重新显示，恢复原章节进度
+ * - 常驻开关开：忽略 hidden 始终显示（用户自选）
+ */
+function shouldShowMiniPlayer({ hasSession, hidden, alwaysShow, fullscreenOpen }) {
+  if (!hasSession || fullscreenOpen) return false;
+  if (alwaysShow) return true;
+  return !hidden;
+}
+
 module.exports = {
   normPos, samePos, resolveReadStart, resolveListenStart,
   listenProgressPatch, readProgressPatch,
   listenProgressRatio, listenProgressText,
-  recentListenBooks, listenShelfBooks,
+  recentListenBooks, listenShelfBooks, shouldShowMiniPlayer,
 };

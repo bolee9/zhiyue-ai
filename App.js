@@ -26,7 +26,7 @@ import {
   loadSettings, saveSettings, DEFAULT_SETTINGS, loadBookContent, recordReadingSeconds,
   updateBook, loadPodcastProgress, savePodcastProgress, saveProgress, saveListenProgress,
 } from './src/core/store';
-import { resolveReadStart, resolveListenStart, samePos } from './src/core/listen';
+import { resolveReadStart, resolveListenStart, samePos, shouldShowMiniPlayer } from './src/core/listen';
 import { Player } from './src/core/player';
 import { COLORS } from './src/theme';
 
@@ -57,6 +57,8 @@ export default function App() {
   const contentCacheRef = useRef(new Map());
   const [playing, setPlaying] = useState(false);
   const [showPlayer, setShowPlayer] = useState(false);
+  // 迷你播放器显示状态与播放状态分离：×只隐藏，不停音频不清进度
+  const [miniHidden, setMiniHidden] = useState(false);
   // 全局统一播放器：播客状态在 App 层，切 Tab/切页面不中断，与听书互斥
   const [podcastNow, setPodcastNow] = useState(null);
   const [showPodcastPlayer, setShowPodcastPlayer] = useState(false);
@@ -212,6 +214,7 @@ export default function App() {
 
   /** 打开阅读页：从阅读进度起步，不停听书、不动听书位置（同步开关开时对齐听书）。 */
   const openReader = useCallback(async (book, jumpTo) => {
+    setMiniHidden(false); // 主动进阅读页：迷你条重新显示
     if (syncedOnlyAlert(book)) return;
     try {
       const content = await loadContentCached(book);
@@ -407,9 +410,9 @@ export default function App() {
           podcastNow={podcastNow} podcastProgress={podcastProgress}
           onPlayEpisode={playPodcastEpisode}
           onListenBook={book => startListen(book)}
-          onOpenPlayer={() => setShowPlayer(true)}
+          onOpenPlayer={() => { setMiniHidden(false); setShowPlayer(true); }}
           onTogglePlay={togglePlay}
-          onOpenPodcastPlayer={() => setShowPodcastPlayer(true)}
+          onOpenPodcastPlayer={() => { setMiniHidden(false); setShowPodcastPlayer(true); }}
           onGoShelf={() => goTab('shelf')} />
       );
     }
@@ -528,25 +531,29 @@ export default function App() {
         ) : renderTab()}
       </View>
 
-      {!showPlayer && !showPodcastPlayer && (podcastNow || listenSession) && (
+      {shouldShowMiniPlayer({
+        hasSession: !!(podcastNow || listenSession), hidden: miniHidden,
+        alwaysShow: !!settings.miniPlayerAlwaysShow,
+        fullscreenOpen: showPlayer || showPodcastPlayer,
+      }) && (
         podcastNow ? (
           <MiniPlayer
             title={podcastNow.ep.title}
             subtitle={(podcastNow.playing ? '正在播放 · ' : '已暂停 · ') + podcastNow.subName +
               ' · ' + formatTime(podcastNow.posSec) + '/' + formatTime(podcastNow.durSec)}
             playing={podcastNow.playing}
-            onOpen={() => setShowPodcastPlayer(true)}
+            onOpen={() => { setMiniHidden(false); setShowPodcastPlayer(true); }}
             onToggle={() => playPodcastEpisode({ name: podcastNow.subName }, podcastNow.ep, podcastNow.episodes)}
-            onClose={stopPodcast}
+            onClose={() => setMiniHidden(true)} // ×真关闭：只隐藏，音频/进度/后台不受影响
           />
         ) : (
           <MiniPlayer
             book={listenSession.book}
             chapterTitle={listenSession.content.chapters[listenPosition.chapter]?.title || ''}
             playing={playing}
-            onOpen={() => setShowPlayer(true)}
+            onOpen={() => { setMiniHidden(false); setShowPlayer(true); }}
             onToggle={togglePlay}
-            onClose={closeListenSession}
+            onClose={() => setMiniHidden(true)} // ×真关闭：只隐藏，音频/进度/后台不受影响
           />
         )
       )}

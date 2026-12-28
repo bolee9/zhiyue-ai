@@ -236,6 +236,11 @@ export default function SettingsScreen({ settings, onChange, onBack, onDataResto
             onChange={v => set({ syncReadListenProgress: v === 'on' })}
             options={[{ value: 'off', label: '独立保存' }, { value: 'on', label: '互相跟随' }]} />
         </Row>
+        <Row label="迷你播放器常驻显示">
+          <Chips value={migrated.miniPlayerAlwaysShow ? 'on' : 'off'}
+            onChange={v => set({ miniPlayerAlwaysShow: v === 'on' })}
+            options={[{ value: 'off', label: '点×真关闭' }, { value: 'on', label: '常驻显示' }]} />
+        </Row>
         <Row label="段落间停顿" last>
           <Chips value={migrated.ttsParaPauseMs || 0} onChange={v => set({ ttsParaPauseMs: v })}
             options={[{ value: 0, label: '无' }, { value: 300, label: '0.3秒' },

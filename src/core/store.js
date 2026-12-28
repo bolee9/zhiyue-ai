@@ -256,6 +256,7 @@ export const DEFAULT_SETTINGS = {
   // 不放默认值，否则会掩盖旧配置导致迁移不触发
   sleepTimer: 'off', // off | 15 | 30 | 60 | chapter
   syncReadListenProgress: false, // 听书/阅读进度同步开关（默认关：独立保存互不覆盖）
+  miniPlayerAlwaysShow: false, // 迷你播放器常驻显示（默认关：×真关闭不重现；开=常驻）
   ttsSkipTitle: true, // 跳过章节标题朗读（默认跳过=旧行为，关掉则先读标题）
   ttsParaPauseMs: 0, // 段落间停顿毫秒（0/300/600/1000）
   // v0.4 高级功能可选模块（默认关，用户在设置/工具箱逐个开启）

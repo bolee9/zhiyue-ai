@@ -362,3 +362,17 @@ ok(ai.BOOK_ACTIONS.length === 5 &&
   ok(msgs.some(m => m.content.includes('全书')), '跨章节提问消息含全书上下文');
 }
 console.log('v048 player/ai tests passed, cumulative:', n);
+
+/* ===== 迷你播放器显示逻辑 ===== */
+const { shouldShowMiniPlayer } = require('../src/core/listen');
+ok(shouldShowMiniPlayer({ hasSession: true, hidden: false, alwaysShow: false, fullscreenOpen: false }),
+  '有会话未隐藏时迷你条显示');
+ok(!shouldShowMiniPlayer({ hasSession: true, hidden: true, alwaysShow: false, fullscreenOpen: false }),
+  '点×真关闭后不显示（切导航不重现）');
+ok(shouldShowMiniPlayer({ hasSession: true, hidden: true, alwaysShow: true, fullscreenOpen: false }),
+  '常驻开关开时始终显示');
+ok(!shouldShowMiniPlayer({ hasSession: true, hidden: false, alwaysShow: true, fullscreenOpen: true }),
+  '全屏播放器打开时迷你条不重复显示');
+ok(!shouldShowMiniPlayer({ hasSession: false, hidden: false, alwaysShow: true, fullscreenOpen: false }),
+  '无播放会话不显示');
+console.log('v048 mini player tests passed, cumulative:', n);

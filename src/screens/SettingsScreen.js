@@ -15,6 +15,7 @@ import { STYLE_OPTIONS } from '../core/ssml';
 import { COLORS, THEMES, FONT_OPTIONS } from '../theme';
 import EdgeSwipeBack from '../components/EdgeSwipeBack';
 import Constants from 'expo-constants';
+import { Ionicons } from '@expo/vector-icons';
 import { scheduleDailyReminder, cancelDailyReminder } from '../core/reminder';
 import { featureOn } from '../core/remoteConfig';
 
@@ -257,18 +258,18 @@ export default function SettingsScreen({ settings, onChange, onBack, onDataResto
       {!section && (<>
       <View style={styles.menuGroup}>
         {[
-          ['reading', '读', '阅读偏好'],
-          ['voice', '听', '朗读与音色'],
-          ['ai', 'AI', 'AI 服务'],
-          ['sources', '源', '书源管理'],
-          ['reminder', '铃', '提醒与通知'],
-          ['experimental', '试', '实验性功能'],
-          ['data', '数', '数据与备份'],
+          ['reading', 'book-outline', '阅读偏好'],
+          ['voice', 'headset-outline', '朗读与音色'],
+          ['ai', 'sparkles-outline', 'AI 服务'],
+          ['sources', 'globe-outline', '书源管理'],
+          ['reminder', 'notifications-outline', '提醒与通知'],
+          ['experimental', 'flask-outline', '实验性功能'],
+          ['data', 'cloud-upload-outline', '数据与备份'],
         ].map(([k, icon, label], i, arr) => (
           <TouchableOpacity key={k} activeOpacity={0.65}
             onPress={() => (k === 'sources' ? onOpenSources && onOpenSources() : setSection(k))}
             style={[styles.menuRow, i < arr.length - 1 && styles.rowBorder]}>
-            <View style={styles.menuIcon}><Text style={styles.menuIconText}>{icon}</Text></View>
+            <View style={styles.menuIcon}><Ionicons name={icon} size={20} color="#143E31" /></View>
             <Text style={styles.menuLabel}>{label}</Text>
             <Text style={styles.menuChevron}>›</Text>
           </TouchableOpacity>
@@ -277,17 +278,18 @@ export default function SettingsScreen({ settings, onChange, onBack, onDataResto
       <View style={[styles.menuGroup, { marginTop: 22 }]}>
         <TouchableOpacity activeOpacity={0.65} onPress={() => setSection('privacy')}
           style={[styles.menuRow, styles.rowBorder]}>
-          <View style={styles.menuIcon}><Text style={styles.menuIconText}>隐</Text></View>
+          <View style={styles.menuIcon}><Ionicons name="shield-checkmark-outline" size={20} color="#143E31" /></View>
           <Text style={styles.menuLabel}>隐私说明</Text>
           <Text style={styles.menuChevron}>›</Text>
         </TouchableOpacity>
         <View style={styles.menuRow}>
-          <View style={styles.menuIcon}><Text style={styles.menuIconText}>知</Text></View>
+          <View style={styles.menuIcon}><Ionicons name="information-circle-outline" size={20} color="#143E31" /></View>
           <Text style={styles.menuLabel}>关于</Text>
           <Text style={styles.version}>知阅 AI v{Constants.expoConfig?.version || ''}</Text>
         </View>
       </View>
       <Text style={styles.hint}>个人本地 AI 阅读器：书架、发现、沉浸阅读、AI 朗读与助手。本 App 不内置书源，发现页只使用你在书源中心自己添加的来源。</Text>
+      <View style={{ height: 120 }} />
       </>)}
       {section === 'reading' && (<>
       <Card title="阅读偏好">
@@ -713,6 +715,7 @@ export default function SettingsScreen({ settings, onChange, onBack, onDataResto
           </Text>
         </View>
       </Card>
+      <View style={{ height: 120 }} />
       </>)}
     </ScrollView>
     <EdgeSwipeBack onBack={handleBack} />
@@ -759,8 +762,7 @@ const styles = StyleSheet.create({
   menuGroup: { marginTop: 26, marginHorizontal: 20, backgroundColor: '#FFFDF7',
                borderRadius: 16, borderWidth: 0.5, borderColor: COLORS.line, overflow: 'hidden' },
   menuRow: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingVertical: 15 },
-  menuIcon: { width: 34, height: 34, borderRadius: 9, backgroundColor: COLORS.accentSoft,
-              alignItems: 'center', justifyContent: 'center', marginRight: 14 },
+  menuIcon: { width: 34, height: 34, borderRadius: 10, backgroundColor: '#E3EDE6', alignItems: 'center', justifyContent: 'center' },
   menuIconText: { fontSize: 14, lineHeight: 19, fontWeight: '700', color: COLORS.accent },
   menuLabel: { flex: 1, fontSize: 16, lineHeight: 22, color: COLORS.ink },
   menuChevron: { fontSize: 20, lineHeight: 24, color: COLORS.faint },

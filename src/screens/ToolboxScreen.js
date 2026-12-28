@@ -15,6 +15,7 @@ import {
 import { scheduleDailyReminder, cancelDailyReminder } from '../core/reminder';
 import PodcastCenter from './PodcastCenter';
 import BrainScreen from './BrainScreen';
+import { featureOn } from '../core/remoteConfig';
 
 
 function Card({ title, children }) {
@@ -44,7 +45,7 @@ function ActionBtn({ label, onPress, busy }) {
   );
 }
 
-export default function ToolboxScreen({ settings, onSettingsChange, onBack, session, position, podcastNow, podcastProgress, onPlayEpisode }) {
+export default function ToolboxScreen({ settings, onSettingsChange, onBack, session, position, podcastNow, podcastProgress, onPlayEpisode, remoteConfig }) {
   const set = patch => onSettingsChange({ ...settings, ...patch });
   const [vocab, setVocab] = useState([]);
   const [reviewIdx, setReviewIdx] = useState(0);
@@ -181,7 +182,7 @@ export default function ToolboxScreen({ settings, onSettingsChange, onBack, sess
 
   if (showBrain) {
     return (
-      <BrainScreen settings={settings} onSettingsChange={onSettingsChange}
+      <BrainScreen settings={settings} onSettingsChange={onSettingsChange} remoteConfig={remoteConfig}
         onBack={() => setShowBrain(false)} session={session} position={position} />
     );
   }
@@ -195,6 +196,7 @@ export default function ToolboxScreen({ settings, onSettingsChange, onBack, sess
       </View>
       <Text style={styles.intro}>高级功能默认关闭，逐个开启；AI 类功能用你自填的 AI 配置，未配置会明确提示。</Text>
 
+      {featureOn(remoteConfig, 'brain') && (
       <Card title="v0.5 脑洞版">
         <TouchableOpacity style={styles.row} onPress={() => setShowBrain(true)}>
           <View style={{ flex: 1 }}>
@@ -204,6 +206,7 @@ export default function ToolboxScreen({ settings, onSettingsChange, onBack, sess
           <Text style={styles.toggle}>›</Text>
         </TouchableOpacity>
       </Card>
+      )}
 
       <Card title="功能开关">
         <Toggle label="划词词典" hint="阅读选区菜单加「查词」，离线词典优先" value={!!settings.featDict} onChange={v => set({ featDict: v })} />
@@ -314,7 +317,7 @@ export default function ToolboxScreen({ settings, onSettingsChange, onBack, sess
 
       {!!settings.featIntel && (
         <Card title="简报中心（播客订阅）">
-          <PodcastCenter embedded podcastNow={podcastNow} podcastProgress={podcastProgress} onPlayEpisode={onPlayEpisode} />
+          <PodcastCenter embedded remoteConfig={remoteConfig} podcastNow={podcastNow} podcastProgress={podcastProgress} onPlayEpisode={onPlayEpisode} />
         </Card>
       )}
 

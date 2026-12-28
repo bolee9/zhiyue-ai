@@ -62,7 +62,7 @@ function formatBytes(n) {
   return (n / 1024 / 1024).toFixed(1) + ' MB';
 }
 
-export default function SettingsScreen({ settings, onChange, onBack, onDataRestored, onOpenSources }) {
+export default function SettingsScreen({ settings, onChange, onBack, onDataRestored, onOpenSources, remoteConfig }) {
   const migrated = migrateTtsSettings(settings);
   const activeConfig = resolveActiveConfig(migrated);
   const [cacheBytes, setCacheBytes] = useState(null);
@@ -339,6 +339,24 @@ export default function SettingsScreen({ settings, onChange, onBack, onDataResto
               </>)}
             </>
           )}
+          {!voiceForm && ((remoteConfig && remoteConfig.modelPresets && remoteConfig.modelPresets.tts) || []).length > 0 && (
+            <>
+              <Text style={[styles.inputLabel, { marginTop: 10 }]}>后台下发语音预设（点选新建，Key 自己填）</Text>
+              <View style={[styles.chips, { justifyContent: 'flex-start' }]}>
+                {remoteConfig.modelPresets.tts.map(p => (
+                  <TouchableOpacity key={p.name + p.baseUrl} style={styles.chip}
+                    onPress={() => {
+                      openVoiceForm(null);
+                      setVoiceForm(f => ({ ...(f || blankVoiceForm('openai')),
+                        platform: 'openai', name: p.name, url: p.baseUrl,
+                        model: p.models[0] || 'tts-1' }));
+                    }}>
+                    <Text style={styles.chipText}>{p.name || p.baseUrl}</Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+            </>
+          )}
           {!voiceForm && (
             <TouchableOpacity style={styles.addConfigBtn} onPress={() => openVoiceForm(null)}>
               <Text style={styles.addConfigText}>＋ 添加语音配置</Text>
@@ -453,6 +471,38 @@ export default function SettingsScreen({ settings, onChange, onBack, onDataResto
       {section === 'ai' && (<>
       <Card title="AI 服务（助手）">
         <View style={styles.inputWrap}>
+          {((remoteConfig && remoteConfig.modelPresets && remoteConfig.modelPresets.ai) || []).length > 0 && (
+            <>
+              <Text style={styles.inputLabel}>后台下发预设（点选填入，Key 自己填）</Text>
+              <View style={[styles.chips, { justifyContent: 'flex-start', marginBottom: 6 }]}>
+                {remoteConfig.modelPresets.ai.map(p => (
+                  <TouchableOpacity key={p.name + p.baseUrl}
+                    onPress={() => setAiDraft(d => ({ ...d, aiBaseUrl: p.baseUrl,
+                      aiModel: p.models[0] || d.aiModel }))}
+                    style={[styles.chip, aiDraft.aiBaseUrl === p.baseUrl && styles.chipOn]}>
+                    <Text style={[styles.chipText, aiDraft.aiBaseUrl === p.baseUrl && styles.chipTextOn]}>
+                      {p.name || p.baseUrl}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+              {(() => {
+                const p = remoteConfig.modelPresets.ai.find(x => x.baseUrl === aiDraft.aiBaseUrl);
+                if (!p || !p.models.length) return null;
+                return (
+                  <View style={[styles.chips, { justifyContent: 'flex-start', marginBottom: 10 }]}>
+                    {p.models.map(m => (
+                      <TouchableOpacity key={m}
+                        onPress={() => setAiDraft(d => ({ ...d, aiModel: m }))}
+                        style={[styles.chip, aiDraft.aiModel === m && styles.chipOn]}>
+                        <Text style={[styles.chipText, aiDraft.aiModel === m && styles.chipTextOn]}>{m}</Text>
+                      </TouchableOpacity>
+                    ))}
+                  </View>
+                );
+              })()}
+            </>
+          )}
           <Text style={styles.inputLabel}>API 地址（OpenAI 兼容，如 https://api.deepseek.com/v1）</Text>
           <TextInput style={styles.input} placeholder="https://api.example.com/v1"
             placeholderTextColor={COLORS.faint} autoCapitalize="none"

@@ -1,5 +1,7 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
-import { View, Text, TouchableOpacity, StyleSheet, Alert, AppState } from 'react-native';
+import { View, Text, TouchableOpacity, StyleSheet, Alert, AppState, Linking } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import Constants from 'expo-constants';
 import { StatusBar } from 'expo-status-bar';
 import BookshelfScreen from './src/screens/BookshelfScreen';
 import ReaderScreen from './src/screens/ReaderScreen';
@@ -29,6 +31,10 @@ import {
 import { resolveReadStart, resolveListenStart, samePos, shouldShowMiniPlayer } from './src/core/listen';
 import { Player } from './src/core/player';
 import { COLORS } from './src/theme';
+import {
+  REMOTE_CONFIG_URL, EMPTY_CONFIG, normalizeRemoteConfig, updateAvailable,
+  applyRemoteDefaults, activeAnnouncement,
+} from './src/core/remoteConfig';
 
 const TABS = [
   { key: 'shelf', label: '书架', icon: 'shelf' },
@@ -81,7 +87,65 @@ export default function App() {
   settingsRef.current = settings;
   const sleepTimerRef = useRef(null);
 
-  useEffect(() => { loadSettings().then(setSettings); }, []);
+  const [remoteConfig, setRemoteConfig] = useState(EMPTY_CONFIG);
+  const [dismissedAnn, setDismissedAnn] = useState([]);
+  const settingsLoadedRef = useRef(false);
+  const remoteCfgRef = useRef(null);
+  const defaultsTriedRef = useRef(false);
+  const tryRemoteDefaults = cfg => {
+    if (!cfg || !settingsLoadedRef.current || defaultsTriedRef.current) return;
+    defaultsTriedRef.current = true;
+    const { settings: next, applied } = applyRemoteDefaults(settingsRef.current, cfg, {
+      ttsVoice: DEFAULT_SETTINGS.ttsVoice, ttsSpeed: DEFAULT_SETTINGS.ttsSpeed,
+      theme: DEFAULT_SETTINGS.theme,
+    });
+    if (applied.length) { setSettings(next); saveSettings(next); }
+  };
+  useEffect(() => {
+    loadSettings().then(s => {
+      settingsLoadedRef.current = true; setSettings(s);
+      settingsRef.current = s; tryRemoteDefaults(remoteCfgRef.current);
+    });
+  }, []); // eslint-disable-line
+
+  // 远程配置（后台管理）：先用缓存展示，再拉取最新；失败不阻塞、不报错
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      try {
+        const [cached, dismissed] = await Promise.all([
+          AsyncStorage.getItem('zhiyue.remoteConfig.v1'),
+          AsyncStorage.getItem('zhiyue.dismissedAnn.v1'),
+        ]);
+        if (!alive) return;
+        if (dismissed) setDismissedAnn(JSON.parse(dismissed) || []);
+        if (cached) {
+          const cfg = normalizeRemoteConfig(JSON.parse(cached));
+          remoteCfgRef.current = cfg; setRemoteConfig(cfg); tryRemoteDefaults(cfg);
+        }
+      } catch (e) { /* 缓存损坏忽略 */ }
+      try {
+        const res = await fetch(REMOTE_CONFIG_URL);
+        if (!res.ok) return;
+        const cfg = normalizeRemoteConfig(await res.json());
+        if (!alive) return;
+        remoteCfgRef.current = cfg; setRemoteConfig(cfg); tryRemoteDefaults(cfg);
+        AsyncStorage.setItem('zhiyue.remoteConfig.v1', JSON.stringify(cfg)).catch(() => {});
+        const current = Constants.expoConfig?.version || '0.0.0';
+        if (updateAvailable(cfg, current)) {
+          const prompted = await AsyncStorage.getItem('zhiyue.updatePrompted.v1');
+          if (prompted !== cfg.appUpdate.latestVersion) {
+            await AsyncStorage.setItem('zhiyue.updatePrompted.v1', cfg.appUpdate.latestVersion);
+            Alert.alert('发现新版本 ' + cfg.appUpdate.latestVersion,
+              cfg.appUpdate.notes || '后台已发布新版本，是否前往下载？',
+              [{ text: '稍后', style: 'cancel' },
+               { text: '去下载', onPress: () => Linking.openURL(cfg.appUpdate.downloadUrl).catch(() => {}) }]);
+          }
+        }
+      } catch (e) { /* 离线用缓存 */ }
+    })();
+    return () => { alive = false; };
+  }, []); // eslint-disable-line
 
   /** 账号同步：打开 App 拉取、切后台推送、阅读进度变化防抖推送（未登录静默跳过） */
   const syncOptionsRef = useRef(null);
@@ -398,13 +462,13 @@ export default function App() {
         );
       }
       return (
-        <DiscoverScreen settings={settings} onSettingsChange={changeSettings}
+        <DiscoverScreen settings={settings} onSettingsChange={changeSettings} remoteConfig={remoteConfig}
           onImported={() => goTab('shelf')} onOpenSources={() => setShowSources(true)} />
       );
     }
     if (tab === 'listen') {
       return (
-        <ListenScreen settings={settings} onSettingsChange={changeSettings}
+        <ListenScreen settings={settings} onSettingsChange={changeSettings} remoteConfig={remoteConfig}
           refreshKey={refreshKey}
           listenSession={listenSession} listenPosition={listenPosition} playing={playing}
           podcastNow={podcastNow} podcastProgress={podcastProgress}
@@ -453,7 +517,7 @@ export default function App() {
     }
     if (minePage === 'toolbox') {
       return (
-        <ToolboxScreen settings={settings} onSettingsChange={changeSettings}
+        <ToolboxScreen settings={settings} onSettingsChange={changeSettings} remoteConfig={remoteConfig}
           session={listenSession || readerSession} position={listenSession ? listenPosition : readPosition}
           podcastNow={podcastNow} podcastProgress={podcastProgress}
           onPlayEpisode={playPodcastEpisode}
@@ -462,7 +526,7 @@ export default function App() {
     }
     if (minePage === 'settings') {
       return (
-        <SettingsScreen settings={settings} onChange={changeSettings}
+        <SettingsScreen settings={settings} onChange={changeSettings} remoteConfig={remoteConfig}
           onOpenSources={() => setMinePage('sources')}
           onBack={() => setMinePage(null)}
           onDataRestored={() => { loadSettings().then(setSettings); setRefreshKey(k => k + 1); }} />
@@ -494,6 +558,26 @@ export default function App() {
   return (
     <View style={styles.root}>
       <StatusBar style="dark" />
+      {!inReader && (() => {
+        const ann = activeAnnouncement(remoteConfig, dismissedAnn);
+        if (!ann) return null;
+        return (
+          <TouchableOpacity style={styles.annBanner} activeOpacity={ann.link ? 0.8 : 1}
+            onPress={() => ann.link && Linking.openURL(ann.link).catch(() => {})}>
+            <View style={{ flex: 1 }}>
+              {!!ann.title && <Text style={styles.annTitle} numberOfLines={1}>{ann.title}</Text>}
+              {!!ann.content && <Text style={styles.annContent} numberOfLines={2}>{ann.content}</Text>}
+            </View>
+            <TouchableOpacity hitSlop={10} onPress={() => {
+              const next = [...dismissedAnn, ann.id];
+              setDismissedAnn(next);
+              AsyncStorage.setItem('zhiyue.dismissedAnn.v1', JSON.stringify(next)).catch(() => {});
+            }}>
+              <Text style={styles.annClose}>×</Text>
+            </TouchableOpacity>
+          </TouchableOpacity>
+        );
+      })()}
       <View style={{ flex: 1 }}>
         {inReader ? (
           <ReaderScreen
@@ -674,6 +758,15 @@ function TabButton({ label, active, onPress, icon }) {
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: COLORS.paper },
+  annBanner: {
+    flexDirection: 'row', alignItems: 'center', gap: 10,
+    marginHorizontal: 16, marginTop: 48, marginBottom: 4,
+    backgroundColor: COLORS.accentSoft, borderRadius: 14,
+    borderWidth: 0.5, borderColor: COLORS.line, paddingHorizontal: 14, paddingVertical: 10,
+  },
+  annTitle: { fontSize: 14, lineHeight: 20, fontWeight: '800', color: COLORS.accent },
+  annContent: { fontSize: 13, lineHeight: 18, color: COLORS.ink, marginTop: 1 },
+  annClose: { fontSize: 20, lineHeight: 24, color: COLORS.sub, paddingHorizontal: 4 },
   tabBar: {
     flexDirection: 'row', backgroundColor: '#FFFDF7',
     borderTopWidth: 0.5, borderTopColor: COLORS.line,

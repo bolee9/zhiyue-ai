@@ -32,7 +32,7 @@ export default function ListenScreen({
   listenSession, listenPosition, playing,
   podcastNow, podcastProgress, onPlayEpisode,
   onListenBook, onOpenPlayer, onTogglePlay,
-  onGoShelf, miniPlayerVisible,
+  onGoShelf, miniPlayerVisible, remoteConfig,
 }) {
   const [books, setBooks] = useState([]);
   const [view, setView] = useState('listen'); // listen | podcast
@@ -198,6 +198,7 @@ export default function ListenScreen({
       ) : (
         <View style={[styles.flex, hideChrome && styles.detailWrap]}>
           <PodcastCenter podcastNow={podcastNow} podcastProgress={podcastProgress}
+            remoteConfig={remoteConfig}
             onPlayEpisode={onPlayEpisode} onDetailChange={setPodcastDetail}
             bottomPadding={bottomPad} />
         </View>

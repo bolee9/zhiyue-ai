@@ -19,6 +19,11 @@ import {
   relationGraphSvg, addRewrite, removeRewrite,
   annualReport, annualReportText,
 } from '../core/brain';
+import { featureOn } from '../core/remoteConfig';
+const FLAG_OF = {
+  featBrainChat: 'brainChat', featBrainScene: 'brainScene', featBrainGraph: 'brainGraph',
+  featBrainRewrite: 'brainRewrite', featBrainDebate: 'brainDebate', featBrainReport: 'brainReport',
+};
 
 /**
  * v0.5 脑洞版：可选模块全部默认关，在本页逐个开启才可用。
@@ -63,7 +68,7 @@ function Chip({ label, on, onPress }) {
   );
 }
 
-export default function BrainScreen({ settings, onSettingsChange, onBack, session, position }) {
+export default function BrainScreen({ settings, onSettingsChange, onBack, session, position, remoteConfig }) {
   const set = patch => onSettingsChange({ ...settings, ...patch });
   const book = session?.book;
   const content = session?.content;
@@ -71,6 +76,8 @@ export default function BrainScreen({ settings, onSettingsChange, onBack, sessio
   const paragraph = position?.paragraph || 0;
   const ch = content?.chapters?.[chapter];
   const aiReady = isAiConfigured(settings);
+  const remoteOn = key => featureOn(remoteConfig, FLAG_OF[key]);
+  const visibleFeatures = BRAIN_FEATURES.filter(f => remoteOn(f.key));
 
   const [busy, setBusy] = useState('');
   // 人物聊天
@@ -295,7 +302,7 @@ export default function BrainScreen({ settings, onSettingsChange, onBack, sessio
       )}
 
       <Card title="功能开关（默认关）">
-        {BRAIN_FEATURES.map(f => (
+        {visibleFeatures.map(f => (
           <Toggle key={f.key} label={f.label} hint={f.hint}
             value={!!settings[f.key]}
             onChange={v => {
@@ -305,7 +312,7 @@ export default function BrainScreen({ settings, onSettingsChange, onBack, sessio
         ))}
       </Card>
 
-      {!!settings.featBrainChat && (
+      {!!settings.featBrainChat && remoteOn('featBrainChat') && (
         <Card title="和书中人物聊天">
           <View style={styles.pad}>
             {!book
@@ -347,7 +354,7 @@ export default function BrainScreen({ settings, onSettingsChange, onBack, sessio
         </Card>
       )}
 
-      {!!settings.featBrainScene && (
+      {!!settings.featBrainScene && remoteOn('featBrainScene') && (
         <Card title="场景氛围（本章）">
           <View style={styles.pad}>
             <Text style={styles.rowHint}>本地关键词规则识别场景 + 代码合成氛围音效 + 渐变背景（多层色块），
@@ -377,7 +384,7 @@ export default function BrainScreen({ settings, onSettingsChange, onBack, sessio
         </Card>
       )}
 
-      {!!settings.featBrainGraph && (
+      {!!settings.featBrainGraph && remoteOn('featBrainGraph') && (
         <Card title="人物关系图谱">
           <View style={styles.pad}>
             {!book
@@ -421,7 +428,7 @@ export default function BrainScreen({ settings, onSettingsChange, onBack, sessio
         </Card>
       )}
 
-      {!!settings.featBrainRewrite && (
+      {!!settings.featBrainRewrite && remoteOn('featBrainRewrite') && (
         <Card title="结局改写分支">
           <View style={styles.pad}>
             {!book
@@ -450,7 +457,7 @@ export default function BrainScreen({ settings, onSettingsChange, onBack, sessio
         </Card>
       )}
 
-      {!!settings.featBrainDebate && (
+      {!!settings.featBrainDebate && remoteOn('featBrainDebate') && (
         <Card title="辩论模式">
           <View style={styles.pad}>
             <TextInput style={styles.input} placeholder="输入论题，如：读书应该追求实用还是愉悦"
@@ -478,7 +485,7 @@ export default function BrainScreen({ settings, onSettingsChange, onBack, sessio
         </Card>
       )}
 
-      {!!settings.featBrainReport && (
+      {!!settings.featBrainReport && remoteOn('featBrainReport') && (
         <Card title="年度阅读报告（本地统计）">
           <View style={styles.pad}>
             <View style={styles.btnRow}>

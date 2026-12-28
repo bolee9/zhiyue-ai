@@ -11,8 +11,9 @@ import {
   parseOpds, normalizeOpdsEntry, availabilityOf,
   parseRestResults, restSearchUrl, sortByPriority, buildSourceList,
   fetchOpdsSearchTemplate, searchOpdsSource, opdsSearchUrl,
-  pushSearchHistory, toggleWishlist,
+  pushSearchHistory, toggleWishlist, addCustomSource,
 } from '../core/sources';
+import { featureOn } from '../core/remoteConfig';
 import { COLORS } from '../theme';
 
 const discoverCache = { results: [] };
@@ -20,7 +21,7 @@ const discoverCache = { results: [] };
  * 发现页（v0.3.3 起）：无内置书源，全部为用户自己添加的书源。
  * 统一搜索只查已添加且启用的源；无书源时引导去书源中心添加。
  */
-export default function DiscoverScreen({ settings, onImported, onOpenSources }) {
+export default function DiscoverScreen({ settings, onSettingsChange, onImported, onOpenSources, remoteConfig }) {
   const mySources = buildSourceList(settings); // 已按优先级排序
   const enabledSources = mySources.filter(s => s.enabled);
   const hasSources = mySources.length > 0;
@@ -334,6 +335,82 @@ export default function DiscoverScreen({ settings, onImported, onOpenSources }) 
     );
   };
 
+  // 后台下发区（空则不显示，不内置推荐）：书源推荐/推荐书单/热词分类
+  const remoteSourceRecs = featureOn(remoteConfig, 'discoverPodcastRec')
+    ? ((remoteConfig && remoteConfig.sourceRecommendations) || []) : [];
+  const remoteBookRecs = featureOn(remoteConfig, 'discoverBookRec')
+    ? ((remoteConfig && remoteConfig.bookRecommendations) || []) : [];
+  const hotWords = featureOn(remoteConfig, 'discoverHotWords')
+    ? [...((remoteConfig && remoteConfig.hotWords) || []),
+       ...((remoteConfig && remoteConfig.hotCategories) || [])] : [];
+  const remoteSections = (remoteSourceRecs.length || remoteBookRecs.length || hotWords.length) ? (
+    <View style={styles.remoteWrap}>
+      {hotWords.length > 0 && (
+        <>
+          <Text style={styles.remoteTitle}>热门搜索</Text>
+          <View style={styles.remoteChipRow}>
+            {hotWords.map(w => (
+              <TouchableOpacity key={w} style={styles.historyChip}
+                onPress={() => { setSegment('all'); setQuery(w); search(w); }}>
+                <Text style={styles.historyText}>{w}</Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+        </>
+      )}
+      {remoteSourceRecs.length > 0 && (
+        <>
+          <Text style={styles.remoteTitle}>书源推荐</Text>
+          {remoteSourceRecs.map(rec => {
+            const added = (settings.customSources || []).some(c => c.url === rec.url);
+            return (
+              <View key={rec.id} style={styles.remoteRow}>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.remoteName} numberOfLines={1}>{rec.name || rec.url}</Text>
+                  <Text style={styles.remoteSub} numberOfLines={1}>{rec.url}</Text>
+                </View>
+                <TouchableOpacity disabled={added} activeOpacity={0.8}
+                  style={[styles.remoteBtn, added && styles.remoteBtnDone]}
+                  onPress={() => onSettingsChange &&
+                    onSettingsChange(addCustomSource(settings, rec.name, rec.url,
+                      rec.kind ? { kind: rec.kind } : undefined))}>
+                  <Text style={[styles.remoteBtnText, added && styles.remoteBtnTextDone]}>
+                    {added ? '已添加' : '添加'}
+                  </Text>
+                </TouchableOpacity>
+              </View>
+            );
+          })}
+        </>
+      )}
+      {remoteBookRecs.length > 0 && (
+        <>
+          <Text style={styles.remoteTitle}>推荐书单</Text>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false}
+            contentContainerStyle={{ paddingRight: 4 }}>
+            {remoteBookRecs.map(b => (
+              <TouchableOpacity key={b.id} style={styles.bookRecCard} activeOpacity={0.85}
+                onPress={() => {
+                  if (b.link) Linking.openURL(b.link).catch(() => {});
+                  else { setSegment('all'); setQuery(b.title); search(b.title); }
+                }}>
+                {b.coverUrl ? (
+                  <Image source={{ uri: b.coverUrl }} style={styles.bookRecCover} />
+                ) : (
+                  <View style={[styles.bookRecCover, styles.bookRecFallback]}>
+                    <Text style={styles.bookRecFallbackText}>{(b.title || '书')[0]}</Text>
+                  </View>
+                )}
+                <Text style={styles.bookRecTitle} numberOfLines={2}>{b.title}</Text>
+                {!!b.author && <Text style={styles.remoteSub} numberOfLines={1}>{b.author}</Text>}
+              </TouchableOpacity>
+            ))}
+          </ScrollView>
+        </>
+      )}
+    </View>
+  ) : null;
+
   // 次要区块放进列表头部随列表滚动：顶部固定区只留标题/书源/搜索，
   // 小屏（375x667）下列表区不被固定区挤压。
   const listHeaderExtra = (
@@ -362,6 +439,7 @@ export default function DiscoverScreen({ settings, onImported, onOpenSources }) 
               ? '并行搜索你添加的 ' + enabledSources.length + ' 个书源，结果合并显示来源与可用状态'
               : '你添加的书源目前全部停用，去书源中心启用后再搜索'}
           </Text>
+          {remoteSections}
         </>
       )}
       {isOpdsSegment && (
@@ -403,6 +481,7 @@ export default function DiscoverScreen({ settings, onImported, onOpenSources }) 
           <TouchableOpacity style={styles.retryBtn} onPress={onOpenSources}>
             <Text style={styles.retryText}>添加你的第一个书源</Text>
           </TouchableOpacity>
+          {remoteSections}
           <View style={{ flexDirection: 'row', gap: 12, marginTop: 16 }}>
             <TouchableOpacity style={styles.altBtn} onPress={() => switchSegment('web')}>
               <Text style={styles.altBtnText}>网页导入</Text>
@@ -537,6 +616,23 @@ const styles = StyleSheet.create({
   historyChip: { paddingHorizontal: 10, paddingVertical: 6, borderRadius: 13, marginRight: 6, justifyContent: 'center',
                  backgroundColor: '#EFE9DA' },
   historyText: { fontSize: 12, lineHeight: 17, color: COLORS.sub },
+  remoteWrap: { paddingHorizontal: 22, marginTop: 14 },
+  remoteTitle: { fontSize: 15, lineHeight: 21, fontWeight: '800', color: COLORS.ink, marginTop: 10, marginBottom: 8 },
+  remoteChipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  remoteRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 8,
+    borderTopWidth: 0.5, borderTopColor: COLORS.line },
+  remoteName: { fontSize: 14, lineHeight: 20, fontWeight: '600', color: COLORS.ink },
+  remoteSub: { fontSize: 12, lineHeight: 17, color: COLORS.faint, marginTop: 2 },
+  remoteBtn: { minWidth: 64, minHeight: 36, borderRadius: 18, paddingHorizontal: 14,
+    backgroundColor: COLORS.accent, alignItems: 'center', justifyContent: 'center' },
+  remoteBtnDone: { backgroundColor: COLORS.accentSoft },
+  remoteBtnText: { fontSize: 13, lineHeight: 18, fontWeight: '700', color: '#fff' },
+  remoteBtnTextDone: { color: COLORS.accent },
+  bookRecCard: { width: 96, marginRight: 14 },
+  bookRecCover: { width: 96, height: 128, borderRadius: 12, resizeMode: 'cover' },
+  bookRecFallback: { backgroundColor: COLORS.accentSoft, alignItems: 'center', justifyContent: 'center' },
+  bookRecFallbackText: { fontSize: 34, fontWeight: '800', color: COLORS.accent },
+  bookRecTitle: { fontSize: 13, lineHeight: 18, fontWeight: '600', color: COLORS.ink, marginTop: 8 },
   hint: { fontSize: 12, lineHeight: 17, color: COLORS.faint, paddingHorizontal: 22, marginTop: 10 },
   list: { paddingHorizontal: 20, paddingTop: 14, paddingBottom: 120 },
   item: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#FFFDF7',

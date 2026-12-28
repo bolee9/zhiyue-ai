@@ -6,3 +6,4 @@ ios/
 .github.json
 dist/
 .books_token
+.admin_token

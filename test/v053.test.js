@@ -151,4 +151,48 @@ eq(imp.added[0].coverUrl, 'https://x.com/c.jpg', '导入带封面');
 ok(podSrc.includes('OPML 批量导入'), '添加页 OPML 入口');
 ok(!podSrc.includes('推荐订阅') && !podSrc.includes('RECOMMENDED'), '无内置推荐订阅清单');
 
+// 远程配置（后台管理）：规范化容错/开关/更新/默认下发/公告
+const {
+  normalizeRemoteConfig, featureOn, compareVersions, updateAvailable,
+  applyRemoteDefaults, activeAnnouncement, EMPTY_CONFIG,
+} = require('../src/core/remoteConfig');
+eq(normalizeRemoteConfig(null).podcastRecommendations, [], '空配置退化');
+eq(normalizeRemoteConfig('垃圾').hotWords, [], '类型错误容错');
+const rc = normalizeRemoteConfig({
+  podcastRecommendations: [{ name: 'A', url: 'https://a/feed' }, { name: '无地址' }],
+  announcements: [{ id: 'a1', title: '公告' }],
+  featureFlags: { brainDebate: false, brainChat: 'yes' },
+  modelPresets: { ai: [{ name: '硅基', baseUrl: 'https://api.siliconflow.cn/v1', models: ['m1', ''] }] },
+  appUpdate: { latestVersion: '0.5.4', downloadUrl: 'https://x/app', notes: '修复' },
+  defaults: { voice: 'v2', speed: 9, theme: 'bad' },
+  hotWords: ['经济学', ''],
+});
+eq(rc.podcastRecommendations.length, 1, '推荐过滤无地址');
+eq(rc.modelPresets.ai[0].models, ['m1'], '模型清单清洗');
+eq(rc.defaults.speed, 2.5, '语速钳制');
+eq(rc.defaults.theme, '', '非法主题剔除');
+ok(!featureOn(rc, 'brainDebate') && featureOn(rc, 'brainChat') &&
+   featureOn(rc, 'unknown') && featureOn(null, 'brain'), '开关缺省开/明确关才关');
+eq([compareVersions('0.5.4', '0.5.3'), compareVersions('0.5.3', '0.5.3'),
+    compareVersions('0.4.9', '0.5.0')], [1, 0, -1], '版本比较');
+ok(updateAvailable(rc, '0.5.3') && !updateAvailable(rc, '0.5.4'), '更新检测');
+const factory = { ttsVoice: 'v1', ttsSpeed: 1, theme: 'paper' };
+const fresh = applyRemoteDefaults(
+  { ttsVoice: 'v1', ttsSpeed: 1, theme: 'paper' },
+  { defaults: { voice: 'v2', speed: 1.25, theme: 'eye' } }, factory);
+eq(fresh.applied, ['voice', 'speed', 'theme'], '未改用户应用默认下发');
+const customized = applyRemoteDefaults(
+  { ttsVoice: 'mine', ttsSpeed: 1.5, theme: 'night' },
+  { defaults: { voice: 'v2', speed: 1.25, theme: 'eye' } }, factory);
+eq(customized.applied, [], '用户改过不覆盖');
+eq(activeAnnouncement(rc, []).id, 'a1', '公告展示');
+eq(activeAnnouncement(rc, ['a1']), null, '公告关闭后不展示');
+eq(activeAnnouncement({ ...rc, featureFlags: { announcements: false } }, []), null,
+  '公告开关关');
+eq(EMPTY_CONFIG.podcastRecommendations.length +
+   EMPTY_CONFIG.bookRecommendations.length, 0, '不内置任何推荐');
+const adminSrc = fs.readFileSync(path.join(__dirname, '../admin-worker/worker.js'), 'utf8');
+ok(adminSrc.includes('/config.json') && adminSrc.includes('/admin') &&
+   adminSrc.includes('unauthorized'), '后台 worker 路由齐全');
+
 console.log('v053 ok -', n, 'assertions');

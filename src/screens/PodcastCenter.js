@@ -14,6 +14,7 @@ import {
 } from '../core/podcast';
 import { LISTEN_UI, LISTEN_V053, podcastAvatarText } from '../core/listenCenter';
 import PlayerIcon from '../components/PlayerIcon';
+import { featureOn } from '../core/remoteConfig';
 
 /**
  * 播客视图（v0.5.3 重设计，与听书分段切换彻底分开）：
@@ -27,7 +28,7 @@ import PlayerIcon from '../components/PlayerIcon';
  * embedded=true 时（工具箱内嵌）不用 FlatList/下拉刷新，避免嵌套滚动冲突。
  */
 export default function PodcastCenter({
-  podcastNow, podcastProgress, onPlayEpisode, embedded, onDetailChange, bottomPadding,
+  podcastNow, podcastProgress, onPlayEpisode, embedded, onDetailChange, bottomPadding, remoteConfig,
 }) {
   const [subs, setSubs] = useState(null);
   const progress = podcastProgress || {};
@@ -161,6 +162,17 @@ export default function PodcastCenter({
       const text = await FileSystem.readAsStringAsync(res.assets[0].uri);
       await importOpml(text);
     } catch (e) { Alert.alert('导入失败', e.message); }
+  };
+
+  const remoteRecs = featureOn(remoteConfig, 'podcastRecommendations')
+    ? ((remoteConfig && remoteConfig.podcastRecommendations) || []) : [];
+  const subscribeRemote = async rec => {
+    if ((subs || []).some(x => x.url === rec.url)) { showToast('已订阅：' + rec.name); return; }
+    const r = importSubscriptions(subs || [], [rec]);
+    if (!r.added.length) { showToast('订阅失败，请重试'); return; }
+    await persistSubs(r.subs);
+    showToast('已订阅：' + rec.name);
+    fetchFeed(r.added[0], r.subs).catch(() => showToast(rec.name + ' 暂不可达，恢复后下拉刷新'));
   };
 
   const doRemove = sub => {
@@ -319,6 +331,28 @@ export default function PodcastCenter({
             <Text style={styles.saveText}>{dirty ? '保存订阅（未保存）' : '保存订阅'}</Text>
           </TouchableOpacity>
 
+          {remoteRecs.length > 0 && (
+            <>
+              <Text style={styles.addSectionTitle}>后台推荐</Text>
+              {remoteRecs.map(rec => {
+                const subscribed = (subs || []).some(x => x.url === rec.url);
+                return (
+                  <View key={rec.id} style={styles.recRow}>
+                    {coverBox(rec, 44, 10)}
+                    <Text style={[styles.recName, { flex: 1 }]} numberOfLines={1}>{rec.name}</Text>
+                    <TouchableOpacity activeOpacity={0.8} disabled={subscribed}
+                      style={[styles.recBtn, subscribed && styles.recBtnDone]}
+                      onPress={() => subscribeRemote(rec)}>
+                      <Text style={[styles.recBtnText, subscribed && styles.recBtnTextDone]}>
+                        {subscribed ? '已订阅' : '订阅'}
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
+                );
+              })}
+            </>
+          )}
+
           <Text style={styles.addSectionTitle}>OPML 批量导入</Text>
           <View style={styles.opmlBtnRow}>
             <TouchableOpacity style={styles.opmlBtn} activeOpacity={0.8} onPress={pickOpmlFile}>
@@ -452,6 +486,15 @@ const styles = StyleSheet.create({
   addSectionTitle: {
     fontSize: 14, lineHeight: 20, fontWeight: '800', color: COLORS.ink, marginTop: 10,
   },
+  recRow: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 56 },
+  recName: { fontSize: 14, lineHeight: 20, fontWeight: '600', color: COLORS.ink },
+  recBtn: {
+    minWidth: 64, minHeight: 36, borderRadius: 18, paddingHorizontal: 14,
+    backgroundColor: COLORS.accent, alignItems: 'center', justifyContent: 'center',
+  },
+  recBtnDone: { backgroundColor: COLORS.accentSoft },
+  recBtnText: { fontSize: 13, lineHeight: 18, fontWeight: '700', color: '#fff' },
+  recBtnTextDone: { color: COLORS.accent },
   opmlBtnRow: { flexDirection: 'row', gap: 10 },
   opmlBtn: {
     flex: 1, minHeight: LISTEN_UI.hitMin, borderRadius: 12, alignItems: 'center',

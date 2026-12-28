@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import {
   View, Text, TouchableOpacity, StyleSheet, ScrollView, TextInput, Alert, Share,
+  LayoutAnimation, Platform, UIManager, ActivityIndicator,
 } from 'react-native';
 import * as FileSystem from 'expo-file-system';
 import * as DocumentPicker from 'expo-document-picker';
@@ -105,6 +106,10 @@ function formatBytes(n) {
   return (n / 1024 / 1024).toFixed(1) + ' MB';
 }
 
+if (Platform.OS === 'android' && UIManager.setLayoutAnimationEnabledExperimental) {
+  UIManager.setLayoutAnimationEnabledExperimental(true);
+}
+
 export default function SettingsScreen({ settings, onChange, onBack, onDataRestored, onOpenSources, remoteConfig, initialSection }) {
   const migrated = migrateTtsSettings(settings);
   const activeConfig = resolveActiveConfig(migrated);
@@ -152,6 +157,7 @@ export default function SettingsScreen({ settings, onChange, onBack, onDataResto
   const [voiceFormBase, setVoiceFormBase] = useState(null);
   const [voiceDrafts, setVoiceDrafts] = useState({}); // 各类型独立草稿，切类型不串数据
   const switchVoicePlatform = key => {
+    LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
     setVoiceDrafts(d => ({ ...d, [voiceForm.platform]: voiceForm }));
     const draft = voiceDrafts[key];
     if (draft) { setVoiceForm(draft); return; }
@@ -191,12 +197,15 @@ export default function SettingsScreen({ settings, onChange, onBack, onDataResto
     setVoiceForm(null); setVoiceFormBase(null);
   };
   const testConfig = async cfg => {
+    if (testingId) return; // 测试中禁用重复点击
     setTestingId(cfg.id || 'draft');
     try {
       await testVoiceConfig(cfg, migrated.ttsSpeed);
       flash('测试成功，正在播放试听');
     } catch (e) {
-      Alert.alert('语音测试失败', e.message);
+      const msg = (e && e.message) || String(e);
+      flash('语音测试失败：' + msg);
+      Alert.alert('语音测试失败', msg);
     } finally { setTestingId(null); }
   };
 
@@ -417,18 +426,13 @@ export default function SettingsScreen({ settings, onChange, onBack, onDataResto
               </TouchableOpacity>
               {activeConfig?.id === cfg.id && <Text style={styles.inUse}>✓ 使用中</Text>}
               <View style={styles.configActions}>
-                <TouchableOpacity disabled={testingId === cfg.id} onPress={() => testConfig(cfg)}>
-                  <Text style={styles.actionBtn}>{testingId === cfg.id ? '测试中…' : '测试'}</Text>
+                <TouchableOpacity disabled={!!testingId} onPress={() => testConfig(cfg)}>
+                  {testingId === cfg.id
+                    ? <ActivityIndicator size="small" color={COLORS.accent} />
+                    : <Text style={styles.actionBtn}>测试</Text>}
                 </TouchableOpacity>
                 <TouchableOpacity onPress={() => openVoiceForm(cfg)}>
                   <Text style={styles.actionBtn}>编辑</Text>
-                </TouchableOpacity>
-                <TouchableOpacity onPress={() => Alert.alert('删除语音配置', '确定删除「' + cfg.name + '」？', [
-                  { text: '删除', style: 'destructive',
-                    onPress: () => applySettings(removeConfig(migrated, cfg.id), '语音配置已删除') },
-                  { text: '取消', style: 'cancel' },
-                ])}>
-                  <Text style={[styles.actionBtn, { color: COLORS.danger }]}>删除</Text>
                 </TouchableOpacity>
               </View>
             </View>
@@ -558,24 +562,46 @@ export default function SettingsScreen({ settings, onChange, onBack, onDataResto
                   onPress={saveVoiceForm}>
                   <Text style={styles.saveBtnText}>{voiceDirty ? '保存（未保存）' : '保存'}</Text>
                 </TouchableOpacity>
-                <TouchableOpacity style={styles.testBtn} disabled={testingId === 'draft'}
+                <TouchableOpacity style={styles.testBtn} disabled={!!testingId}
                   onPress={() => {
                     const urlErr = validateVoiceUrl(voiceForm);
                     if (urlErr) { Alert.alert('配置不正确', urlErr); return; }
                     testConfig(voiceForm);
                   }}>
-                  <Text style={styles.testBtnText}>{testingId === 'draft' ? '测试中…' : '测试'}</Text>
+                  {testingId === 'draft'
+                    ? <ActivityIndicator size="small" color={COLORS.accent} />
+                    : <Text style={styles.testBtnText}>测试</Text>}
                 </TouchableOpacity>
                 <TouchableOpacity style={styles.testBtn}
                   onPress={() => { setVoiceForm(null); setVoiceFormBase(null); }}>
                   <Text style={styles.testBtnText}>取消</Text>
                 </TouchableOpacity>
               </View>
+              {!!voiceForm.id && (
+                <TouchableOpacity
+                  disabled={activeConfig?.id === voiceForm.id}
+                  style={[styles.deleteConfigBtn,
+                    activeConfig?.id === voiceForm.id && { opacity: 0.4 }]}
+                  onPress={() => Alert.alert('删除语音配置',
+                    '确定删除「' + voiceForm.name + '」？', [
+                      { text: '删除', style: 'destructive', onPress: () => {
+                        applySettings(removeConfig(migrated, voiceForm.id), '语音配置已删除');
+                        setVoiceForm(null); setVoiceFormBase(null);
+                      } },
+                      { text: '取消', style: 'cancel' },
+                    ])}>
+                  <Text style={styles.deleteConfigText}>
+                    {activeConfig?.id === voiceForm.id
+                      ? '使用中的配置不能删除，先切换到其他语音'
+                      : '删除此语音配置'}
+                  </Text>
+                </TouchableOpacity>
+              )}
             </View>
           )}
         </View>
       </Card>
-      <Text style={styles.hint}>
+      <Text style={[styles.hint, { minHeight: 54 }]}>
         {activeConfig
           ? '说明：使用云端朗读时，当前朗读的文本会发送给你配置的语音服务商合成音频；书籍文件本身只保存在本地。讯飞/阿里/腾讯等需签名鉴权的平台请经「自定义代理」接入，密钥放代理服务端。'
           : '系统语音免费离线可用；iOS 后台播放受系统限制，锁屏听书请添加并切换云端语音配置。'}
@@ -806,6 +832,9 @@ const styles = StyleSheet.create({
   formTitle: { fontSize: 16, lineHeight: 22, fontWeight: '700', color: COLORS.ink, marginBottom: 12 },
   formHint: { fontSize: 12, lineHeight: 18, color: COLORS.faint, marginBottom: 12 },
   formActions: { flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 18 },
+  deleteConfigBtn: { alignItems: 'center', paddingVertical: 14, marginTop: 10,
+                     borderTopWidth: 0.5, borderTopColor: COLORS.line },
+  deleteConfigText: { fontSize: 14, lineHeight: 20, color: COLORS.danger },
   saveBtn: { backgroundColor: COLORS.accent, borderRadius: 20, paddingHorizontal: 28,
              paddingVertical: 11, opacity: 0.55 },
   saveBtnDirty: { opacity: 1 },

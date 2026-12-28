@@ -163,10 +163,17 @@ export async function testVoiceConfig(config, speed) {
   await initAudioMode();
   const uri = await synthesizeWithConfig('你好，这是知阅 AI 的语音测试。', config, speed || 1);
   if (sound) { try { await sound.stopAsync(); await sound.unloadAsync(); } catch (e) {} sound = null; }
-  const { sound: s } = await Audio.Sound.createAsync({ uri }, { shouldPlay: true });
+  const { sound: s, status } = await Audio.Sound.createAsync(
+    { uri }, { shouldPlay: true, volume: 1 });
+  if (!status || !status.isLoaded) {
+    throw new Error('测试音频已合成但播放失败：' +
+      ((status && status.error) || '音频未加载，请检查音量与静音开关'));
+  }
   sound = s;
   s.setOnPlaybackStatusUpdate(st => {
-    if (st.didJustFinish) { s.unloadAsync().catch(() => {}); if (sound === s) sound = null; }
+    if (st.didJustFinish || st.error) {
+      s.unloadAsync().catch(() => {}); if (sound === s) sound = null;
+    }
   });
   return uri;
 }

@@ -3,8 +3,8 @@ import {
   View, Text, FlatList, TouchableOpacity, StyleSheet, TextInput, Alert,
   ActivityIndicator, ScrollView, KeyboardAvoidingView, Platform,
 } from 'react-native';
-import { loadAiChats, saveAiChats, clearAiChat, addNote } from '../core/store';
-import { isAiConfigured, chapterContext, bookContext, READER_ACTIONS, buildMessages, getAiService } from '../core/ai';
+import { loadAiChats, saveAiChats, clearAiChat, addNote, listBooks, loadBookContent } from '../core/store';
+import { isAiConfigured, chapterContext, bookContext, READER_ACTIONS, GENERAL_ACTIONS, buildMessages, getAiService } from '../core/ai';
 import { COLORS } from '../theme';
 import Accordion from '../components/Accordion';
 import MarkdownText from '../components/MarkdownText';
@@ -14,8 +14,17 @@ import { featureOn } from '../core/remoteConfig';
  * AI 助手：结合当前书籍章节原文回答。
  * props: settings, book, content, position（当前阅读会话，可为空）, pendingExplain（待解释文字）, onOpenSettings
  */
-export default function AiScreen({ settings, book, content, position, pendingExplain,
+export default function AiScreen({ settings, book: propBook, content: propContent,
+  position: propPosition, pendingExplain,
   pendingAction, actions, onOpenSettings, onClose, onOpenBrain, onVoiceCompanion, remoteConfig }) {
+  // 未打开书时可在本页「选择一本书」带入上下文；不选则通用阅读问答
+  const [picked, setPicked] = useState(null); // {book, content, position}
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [shelf, setShelf] = useState([]);
+  const [picking, setPicking] = useState(false);
+  const book = propBook || picked?.book || null;
+  const content = propContent || picked?.content || null;
+  const position = propPosition || picked?.position || null;
   const [messages, setMessages] = useState([]);
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(false);
@@ -26,14 +35,29 @@ export default function AiScreen({ settings, book, content, position, pendingExp
   const paragraph = position ? position.paragraph : 0;
   const chapterTitle = content?.chapters?.[chapter]?.title || '';
   const configured = isAiConfigured(settings);
-  const baseActions = actions || READER_ACTIONS;
+  const openPicker = async () => {
+    setPickerOpen(true);
+    setShelf(await listBooks().catch(() => []));
+  };
+  const pickBook = async b => {
+    if (b.syncedOnly) { Alert.alert('正文未下载', '这本书只有同步占位，先在书架导入或下载正文再选'); return; }
+    setPicking(true);
+    try {
+      const c = await loadBookContent(b.id);
+      setPicked({ book: b, content: c, position: b.progress || { chapter: 0, paragraph: 0 } });
+      setPickerOpen(false);
+    } catch (e) {
+      Alert.alert('打开失败', '读不到这本书的正文：' + e.message);
+    } finally { setPicking(false); }
+  };
+  const baseActions = content ? (actions || READER_ACTIONS) : GENERAL_ACTIONS;
   // v0.5.3 拆工具箱：思维导图/小测/语音陪读/脑洞版归位到 AI 助手快捷功能区
   const sceneActions = [
-    settings.featMindmap && { key: 'mindmap', label: '本章思维导图',
+    content && settings.featMindmap && { key: 'mindmap', label: '本章思维导图',
       prompt: '请为本章生成思维导图：只输出 Markdown 层级列表（- 与两个空格缩进），根节点是本章主题，最多 4 层、每层不超过 6 个节点，节点文字简短。' },
-    settings.featQuiz && { key: 'quiz', label: '阅读小测',
+    content && settings.featQuiz && { key: 'quiz', label: '阅读小测',
       prompt: '请根据本章出 3 道阅读理解选择题，每题 4 个选项。先只出题、不要公布答案；等我作答后再逐题公布正确答案与解析。' },
-    settings.featVoiceCompanion && onVoiceCompanion && { key: 'companion', label: '语音陪读', fn: onVoiceCompanion },
+    content && settings.featVoiceCompanion && onVoiceCompanion && { key: 'companion', label: '语音陪读', fn: onVoiceCompanion },
     onOpenBrain && featureOn(remoteConfig, 'brain') && { key: 'brain', label: '脑洞版', fn: onOpenBrain },
   ].filter(Boolean);
   const quickActions = [...baseActions, ...sceneActions];
@@ -104,7 +128,7 @@ export default function AiScreen({ settings, book, content, position, pendingExp
   };
 
   const clearChat = () => {
-    Alert.alert('清空对话？', '当前书籍的 AI 对话记录将被删除，重新打开也不会恢复', [
+    Alert.alert('清空对话？', book ? '当前书籍的 AI 对话记录将被删除，重新打开也不会恢复' : '通用问答的对话记录将被删除，重新打开也不会恢复', [
       { text: '清空对话', style: 'destructive', onPress: async () => {
         genRef.current += 1; // 先作废在途写入，再清内存+持久化
         setMessages([]); setInput('');
@@ -122,7 +146,7 @@ export default function AiScreen({ settings, book, content, position, pendingExp
           <Text style={styles.title}>AI 助手</Text>
           <Text style={styles.subTitle} numberOfLines={1}>
             {book ? '正在结合《' + book.title + '》' + (chapterTitle ? ' · ' + chapterTitle : '') + ' 回答'
-                  : '先在书架打开一本书，AI 会结合书中内容回答'}
+                  : '通用阅读问答 · 也可以选择一本书结合内容聊'}
           </Text>
         </View>
         <TouchableOpacity onPress={clearChat} hitSlop={8}>
@@ -134,6 +158,26 @@ export default function AiScreen({ settings, book, content, position, pendingExp
           </TouchableOpacity>
         )}
       </View>
+
+      {!book && (
+        <View style={styles.pickCard}>
+          <Text style={styles.pickTitle}>想结合某本书聊？</Text>
+          <Text style={styles.pickHint}>选择一本书，AI 会结合它的章节原文回答；不选也可以直接在下方问通用阅读问题。</Text>
+          <TouchableOpacity style={styles.pickBtn} onPress={openPicker}>
+            <Text style={styles.pickBtnText}>选择一本书</Text>
+          </TouchableOpacity>
+        </View>
+      )}
+      {!propBook && !!picked && (
+        <View style={styles.pickedRow}>
+          <TouchableOpacity onPress={openPicker} hitSlop={8}>
+            <Text style={styles.pickedBtn}>换一本书</Text>
+          </TouchableOpacity>
+          <TouchableOpacity onPress={() => setPicked(null)} hitSlop={8}>
+            <Text style={styles.pickedBtn}>改为通用问答</Text>
+          </TouchableOpacity>
+        </View>
+      )}
 
       {!configured && (
         <TouchableOpacity style={styles.configCard} onPress={onOpenSettings}>
@@ -151,9 +195,7 @@ export default function AiScreen({ settings, book, content, position, pendingExp
             <TouchableOpacity key={a.key} style={styles.quickChip} disabled={busy}
               onPress={() => {
                 if (a.fn) { a.fn(); return; }
-                if (!content) {
-                  Alert.alert('先打开一本书', '快捷功能需要结合当前书籍章节内容');
-                } else send(a.prompt, a.bookLevel);
+                send(a.prompt, a.bookLevel);
               }}>
               <Text style={styles.quickText}>{a.label}</Text>
             </TouchableOpacity>
@@ -169,7 +211,8 @@ export default function AiScreen({ settings, book, content, position, pendingExp
         onContentSizeChange={() => listRef.current?.scrollToEnd({ animated: true })}
         ListEmptyComponent={
           <Text style={styles.emptyText}>
-            可以问我关于这本书的问题（支持连续追问与跨章节提问），或点上方快捷功能。
+{book ? '可以问我关于这本书的问题（支持连续追问与跨章节提问），或点上方快捷功能。'
+              : '直接问通用阅读问题，或点「选择一本书」结合书中内容聊。'}
           </Text>
         }
         renderItem={({ item }) => (
@@ -198,7 +241,7 @@ export default function AiScreen({ settings, book, content, position, pendingExp
       )}
 
       <View style={styles.inputRow}>
-        <TextInput style={styles.input} placeholder="问问这本书…"
+        <TextInput style={styles.input} placeholder={book ? '问问这本书…' : '问个阅读问题…'}
           placeholderTextColor={COLORS.faint} value={input} onChangeText={setInput}
           multiline returnKeyType="send" onSubmitEditing={() => send(input)} />
         <TouchableOpacity style={[styles.sendBtn, busy && styles.sendBtnOff]}
@@ -206,6 +249,36 @@ export default function AiScreen({ settings, book, content, position, pendingExp
           <Text style={styles.sendText}>发送</Text>
         </TouchableOpacity>
       </View>
+
+      {pickerOpen && (
+        <View style={styles.pickerOverlay}>
+          <View style={styles.pickerHeader}>
+            <Text style={styles.pickerTitle}>选择一本书</Text>
+            <TouchableOpacity onPress={() => setPickerOpen(false)} hitSlop={10}>
+              <Text style={styles.clearBtn}>关闭</Text>
+            </TouchableOpacity>
+          </View>
+          {picking && <ActivityIndicator size="small" color={COLORS.accent} style={{ marginVertical: 12 }} />}
+          <ScrollView contentContainerStyle={{ paddingBottom: 60 }}>
+            {shelf.length === 0 && (
+              <Text style={styles.emptyText}>书架还是空的，先去书架导入或在发现页找书。</Text>
+            )}
+            {shelf.map(b => (
+              <TouchableOpacity key={b.id} style={styles.pickerRow} disabled={picking}
+                onPress={() => pickBook(b)}>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.pickerBook} numberOfLines={1}>{b.title}</Text>
+                  <Text style={styles.pickerSub} numberOfLines={1}>
+                    {[b.author, b.syncedOnly ? '正文未下载' : (b.chapters ? b.chapters + ' 章' : '')]
+                      .filter(Boolean).join(' · ')}
+                  </Text>
+                </View>
+                <Text style={styles.pickerChevron}>›</Text>
+              </TouchableOpacity>
+            ))}
+          </ScrollView>
+        </View>
+      )}
     </KeyboardAvoidingView>
   );
 }
@@ -244,5 +317,25 @@ const styles = StyleSheet.create({
            paddingVertical: 11, fontSize: 15, lineHeight: 21, color: COLORS.ink, maxHeight: 110 },
   sendBtn: { backgroundColor: COLORS.accent, borderRadius: 20, paddingHorizontal: 22, paddingVertical: 12 },
   sendBtnOff: { backgroundColor: COLORS.faint },
+  pickCard: { marginHorizontal: 20, marginTop: 18, backgroundColor: '#FFFDF7', borderRadius: 14,
+              borderWidth: 0.5, borderColor: COLORS.line, padding: 16 },
+  pickTitle: { fontSize: 16, lineHeight: 22, fontWeight: '700', color: COLORS.ink },
+  pickHint: { fontSize: 13, lineHeight: 20, color: COLORS.sub, marginTop: 6 },
+  pickBtn: { alignSelf: 'flex-start', marginTop: 12, backgroundColor: COLORS.accent,
+             borderRadius: 18, paddingHorizontal: 20, paddingVertical: 10 },
+  pickBtnText: { color: '#fff', fontSize: 15, lineHeight: 21, fontWeight: '700' },
+  pickedRow: { flexDirection: 'row', gap: 22, paddingHorizontal: 22, marginTop: 12 },
+  pickedBtn: { fontSize: 14, lineHeight: 20, color: COLORS.accent, fontWeight: '600' },
+  pickerOverlay: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0,
+                   backgroundColor: COLORS.paper, paddingTop: 50, zIndex: 20 },
+  pickerHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+                  paddingHorizontal: 22, paddingBottom: 10 },
+  pickerTitle: { fontSize: 22, lineHeight: 31, fontWeight: '700', color: COLORS.ink },
+  pickerRow: { flexDirection: 'row', alignItems: 'center', marginHorizontal: 20, marginTop: 10,
+               backgroundColor: '#FFFDF7', borderRadius: 14, borderWidth: 0.5,
+               borderColor: COLORS.line, paddingHorizontal: 16, paddingVertical: 14 },
+  pickerBook: { fontSize: 16, lineHeight: 22, fontWeight: '600', color: COLORS.ink },
+  pickerSub: { fontSize: 12, lineHeight: 17, color: COLORS.sub, marginTop: 3 },
+  pickerChevron: { fontSize: 20, lineHeight: 24, color: COLORS.faint, marginLeft: 10 },
   sendText: { color: '#fff', fontSize: 15, lineHeight: 21, fontWeight: '700' },
 });

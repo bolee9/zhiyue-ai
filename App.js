@@ -84,6 +84,7 @@ export default function App() {
     setAiPanel({ book, content, position, actions, pendingAction });
   };
   const [refreshKey, setRefreshKey] = useState(0);
+  const [settingsSection, setSettingsSection] = useState(null); // 设置子页深链（如 AI 未配置直达 AI 服务）
   const playerRef = useRef(null);
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
@@ -440,7 +441,7 @@ export default function App() {
     setRefreshKey(k => k + 1);
   };
 
-  const openSettings = () => { setTab('mine'); setMinePage('settings'); };
+  const openSettings = section => { setSettingsSection(section || null); setTab('mine'); setMinePage('settings'); };
 
   const renderTab = () => {
     if (tab === 'shelf') {
@@ -522,7 +523,7 @@ export default function App() {
     }
     if (minePage === 'settings') {
       return (
-        <SettingsScreen settings={settings} onChange={changeSettings} remoteConfig={remoteConfig}
+        <SettingsScreen settings={settings} onChange={changeSettings} remoteConfig={remoteConfig} initialSection={settingsSection}
           onOpenSources={() => setMinePage('sources')}
           onBack={() => setMinePage(null)}
           onDataRestored={() => { loadSettings().then(setSettings); setRefreshKey(k => k + 1); }} />
@@ -540,7 +541,7 @@ export default function App() {
           openAiPanel(sess?.book || null, sess?.content || null,
             readerSession ? readPosition : listenPosition, READER_ACTIONS, null);
         }}
-        onOpenSettings={() => setMinePage('settings')} />
+        onOpenSettings={() => openSettings()} />
     );
   };
 
@@ -716,7 +717,7 @@ export default function App() {
           if (listenSession?.book?.id === book.id) { setMiniHidden(false); setShowPlayer(true); }
           else await startListen(book);
         }}
-        onOpenSettings={() => { setAiPanel(null); openSettings(); }}
+        onOpenSettings={() => { setAiPanel(null); openSettings('ai'); }}
         onClose={() => { setAiPanel(null); setPendingExplain(''); }} />
       {showBrain && (
         <View style={styles.brainOverlay}>

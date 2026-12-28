@@ -34,6 +34,13 @@ function chapterContext(content, chapter, paragraph, maxChars) {
 }
 
 function buildSystemPrompt(book, chapterTitle) {
+  if (!book) {
+    // 无书通用阅读问答：不绑定书籍，不假装读过某本书
+    return '你是「知阅 AI」阅读助手。用户当前没有打开具体的书，请回答通用阅读问题' +
+      '（选书推荐、阅读方法、概念解释、读书笔记、阅读计划等）。' +
+      '不要假装已经读过用户书架里的书；涉及具体书籍内容时说明这是基于公开常识。' +
+      '用简体中文回答，条理清晰。';
+  }
   return '你是「知阅 AI」阅读助手。用户正在阅读《' + (book?.title || '未命名') + '》' +
     (book?.author ? '（作者：' + book.author + '）' : '') +
     (chapterTitle ? '，当前章节：「' + chapterTitle + '」' : '') +
@@ -57,6 +64,14 @@ const BOOK_ACTIONS = [
   { key: 'chapters', label: '章节总结', prompt: '请按章节顺序逐章用一两句话总结全书内容。', bookLevel: true },
   { key: 'plan', label: '阅读计划', prompt: '请为这本书制定一个 7 天阅读计划：每天读哪些章节、重点关注什么、预计时长。', bookLevel: true },
   { key: 'analysis', label: '书籍分析', prompt: '请分析这本书的写作风格、论证质量、价值与局限。', bookLevel: true },
+];
+
+/** 无书状态通用阅读问答快捷动作 */
+const GENERAL_ACTIONS = [
+  { key: 'g-recommend', label: '推荐一本书', prompt: '请推荐 3 本值得读的中文书，分别说明适合什么人、能获得什么，并给出先读哪一本的建议。' },
+  { key: 'g-plan', label: '制定阅读计划', prompt: '请帮我制定一个一周阅读计划：每天读什么类型、读多久、如何复盘，节奏要能长期坚持。' },
+  { key: 'g-notes', label: '如何做读书笔记', prompt: '请讲一套简单好坚持的读书笔记方法：读的时候记什么、读完怎么整理、之后怎么复习活用。' },
+  { key: 'g-method', label: '高效阅读方法', prompt: '请介绍一套高效阅读方法：如何快速判断一本书值不值得精读、如何抓住作者核心观点。' },
 ];
 
 /** 选区 AI 解释提示：自动带选区原文 + 书名章节上下文 */
@@ -166,6 +181,6 @@ async function askAiDirect(settings, messages) {
 
 module.exports = {
   isAiConfigured, chatCompletionsUrl, chapterContext, buildSystemPrompt,
-  QUICK_ACTIONS, READER_ACTIONS, BOOK_ACTIONS, buildSelectionExplainPrompt,
+  QUICK_ACTIONS, READER_ACTIONS, BOOK_ACTIONS, GENERAL_ACTIONS, buildSelectionExplainPrompt,
   bookContext, buildMessages, parseChatResponse, askAi, getAiService,
 };

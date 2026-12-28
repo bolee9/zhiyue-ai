@@ -48,6 +48,31 @@ function Chips({ options, value, onChange }) {
   );
 }
 
+/** 单行横向滑动选项（语速/定时关闭等，避免孤行换行） */
+function ScrollChips({ options, value, onChange }) {
+  return (
+    <ScrollView horizontal showsHorizontalScrollIndicator={false}
+      contentContainerStyle={styles.scrollChips}>
+      {options.map(o => (
+        <TouchableOpacity key={String(o.value)} onPress={() => onChange(o.value)}
+          style={[styles.chip, value === o.value && styles.chipOn]}>
+          <Text style={[styles.chipText, value === o.value && styles.chipTextOn]}>{o.label}</Text>
+        </TouchableOpacity>
+      ))}
+    </ScrollView>
+  );
+}
+
+/** 选项行：标题在上、单行横滑选项在下，占满整行宽度 */
+function OptionRow({ label, children, last }) {
+  return (
+    <View style={[styles.optionRow, !last && styles.rowBorder]}>
+      <Text style={[styles.label, { marginBottom: 10 }]}>{label}</Text>
+      {children}
+    </View>
+  );
+}
+
 function Toggle({ value, onChange }) {
   return (
     <TouchableOpacity onPress={() => onChange(!value)}
@@ -64,13 +89,13 @@ function formatBytes(n) {
   return (n / 1024 / 1024).toFixed(1) + ' MB';
 }
 
-export default function SettingsScreen({ settings, onChange, onBack, onDataRestored, onOpenSources, remoteConfig }) {
+export default function SettingsScreen({ settings, onChange, onBack, onDataRestored, onOpenSources, remoteConfig, initialSection }) {
   const migrated = migrateTtsSettings(settings);
   const activeConfig = resolveActiveConfig(migrated);
   const [cacheBytes, setCacheBytes] = useState(null);
   const [ttsCache, setTtsCache] = useState(null);
   const [busy, setBusy] = useState(false);
-  const [section, setSection] = useState('reading'); // 二级菜单：reading/voice/ai/sources/reminder/experimental/data
+  const [section, setSection] = useState(initialSection || null); // null=设置主列表；reading/voice/ai/reminder/experimental/data/privacy 子页面
   const [feedback, setFeedback] = useState('');
   const feedbackTimer = React.useRef(null);
   const flash = msg => {
@@ -135,13 +160,16 @@ export default function SettingsScreen({ settings, onChange, onBack, onDataResto
     } finally { setTestingId(null); }
   };
 
+  const SECTION_TITLES = { reading: '阅读偏好', voice: '朗读与音色', ai: 'AI 服务',
+    reminder: '提醒与通知', experimental: '实验性功能', data: '数据与备份', privacy: '隐私说明' };
+  const goBack = () => { if (section) setSection(null); else onBack && onBack(); };
   const handleBack = () => {
     if (aiDirty || voiceDirty) {
       Alert.alert('有未保存的修改', '离开将放弃未保存的输入，确定离开吗？', [
         { text: '继续编辑', style: 'cancel' },
-        { text: '放弃离开', style: 'destructive', onPress: onBack },
+        { text: '放弃离开', style: 'destructive', onPress: goBack },
       ]);
-    } else onBack && onBack();
+    } else goBack();
   };
 
   useEffect(() => { cacheSize().then(setCacheBytes); ttsCacheStats().then(setTtsCache); }, []);
@@ -185,14 +213,14 @@ export default function SettingsScreen({ settings, onChange, onBack, onDataResto
   };
 
   return (
-    <ScrollView style={styles.root} contentContainerStyle={{ paddingBottom: 120 }}>
+    <ScrollView style={styles.root} contentContainerStyle={{ paddingBottom: 240 }}>
       <View style={styles.header}>
-        {onBack ? (
+        {onBack || section ? (
           <TouchableOpacity onPress={handleBack} hitSlop={10}>
-            <Text style={styles.back}>‹ 我的</Text>
+            <Text style={styles.back}>‹ {section ? '设置' : '我的'}</Text>
           </TouchableOpacity>
         ) : <View style={{ width: 52 }} />}
-        <Text style={styles.title}>设置</Text>
+        <Text style={styles.title}>{section ? SECTION_TITLES[section] : '设置'}</Text>
         <View style={{ width: 52 }} />
       </View>
       {!!feedback && (
@@ -200,14 +228,41 @@ export default function SettingsScreen({ settings, onChange, onBack, onDataResto
       )}
 
 
-      <View style={styles.sectionMenu}>
-        {[['reading','阅读偏好'],['voice','朗读与音色'],['ai','AI 服务'],['sources','书源管理'],['reminder','提醒与通知'],['experimental','实验性功能'],['data','数据与备份']].map(([k,label]) => (
-          <TouchableOpacity key={k} onPress={() => setSection(k)}
-            style={[styles.sectionChip, section === k && styles.sectionChipOn]}>
-            <Text style={[styles.sectionChipText, section === k && styles.sectionChipTextOn]}>{label}</Text>
+      {!section && (<>
+      <View style={styles.menuGroup}>
+        {[
+          ['reading', '读', '阅读偏好'],
+          ['voice', '听', '朗读与音色'],
+          ['ai', 'AI', 'AI 服务'],
+          ['sources', '源', '书源管理'],
+          ['reminder', '铃', '提醒与通知'],
+          ['experimental', '试', '实验性功能'],
+          ['data', '数', '数据与备份'],
+        ].map(([k, icon, label], i, arr) => (
+          <TouchableOpacity key={k} activeOpacity={0.65}
+            onPress={() => (k === 'sources' ? onOpenSources && onOpenSources() : setSection(k))}
+            style={[styles.menuRow, i < arr.length - 1 && styles.rowBorder]}>
+            <View style={styles.menuIcon}><Text style={styles.menuIconText}>{icon}</Text></View>
+            <Text style={styles.menuLabel}>{label}</Text>
+            <Text style={styles.menuChevron}>›</Text>
           </TouchableOpacity>
         ))}
       </View>
+      <View style={[styles.menuGroup, { marginTop: 22 }]}>
+        <TouchableOpacity activeOpacity={0.65} onPress={() => setSection('privacy')}
+          style={[styles.menuRow, styles.rowBorder]}>
+          <View style={styles.menuIcon}><Text style={styles.menuIconText}>隐</Text></View>
+          <Text style={styles.menuLabel}>隐私说明</Text>
+          <Text style={styles.menuChevron}>›</Text>
+        </TouchableOpacity>
+        <View style={styles.menuRow}>
+          <View style={styles.menuIcon}><Text style={styles.menuIconText}>知</Text></View>
+          <Text style={styles.menuLabel}>关于</Text>
+          <Text style={styles.version}>知阅 AI v{Constants.expoConfig?.version || ''}</Text>
+        </View>
+      </View>
+      <Text style={styles.hint}>个人本地 AI 阅读器：书架、发现、沉浸阅读、AI 朗读与助手。本 App 不内置书源，发现页只使用你在书源中心自己添加的来源。</Text>
+      </>)}
       {section === 'reading' && (<>
       <Card title="阅读偏好">
         <Row label="字号">
@@ -253,16 +308,16 @@ export default function SettingsScreen({ settings, onChange, onBack, onDataResto
       </>)}
       {section === 'voice' && (<>
       <Card title="朗读与音色（多平台语音）">
-        <Row label="语速">
-          <Chips value={migrated.ttsSpeed} onChange={v => set({ ttsSpeed: v })}
+        <OptionRow label="语速">
+          <ScrollChips value={migrated.ttsSpeed} onChange={v => set({ ttsSpeed: v })}
             options={[0.8, 1.0, 1.25, 1.5, 2.0, 2.5].map(n => ({ value: n, label: n + 'x' }))} />
-        </Row>
-        <Row label="定时关闭">
-          <Chips value={migrated.sleepTimer} onChange={v => set({ sleepTimer: v })}
+        </OptionRow>
+        <OptionRow label="定时关闭">
+          <ScrollChips value={migrated.sleepTimer} onChange={v => set({ sleepTimer: v })}
             options={[{ value: 'off', label: '关闭' }, { value: '15', label: '15分' },
               { value: '30', label: '30分' }, { value: '60', label: '60分' },
               { value: 'chapter', label: '本章完' }]} />
-        </Row>
+        </OptionRow>
         <Row label="跳过章节标题">
           <Chips value={migrated.ttsSkipTitle !== false ? 'skip' : 'read'}
             onChange={v => set({ ttsSkipTitle: v === 'skip' })}
@@ -273,10 +328,12 @@ export default function SettingsScreen({ settings, onChange, onBack, onDataResto
             onChange={v => set({ syncReadListenProgress: v === 'on' })}
             options={[{ value: 'off', label: '独立保存' }, { value: 'on', label: '互相跟随' }]} />
         </Row>
-        <Row label="迷你播放器常驻显示">
-          <Chips value={migrated.miniPlayerAlwaysShow ? 'on' : 'off'}
-            onChange={v => set({ miniPlayerAlwaysShow: v === 'on' })}
-            options={[{ value: 'off', label: '点×真关闭' }, { value: 'on', label: '常驻显示' }]} />
+        <Row label="迷你播放器">
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+            <Text style={styles.miniHint}>{migrated.miniPlayerAlwaysShow ? '常驻显示' : '点 × 关闭'}</Text>
+            <Toggle value={!!migrated.miniPlayerAlwaysShow}
+              onChange={v => set({ miniPlayerAlwaysShow: v })} />
+          </View>
         </Row>
         <Row label="段落间停顿">
           <Chips value={migrated.ttsParaPauseMs || 0} onChange={v => set({ ttsParaPauseMs: v })}
@@ -553,20 +610,6 @@ export default function SettingsScreen({ settings, onChange, onBack, onDataResto
       </Text>
 
       </>)}
-      {section === 'sources' && (<>
-      <Card title="书源管理">
-        <TouchableOpacity onPress={onOpenSources} style={{ paddingVertical: 6 }}>
-          <Text style={{ fontSize: 16, lineHeight: 22, color: COLORS.accent, fontWeight: '600' }}>
-            打开书源中心（检测 / 添加 / 排序 / 导入导出）›
-          </Text>
-        </TouchableOpacity>
-      </Card>
-      <Text style={styles.hint}>
-        本 App 不内置书源：发现页只使用你在书源中心自己添加的来源
-        （OPDS / REST API / 网页导入），增删改无需重新编译。
-      </Text>
-
-      </>)}
       {section === 'reminder' && (<>
       <Card title="提醒与通知">
         <Row label="每日阅读提醒">
@@ -638,7 +681,9 @@ export default function SettingsScreen({ settings, onChange, onBack, onDataResto
         </Row>
       </Card>
 
-      <Card title="隐私">
+      </>)}
+      {section === 'privacy' && (<>
+      <Card title="隐私说明">
         <View style={styles.inputWrap}>
           <Text style={styles.privacyText}>
             书籍、进度、笔记、阅读记录默认只保存在本机，不注册账号、不上传。
@@ -648,13 +693,6 @@ export default function SettingsScreen({ settings, onChange, onBack, onDataResto
           </Text>
         </View>
       </Card>
-
-      <Card title="关于">
-        <Row label="知阅 AI" last>
-          <Text style={styles.version}>v{Constants.expoConfig?.version || ''}</Text>
-        </Row>
-      </Card>
-      <Text style={styles.hint}>个人本地 AI 阅读器：书架、发现、沉浸阅读、AI 朗读与助手。</Text>
       </>)}
     </ScrollView>
   );
@@ -696,11 +734,17 @@ const styles = StyleSheet.create({
   privacyText: { fontSize: 14, lineHeight: 22, color: COLORS.ink },
   actionBtn: { fontSize: 15, lineHeight: 21, color: COLORS.accent, fontWeight: '600' },
   version: { fontSize: 15, lineHeight: 21, color: COLORS.sub },
-  sectionMenu: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, paddingHorizontal: 20, marginTop: 18 },
-  sectionChip: { borderWidth: 1, borderColor: COLORS.line, borderRadius: 18, paddingHorizontal: 15, paddingVertical: 9, backgroundColor: '#FFFDF7' },
-  sectionChipOn: { backgroundColor: COLORS.accent, borderColor: COLORS.accent },
-  sectionChipText: { fontSize: 14, lineHeight: 20, color: COLORS.sub },
-  sectionChipTextOn: { color: '#fff', fontWeight: '700' },
+  menuGroup: { marginTop: 26, marginHorizontal: 20, backgroundColor: '#FFFDF7',
+               borderRadius: 16, borderWidth: 0.5, borderColor: COLORS.line, overflow: 'hidden' },
+  menuRow: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingVertical: 15 },
+  menuIcon: { width: 34, height: 34, borderRadius: 9, backgroundColor: COLORS.accentSoft,
+              alignItems: 'center', justifyContent: 'center', marginRight: 14 },
+  menuIconText: { fontSize: 14, lineHeight: 19, fontWeight: '700', color: COLORS.accent },
+  menuLabel: { flex: 1, fontSize: 16, lineHeight: 22, color: COLORS.ink },
+  menuChevron: { fontSize: 20, lineHeight: 24, color: COLORS.faint },
+  optionRow: { paddingHorizontal: 18, paddingVertical: 15 },
+  scrollChips: { flexDirection: 'row', gap: 8, paddingRight: 4 },
+  miniHint: { fontSize: 13, lineHeight: 18, color: COLORS.sub },
   feedback: { marginHorizontal: 20, marginTop: 14, backgroundColor: COLORS.accentSoft,
               borderRadius: 10, paddingHorizontal: 14, paddingVertical: 10 },
   feedbackText: { color: COLORS.accent, fontSize: 14, lineHeight: 20, fontWeight: '600' },

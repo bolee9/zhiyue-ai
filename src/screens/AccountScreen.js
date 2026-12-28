@@ -99,12 +99,19 @@ export default function AccountScreen({ onBack, onSynced }) {
       { text: '取消', style: 'cancel' },
       { text: label, style: action === 'purge' ? 'destructive' : 'default', onPress: async () => {
         try {
-          if (action === 'restore') { await restoreTrash(item.id); await doSync(); }
+          if (action === 'restore') { await restoreTrash(item.id, item.table); await doSync(); }
           else await purgeTrash(item.id);
           await loadTrash();
         } catch (e) { Alert.alert(label + '失败', e.message); }
       } },
     ]);
+  };
+
+  const toggleEngine = async v => {
+    const next = { ...state, syncEngine: v ? 'v1' : 'legacy' };
+    await saveSyncState(next);
+    setState(next);
+    flash(v ? '已切换新版同步引擎（v1），下次同步生效' : '已回退旧版同步引擎');
   };
 
   const toggleFileSync = async v => {
@@ -146,6 +153,9 @@ export default function AccountScreen({ onBack, onSynced }) {
             <Text style={styles.line}>账号：{state.email}</Text>
             <Text style={styles.line}>上次同步：{fmtTime(state.lastSyncAt)}</Text>
             {!!state.lastError && <Text style={styles.errorLine}>上次错误：{state.lastError}</Text>}
+            {(state.pendingChanges || []).length > 0 && (
+              <Text style={styles.errorLine}>有 {state.pendingChanges.length} 条待同步（网络恢复后自动重试）</Text>
+            )}
             <TouchableOpacity style={styles.primaryBtn} onPress={doSync} disabled={busy === 'sync'}>
               <Text style={styles.primaryBtnText}>{busy === 'sync' ? '同步中…' : '立即同步'}</Text>
             </TouchableOpacity>
@@ -180,6 +190,13 @@ export default function AccountScreen({ onBack, onSynced }) {
           本地删除会同步删除其他设备，云端回收站保留 30 天可恢复。
           AI Key、语音令牌等密钥只存本机，不进同步。
         </Text>
+        <View style={styles.switchRow}>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.line}>新版同步引擎（v1）</Text>
+            <Text style={styles.hint}>默认关闭走旧版同步；开启后走结构化接口（进度/笔记/生词/播客/统计/AI 对话），后台也可远程开关与回退。</Text>
+          </View>
+          <Switch value={state.syncEngine === 'v1'} onValueChange={toggleEngine} />
+        </View>
         <View style={styles.switchRow}>
           <View style={{ flex: 1 }}>
             <Text style={styles.line}>书籍文件同步</Text>

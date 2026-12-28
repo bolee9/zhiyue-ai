@@ -36,6 +36,8 @@ const FEATURE_FLAGS = [
   ['discoverHotWords', '发现页搜索热词'],
   ['podcastRecommendations', '播客页后台推荐区'],
   ['announcements', '公告横幅'],
+  ['syncV1', '新版同步引擎 v1（默认关，开=切 v1，关=回退旧版）'],
+  ['syncAiChats', 'AI 对话进 v1 同步'],
 ];
 
 function str(v) { return typeof v === 'string' ? v.trim() : ''; }

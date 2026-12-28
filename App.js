@@ -153,6 +153,7 @@ export default function App() {
   /** 账号同步：打开 App 拉取、切后台推送、阅读进度变化防抖推送（未登录静默跳过） */
   const syncOptionsRef = useRef(null);
   syncOptionsRef.current = {
+    remoteConfig,
     onSettingsApplied: merged => { if (merged) setSettings(merged); setRefreshKey(k => k + 1); },
   };
   useEffect(() => {

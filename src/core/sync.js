@@ -1,7 +1,15 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as FileSystem from 'expo-file-system';
-import { listBooks, saveBooksMeta, loadSettings, saveSettings } from './store';
+import {
+  listBooks, saveBooksMeta, loadSettings, saveSettings,
+  loadVocab, saveVocab, loadPodcastSubs, savePodcastSubs,
+  loadPodcastProgress, savePodcastProgress, loadStats, saveStats,
+  loadAiChats, saveAiChats,
+} from './store';
 import { buildRecords, diffLocal, applyRemoteToBooks } from './syncCore';
+import {
+  buildChanges, diffChanges, applyChangesToBooks, resolveSyncEngine, changeKey,
+} from './syncV1Core';
 import { splitSyncSecrets, mergeSyncSecrets } from './secureSecrets';
 import { secureGetJson, secureSetJson, SYNC_SECRETS_KEY } from './secureStore';
 
@@ -17,6 +25,9 @@ const DEFAULT_STATE = {
   serverUrl: '', email: '', token: '', refreshToken: '',
   lastSyncAt: 0, lastSeq: 0, base: {}, basePayloads: {},
   tombstones: {}, orphans: [], fileSync: false, lastError: '',
+  // v1 结构化同步（步骤 2）：默认 legacy，后台 featureFlags.syncV1 灰度/回退
+  syncEngine: 'legacy', v1Cursor: 0, v1Base: {}, v1BasePayloads: {},
+  v1Tombstones: {}, v1Orphans: [], pendingChanges: [],
 };
 
 export async function loadSyncState() {
@@ -81,13 +92,23 @@ export async function checkHealth(serverUrl) {
 export async function registerOrLogin(serverUrl, email, password, mode) {
   const state = await loadSyncState();
   state.serverUrl = trimUrl(serverUrl);
-  const data = await api(state, mode === 'register' ? '/auth/register' : '/auth/login', {
-    method: 'POST', body: { email: email.trim(), password },
-  });
+  let data;
+  try {
+    data = await api(state, mode === 'register' ? '/v1/auth/register' : '/v1/auth/login', {
+      method: 'POST', body: { email: email.trim(), password },
+    });
+  } catch (e) {
+    if (!/HTTP 404|HTTP 405/.test(e.message)) throw e; // 旧自建服务无 v1 路由时回退
+    data = await api(state, mode === 'register' ? '/auth/register' : '/auth/login', {
+      method: 'POST', body: { email: email.trim(), password },
+    });
+  }
   // 换账号登录时重置同步基线，避免串号
   if (state.email && state.email !== data.email) {
     state.base = {}; state.basePayloads = {}; state.tombstones = {};
     state.orphans = []; state.lastSeq = 0; state.lastSyncAt = 0;
+    state.v1Base = {}; state.v1BasePayloads = {}; state.v1Tombstones = {};
+    state.v1Orphans = []; state.v1Cursor = 0; state.pendingChanges = [];
   }
   state.email = data.email;
   state.token = data.token;
@@ -105,6 +126,8 @@ export async function logout() {
   state.token = ''; state.refreshToken = ''; state.email = '';
   state.base = {}; state.basePayloads = {}; state.tombstones = {};
   state.orphans = []; state.lastSeq = 0; state.lastSyncAt = 0;
+  state.v1Base = {}; state.v1BasePayloads = {}; state.v1Tombstones = {};
+  state.v1Orphans = []; state.v1Cursor = 0; state.pendingChanges = [];
   await saveSyncState(state);
   return state;
 }
@@ -114,12 +137,28 @@ let syncing = false;
  * 执行一次同步：拉取远端变更并应用 -> 计算本地变更（含删除墓碑）-> 推送。
  * onSettingsApplied(patch) 通知 UI 刷新设置。返回 {pushed, pulled} 或抛错。
  */
-export async function syncNow({ onSettingsApplied } = {}) {
+export async function syncNow(options = {}) {
   if (syncing) return { skipped: true };
   const state = await loadSyncState();
   if (!state.serverUrl) throw new Error('尚未配置同步服务地址');
   if (!state.token) throw new Error('尚未登录');
   syncing = true;
+  try {
+    const engine = resolveSyncEngine(state, options.remoteConfig);
+    if (engine !== state.syncEngine) { state.syncEngine = engine; }
+    return engine === 'v1'
+      ? await syncNowV1(state, options)
+      : await syncNowLegacy(state, options);
+  } catch (e) {
+    state.lastError = e.message;
+    await saveSyncState(state).catch(() => {});
+    throw e;
+  } finally {
+    syncing = false;
+  }
+}
+
+async function syncNowLegacy(state, { onSettingsApplied } = {}) {
   try {
     const settings = await loadSettings();
     let books = await listBooks();
@@ -173,14 +212,134 @@ export async function syncNow({ onSettingsApplied } = {}) {
     state.lastSyncAt = Date.now();
     state.lastError = '';
     await saveSyncState(state);
-    return { pushed: pushRecords.length, pulled: pull.records.length, lastSyncAt: state.lastSyncAt };
+    return { pushed: pushRecords.length, pulled: pull.records.length, lastSyncAt: state.lastSyncAt, engine: 'legacy' };
   } catch (e) {
-    state.lastError = e.message;
-    await saveSyncState(state).catch(() => {});
     throw e;
-  } finally {
-    syncing = false;
   }
+}
+
+/**
+ * v1 同步：先重试待同步队列 -> pull（cursor 分页）-> apply -> diff -> push 分批。
+ * push 失败（断网/5xx）changes 进 pendingChanges 持久化，下次先重试，不阻塞阅读。
+ * rejected: stale 以服务端为准更新基线，不死循环重试。
+ */
+async function syncNowV1(state, { onSettingsApplied, remoteConfig } = {}) {
+  const aiChatSync = !(remoteConfig && remoteConfig.featureFlags &&
+    remoteConfig.featureFlags.syncAiChats === false);
+  const loadExtras = async () => ({
+    vocab: await loadVocab().catch(() => []),
+    podcastSubs: (await loadPodcastSubs().catch(() => null)) || [],
+    podcastProgress: await loadPodcastProgress().catch(() => ({})),
+    stats: await loadStats().catch(() => ({ days: {} })),
+    aiChats: await loadAiChats().catch(() => ({})),
+    aiChatSync,
+  });
+  // 1) 待同步队列先重试
+  if (state.pendingChanges && state.pendingChanges.length) {
+    await pushV1(state, state.pendingChanges);
+    state.pendingChanges = [];
+    await saveSyncState(state);
+  }
+  // 2) pull 分页拉完
+  const remoteChanges = [...(state.v1Orphans || [])];
+  let cursor = state.v1Cursor || 0;
+  for (let page = 0; page < 20; page++) {
+    const pull = await api(state, '/v1/sync/pull?since=' + cursor + '&limit=500');
+    remoteChanges.push(...(pull.changes || []));
+    cursor = pull.cursor || cursor;
+    if (!pull.hasMore) break;
+  }
+  // 3) apply
+  const settings = await loadSettings();
+  let books = await listBooks();
+  const extras = await loadExtras();
+  const localChanges = buildChanges(books, settings, extras, Date.now());
+  const localByKey = {};
+  for (const c of localChanges) localByKey[changeKey(c)] = c;
+  for (const [k, deletedAt] of Object.entries(state.v1Tombstones || {})) {
+    if (!localByKey[k]) {
+      const sep = k.indexOf(':');
+      localByKey[k] = {
+        ...(state.v1BasePayloads[k] || {}),
+        table: k.slice(0, sep), id: k.slice(sep + 1),
+        updated_at: deletedAt, deleted_at: deletedAt,
+      };
+    }
+  }
+  const idsByFp = new Map(books.map(b => [b.fingerprint, b.id]));
+  const applied = applyChangesToBooks(books, remoteChanges, localByKey, state.v1Base || {}, extras);
+  books = applied.books;
+  for (const fp of applied.deletedBookFps) {
+    const localId = idsByFp.get(fp);
+    if (localId) await FileSystem.deleteAsync(BOOK_DIR + localId + '.json', { idempotent: true }).catch(() => {});
+    state.v1Tombstones['books:book:' + fp] = Date.now();
+  }
+  await saveBooksMeta(books);
+  const ep = applied.extrasPatch || {};
+  if (ep.stats) await saveStats(ep.stats).catch(() => {});
+  if (ep.vocab) await saveVocab(ep.vocab).catch(() => {});
+  if (ep.podcastSubs) await savePodcastSubs(ep.podcastSubs).catch(() => {});
+  if (ep.podcastProgress) await savePodcastProgress(ep.podcastProgress).catch(() => {});
+  if (ep.aiChats) await saveAiChats(ep.aiChats).catch(() => {});
+  if (applied.settingsPatch) {
+    const merged = { ...settings, ...applied.settingsPatch };
+    await saveSettings(merged);
+    if (onSettingsApplied) onSettingsApplied(merged);
+  }
+  state.v1Orphans = applied.orphans;
+  // 4) diff + push（失败进待同步队列）
+  const currentSettings = applied.settingsPatch
+    ? { ...settings, ...applied.settingsPatch } : settings;
+  const currentExtras = { ...extras, ...ep, aiChatSync };
+  const current = buildChanges(books, currentSettings, currentExtras, Date.now());
+  const { toPush, tombstones } = diffChanges(
+    state.v1Base || {}, current, state.v1Tombstones || {}, Date.now(), state.v1BasePayloads || {});
+  const pushList = [...toPush, ...tombstones];
+  let rejected = [];
+  if (pushList.length) {
+    try {
+      rejected = await pushV1(state, pushList);
+    } catch (e) {
+      state.pendingChanges = pushList; // 断网/5xx：持久化待重试，不丢变更
+      state.v1Cursor = cursor;
+      state.lastError = e.message;
+      await saveSyncState(state);
+      throw e;
+    }
+  }
+  for (const t of tombstones) state.v1Tombstones[changeKey(t)] = t.deleted_at;
+  // 5) 基线更新；stale 被拒的以服务端时间为准（下次 pull 对齐，不重试死循环）
+  state.v1Base = {};
+  state.v1BasePayloads = {};
+  for (const c of current) {
+    state.v1Base[changeKey(c)] = c.updated_at;
+    state.v1BasePayloads[changeKey(c)] = c;
+  }
+  for (const r of rejected) {
+    const k = r.table + ':' + r.id;
+    if (r.reason === 'stale' && r.server_updated_at) state.v1Base[k] = r.server_updated_at;
+  }
+  state.v1Cursor = cursor;
+  state.lastSyncAt = Date.now();
+  state.lastError = '';
+  await saveSyncState(state);
+  return {
+    pushed: pushList.length - rejected.length, pulled: remoteChanges.length,
+    rejected: rejected.length, pending: (state.pendingChanges || []).length,
+    lastSyncAt: state.lastSyncAt, engine: 'v1',
+  };
+}
+
+/** 分批 push（≤500/批），返回 rejected 数组 */
+async function pushV1(state, changes) {
+  const rejected = [];
+  for (let i = 0; i < changes.length; i += 500) {
+    const r = await api(state, '/v1/sync/push', {
+      method: 'POST', body: { changes: changes.slice(i, i + 500) },
+    });
+    rejected.push(...(r.rejected || []));
+  }
+  return rejected;
 }
 
 /** 防抖自动同步：进度变化/切后台时调用，失败静默（状态里留 lastError） */
@@ -192,11 +351,28 @@ export function scheduleSync(options, delayMs = 15000) {
 
 export async function fetchTrash() {
   const state = await loadSyncState();
+  if (state.syncEngine === 'v1') {
+    const data = await api(state, '/v1/trash');
+    return (data.items || []).map(it => ({
+      ...it, title: it.title || it.word || it.id,
+    }));
+  }
   const data = await api(state, '/trash');
   return data.items || [];
 }
-export async function restoreTrash(id) {
+export async function restoreTrash(id, table) {
   const state = await loadSyncState();
+  if (state.syncEngine === 'v1') {
+    await api(state, '/v1/trash/' + encodeURIComponent(id) + '/restore', {
+      method: 'POST', body: table ? { table } : {},
+    });
+    for (const k of Object.keys(state.v1Tombstones || {})) {
+      if (k.endsWith(':' + id)) delete state.v1Tombstones[k];
+    }
+    state.v1Cursor = 0; // 恢复后全量 pull 确保拉到
+    await saveSyncState(state);
+    return;
+  }
   await api(state, '/trash/restore', { method: 'POST', body: { id } });
   delete state.tombstones[id];
   state.lastSeq = 0; // 恢复记录 seq 已更新，重置游标确保拉到

@@ -11,6 +11,7 @@ import {
   buildChanges, diffChanges, applyChangesToBooks, resolveSyncEngine, changeKey,
 } from './syncV1Core';
 import { splitSyncSecrets, mergeSyncSecrets } from './secureSecrets';
+import { planUploads, planDownloads, enqueueRetry, dequeueRetry } from './fileSync';
 import { secureGetJson, secureSetJson, SYNC_SECRETS_KEY } from './secureStore';
 
 /**
@@ -28,6 +29,7 @@ const DEFAULT_STATE = {
   // v1 结构化同步（步骤 2）：默认 legacy，后台 featureFlags.syncV1 灰度/回退
   syncEngine: 'legacy', v1Cursor: 0, v1Base: {}, v1BasePayloads: {},
   v1Tombstones: {}, v1Orphans: [], pendingChanges: [],
+  fileSyncedFps: [], fileRetry: [], fileSyncStatus: null,
 };
 
 export async function loadSyncState() {
@@ -146,9 +148,21 @@ export async function syncNow(options = {}) {
   try {
     const engine = resolveSyncEngine(state, options.remoteConfig);
     if (engine !== state.syncEngine) { state.syncEngine = engine; }
-    return engine === 'v1'
+    // 文件同步（步骤4）：先上传本地书文件并写回 r2FileKey 随元数据推送，
+    // 元数据同步后再下载云端占位书缺失的正文。失败进重试队列不阻塞数据同步。
+    let fileResult = null;
+    if (state.fileSync) {
+      fileResult = await syncBookFiles(state, options).catch(e => ({ error: e.message }));
+    }
+    const result = engine === 'v1'
       ? await syncNowV1(state, options)
       : await syncNowLegacy(state, options);
+    if (state.fileSync) {
+      const dl = await downloadMissingBooks(state, options).catch(e => ({ error: e.message }));
+      fileResult = { ...(fileResult || {}), ...(dl || {}) };
+      await saveSyncState(state).catch(() => {});
+    }
+    return { ...result, fileSync: fileResult };
   } catch (e) {
     state.lastError = e.message;
     await saveSyncState(state).catch(() => {});
@@ -347,6 +361,104 @@ let debounceTimer = null;
 export function scheduleSync(options, delayMs = 15000) {
   if (debounceTimer) clearTimeout(debounceTimer);
   debounceTimer = setTimeout(() => { syncNow(options).catch(() => {}); }, delayMs);
+}
+
+/** 上传本地书籍正文 JSON 到 R2（fingerprint 作 file_hash 去重），写回 r2FileKey */
+async function syncBookFiles(state, options = {}) {
+  const books = await listBooks();
+  const uploads = planUploads(books, state.fileSyncedFps);
+  let uploaded = 0; let deduped = 0; let lastError = '';
+  const report = (phase, done, total) => {
+    state.fileSyncStatus = { phase, done, total, at: Date.now() };
+    if (options.onFileProgress) options.onFileProgress(state.fileSyncStatus);
+  };
+  for (let i = 0; i < uploads.length; i++) {
+    const b = uploads[i];
+    report('upload', i, uploads.length);
+    try {
+      const uri = BOOK_DIR + b.id + '.json';
+      const info = await FileSystem.getInfoAsync(uri);
+      if (!info.exists) continue;
+      const cred = await api(state, '/v1/files/upload-url', {
+        method: 'POST',
+        body: { file_hash: b.fingerprint, size: info.size || 1, ext: 'json',
+                kind: 'book', book_id: 'book:' + b.fingerprint },
+      });
+      if (cred.deduped) {
+        deduped++;
+      } else {
+        const up = await FileSystem.uploadAsync(
+          trimUrl(state.serverUrl) + cred.uploadUrl, uri, {
+            httpMethod: 'PUT',
+            uploadType: FileSystem.FileSystemUploadType.BINARY_CONTENT,
+            headers: { Authorization: 'Bearer ' + state.token,
+                       'Content-Type': 'application/json' },
+          });
+        if (up.status < 200 || up.status >= 300) {
+          throw new Error(up.status === 413 ? '云端文件配额不足（8GB）'
+            : '上传失败 HTTP ' + up.status);
+        }
+        uploaded++;
+      }
+      b.r2FileKey = cred.key;
+      b.metaUpdatedAt = Date.now();
+      if (!state.fileSyncedFps.includes(b.fingerprint)) state.fileSyncedFps.push(b.fingerprint);
+      state.fileRetry = dequeueRetry(state.fileRetry, b.fingerprint, 'upload');
+    } catch (e) {
+      lastError = /配额/.test(e.message) ? e.message
+        : '《' + b.title + '》' + e.message;
+      state.fileRetry = enqueueRetry(state.fileRetry,
+        { fp: b.fingerprint, action: 'upload', title: b.title, error: e.message });
+      if (/配额/.test(e.message)) break; // 配额满不再逐本试
+    }
+  }
+  await saveBooksMeta(books);
+  state.fileSyncStatus = lastError
+    ? { phase: 'error', error: lastError, retryCount: state.fileRetry.length, at: Date.now() }
+    : { phase: 'done', uploaded, deduped, downloaded: 0, at: Date.now() };
+  await saveSyncState(state);
+  return { uploaded, deduped, error: lastError || undefined };
+}
+
+/** 下载云端占位书正文，成功后解除 syncedOnly */
+async function downloadMissingBooks(state, options = {}) {
+  const books = await listBooks();
+  const downloads = planDownloads(books);
+  let downloaded = 0; let lastError = '';
+  for (let i = 0; i < downloads.length; i++) {
+    const b = downloads[i];
+    state.fileSyncStatus = { phase: 'download', done: i, total: downloads.length, at: Date.now() };
+    if (options.onFileProgress) options.onFileProgress(state.fileSyncStatus);
+    try {
+      const dirInfo = await FileSystem.getInfoAsync(BOOK_DIR);
+      if (!dirInfo.exists) await FileSystem.makeDirectoryAsync(BOOK_DIR, { intermediates: true });
+      const dest = BOOK_DIR + b.id + '.json';
+      const dl = await FileSystem.downloadAsync(
+        trimUrl(state.serverUrl) + '/v1/files/' + b.r2FileKey, dest,
+        { headers: { Authorization: 'Bearer ' + state.token } });
+      if (dl.status < 200 || dl.status >= 300) throw new Error('下载失败 HTTP ' + dl.status);
+      const content = JSON.parse(await FileSystem.readAsStringAsync(dest));
+      b.syncedOnly = false;
+      b.chapters = (content.chapters || []).length || b.chapters;
+      b.chapterParas = (content.chapters || []).map(c => (c.paragraphs || []).length);
+      b.totalParas = b.chapterParas.reduce((n, x) => n + x, 0);
+      if (!state.fileSyncedFps.includes(b.fingerprint)) state.fileSyncedFps.push(b.fingerprint);
+      state.fileRetry = dequeueRetry(state.fileRetry, b.fingerprint, 'download');
+      downloaded++;
+    } catch (e) {
+      lastError = '《' + b.title + '》' + e.message;
+      state.fileRetry = enqueueRetry(state.fileRetry,
+        { fp: b.fingerprint, action: 'download', title: b.title, error: e.message });
+    }
+  }
+  if (downloads.length) await saveBooksMeta(books);
+  const prev = state.fileSyncStatus || {};
+  state.fileSyncStatus = lastError
+    ? { phase: 'error', error: lastError, retryCount: state.fileRetry.length, at: Date.now() }
+    : { phase: 'done', uploaded: prev.uploaded || 0, deduped: prev.deduped || 0,
+        downloaded, at: Date.now() };
+  await saveSyncState(state);
+  return { downloaded, error: lastError || undefined };
 }
 
 async function fetchTrashRaw() {

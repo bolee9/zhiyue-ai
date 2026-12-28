@@ -42,7 +42,7 @@ function buildRecords(books, settings, now) {
         fingerprint: fp, title: b.title, author: b.author, format: b.format,
         chapters: b.chapters, chars: b.chars, category: b.category,
         pinned: !!b.pinned, finished: !!b.finished, addedAt: b.addedAt,
-        lastReadAt: b.lastReadAt || 0,
+        lastReadAt: b.lastReadAt || 0, r2FileKey: b.r2FileKey || null,
       },
       updated_at: b.metaUpdatedAt || b.lastReadAt || b.addedAt || now,
       deleted_at: null,
@@ -195,6 +195,7 @@ function applyRemoteToBooks(books, remoteRecords, localRecordsById, base) {
             title: rec.payload.title, author: rec.payload.author,
             category: rec.payload.category, pinned: rec.payload.pinned,
             finished: rec.payload.finished, metaUpdatedAt: rec.updated_at,
+            r2FileKey: rec.payload.r2FileKey || existing.r2FileKey || null,
           });
         } else {
           result.unshift({
@@ -206,6 +207,7 @@ function applyRemoteToBooks(books, remoteRecords, localRecordsById, base) {
             addedAt: rec.payload.addedAt || rec.updated_at,
             lastReadAt: rec.payload.lastReadAt || 0,
             pinned: !!rec.payload.pinned, finished: !!rec.payload.finished,
+            r2FileKey: rec.payload.r2FileKey || null,
             progress: { chapter: 0, paragraph: 0, updatedAt: rec.updated_at },
             bookmarks: [], notes: [], syncedOnly: true, metaUpdatedAt: rec.updated_at,
           });

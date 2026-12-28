@@ -8,6 +8,7 @@ import {
 } from '../core/sync';
 import { COLORS } from '../theme';
 import { trashTypeLabel } from '../core/syncCore';
+import { fileSyncStatusText } from '../core/fileSync';
 
 /** 我的 -> 账号与同步：注册/登录/退出/同步状态/手动同步/回收站/文件同步开关 */
 export default function AccountScreen({ onBack, onSynced }) {
@@ -129,7 +130,7 @@ export default function AccountScreen({ onBack, onSynced }) {
     const next = { ...state, fileSync: v };
     await saveSyncState(next);
     setState(next);
-    flash(v ? '书籍文件同步已开启（需服务端绑定 R2）' : '书籍文件同步已关闭');
+    flash(v ? '书籍文件同步已开启，下次同步上传/下载正文' : '书籍文件同步已关闭');
   };
 
   const fmtTime = ts => ts ? new Date(ts).toLocaleString('zh-CN', { hour12: false }) : '从未';
@@ -197,7 +198,10 @@ export default function AccountScreen({ onBack, onSynced }) {
         <View style={styles.switchRow}>
           <View style={{ flex: 1 }}>
             <Text style={styles.line}>书籍文件同步</Text>
-            <Text style={styles.hint}>本期接口预留，需服务端绑定 R2 存储桶后生效；关闭时只同步数据，换设备需重新导入书籍文件。</Text>
+            <Text style={styles.hint}>开启后同步时把书籍正文上传到你的云端存储（相同文件自动去重，配额 8GB），新设备登录后自动下载缺失正文；关闭时只同步数据。</Text>
+            {!!state.fileSync && !!fileSyncStatusText(state.fileSyncStatus) && (
+              <Text style={styles.hint}>{fileSyncStatusText(state.fileSyncStatus)}</Text>
+            )}
           </View>
           <Switch value={!!state.fileSync} onValueChange={toggleFileSync}
             trackColor={{ false: '#D8DCD9', true: '#1F3D33' }} thumbColor="#fff" />

@@ -45,7 +45,7 @@ function buildChanges(books, settings, extras, now) {
     changes.push({
       table: 'books', id: bookId,
       title: b.title, author: b.author, format: b.format,
-      file_hash: fp, shelf_category: b.category,
+      file_hash: fp, r2_file_key: b.r2FileKey || null, shelf_category: b.category,
       chapters: b.chapters || 0, chars: b.chars || 0,
       pinned: b.pinned ? 1 : 0, finished: b.finished ? 1 : 0,
       added_at: b.addedAt || 0, last_read_at: b.lastReadAt || 0,
@@ -313,6 +313,7 @@ function applyChangesToBooks(books, changes, localByKey, base, localExtras) {
           Object.assign(existing, {
             title: c.title, author: c.author, category: c.shelf_category,
             pinned: !!c.pinned, finished: !!c.finished, metaUpdatedAt: c.updated_at,
+            r2FileKey: c.r2_file_key || existing.r2FileKey || null,
           });
         } else {
           result.unshift({

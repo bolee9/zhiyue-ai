@@ -63,3 +63,18 @@ ok(syncCore.trashTypeLabel(trashItems[0]) === '书籍' &&
    syncCore.trashTypeLabel(trashItems[4]) === '书签' &&
    syncCore.trashTypeLabel(trashItems[5]) === '生词', '回收站类型标签');
 console.log('v055 trash ok');
+const fileSync = require('../src/core/fileSync');
+const fb = [
+  { id: '1', fingerprint: 'aaa', title: 'A' },
+  { id: '2', fingerprint: 'bbb', title: 'B', syncedOnly: true, r2FileKey: 'users/u/bbb.json' },
+  { id: '3', fingerprint: 'ccc', title: 'C', syncedOnly: true },
+];
+ok(fileSync.planUploads(fb, []).length === 1, '上传计划只本地书');
+ok(fileSync.planUploads(fb, ['aaa']).length === 0, '已同步跳过上传');
+ok(fileSync.planDownloads(fb).length === 1, '下载计划占位带key');
+let q = fileSync.enqueueRetry([], { fp: 'aaa', action: 'upload', error: '断网' }, 1);
+q = fileSync.enqueueRetry(q, { fp: 'aaa', action: 'upload', error: '断网' }, 2);
+ok(q.length === 1 && q[0].attempts === 2, '重试队列合并计数');
+ok(fileSync.dequeueRetry(q, 'aaa', 'upload').length === 0, '成功出队');
+ok(fileSync.fileSyncStatusText({ phase: 'done', uploaded: 2, deduped: 1, downloaded: 3 }).includes('下载 3'), '状态文案');
+console.log('v055 filesync ok');

@@ -65,6 +65,20 @@ function ScrollChips({ options, value, onChange }) {
   );
 }
 
+/** 3 列网格选项（语速 6 项完整显示不截断） */
+function GridChips({ options, value, onChange }) {
+  return (
+    <View style={styles.gridChips}>
+      {options.map(o => (
+        <TouchableOpacity key={String(o.value)} onPress={() => onChange(o.value)}
+          style={[styles.chip, styles.gridChip, value === o.value && styles.chipOn]}>
+          <Text style={[styles.chipText, value === o.value && styles.chipTextOn]}>{o.label}</Text>
+        </TouchableOpacity>
+      ))}
+    </View>
+  );
+}
+
 /** 选项行：标题在上、单行横滑选项在下，占满整行宽度 */
 function OptionRow({ label, children, last }) {
   return (
@@ -106,7 +120,7 @@ export default function SettingsScreen({ settings, onChange, onBack, onDataResto
     feedbackTimer.current = setTimeout(() => setFeedback(''), 2600);
   };
   // 开关/选择类：即时落盘生效 + 明确反馈
-  const set = patch => { onChange({ ...migrated, ...patch }); flash('已保存并生效'); };
+  const set = patch => { onChange(prev => ({ ...migrateTtsSettings(prev), ...patch })); flash('已保存并生效'); };
   const applySettings = (next, msg) => { onChange(next); flash(msg || '已保存并生效'); };
 
   // AI 服务配置：文本输入先存草稿，点保存才落盘
@@ -121,7 +135,7 @@ export default function SettingsScreen({ settings, onChange, onBack, onDataResto
     const clean = { aiBaseUrl: aiDraft.aiBaseUrl.trim(),
       aiApiKey: aiDraft.aiApiKey.trim(), aiModel: aiDraft.aiModel.trim() };
     setAiDraft(clean);
-    onChange({ ...migrated, ...clean });
+    onChange(prev => ({ ...migrateTtsSettings(prev), ...clean }));
     flash('AI 服务配置已保存');
   };
 
@@ -251,9 +265,7 @@ export default function SettingsScreen({ settings, onChange, onBack, onDataResto
       </View>
       <ScrollView style={styles.root} contentContainerStyle={{ paddingBottom: 240 }}>
 
-      {!!feedback && (
-        <View style={styles.feedback}><Text style={styles.feedbackText}>✓ {feedback}</Text></View>
-      )}
+
 
 
       {!section && (<>
@@ -338,7 +350,7 @@ export default function SettingsScreen({ settings, onChange, onBack, onDataResto
       {section === 'voice' && (<>
       <Card title="朗读与音色（多平台语音）">
         <OptionRow label="语速">
-          <ScrollChips value={migrated.ttsSpeed} onChange={v => set({ ttsSpeed: v })}
+          <GridChips value={migrated.ttsSpeed} onChange={v => set({ ttsSpeed: v })}
             options={[0.8, 1.0, 1.25, 1.5, 2.0, 2.5].map(n => ({ value: n, label: n + 'x' }))} />
         </OptionRow>
         <OptionRow label="定时关闭">
@@ -719,6 +731,11 @@ export default function SettingsScreen({ settings, onChange, onBack, onDataResto
       <View style={{ height: 120 }} />
       </>)}
     </ScrollView>
+    {!!feedback && (
+      <View pointerEvents="none" style={styles.feedback}>
+        <Text style={styles.feedbackText}>✓ {feedback}</Text>
+      </View>
+    )}
     <EdgeSwipeBack onBack={handleBack} />
     </View>
   );
@@ -768,10 +785,11 @@ const styles = StyleSheet.create({
   menuChevron: { fontSize: 20, lineHeight: 24, color: COLORS.faint },
   optionRow: { paddingHorizontal: 18, paddingVertical: 15 },
   scrollChips: { flexDirection: 'row', gap: 8, paddingRight: 4 },
+  gridChips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  gridChip: { flexBasis: '31.5%', alignItems: 'center', paddingHorizontal: 4 },
   miniHint: { fontSize: 13, lineHeight: 18, color: COLORS.sub },
-  feedback: { marginHorizontal: 20, marginTop: 14, backgroundColor: COLORS.accentSoft,
-              borderRadius: 10, paddingHorizontal: 14, paddingVertical: 10 },
-  feedbackText: { color: COLORS.accent, fontSize: 14, lineHeight: 20, fontWeight: '600' },
+  feedback: { position: 'absolute', left: 40, right: 40, bottom: 110, zIndex: 50, backgroundColor: '#1F3D33', borderRadius: 22, paddingHorizontal: 18, paddingVertical: 11, alignItems: 'center' },
+  feedbackText: { color: '#fff', fontSize: 14, lineHeight: 20, fontWeight: '600' },
   configList: { paddingHorizontal: 14, paddingVertical: 12 },
   configItem: { flexDirection: 'row', alignItems: 'center', borderWidth: 0.5,
                 borderColor: COLORS.line, borderRadius: 12, paddingHorizontal: 14,

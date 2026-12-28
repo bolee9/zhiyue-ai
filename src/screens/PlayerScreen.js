@@ -413,7 +413,7 @@ export default function PlayerScreen({
                   {SPEEDS.map(sp => (
                     <TouchableOpacity key={sp}
                       onPress={() => (onSpeedChange ? onSpeedChange(sp)
-                        : onSettingsChange({ ...settings, ttsSpeed: sp }))}
+                        : onSettingsChange(prev => ({ ...prev, ttsSpeed: sp })))}
                       style={[styles.chipLight, settings.ttsSpeed === sp && styles.chipLightOn]}>
                       <Text style={[styles.chipLightText,
                         settings.ttsSpeed === sp && styles.chipLightTextOn]}>{sp}x</Text>
@@ -432,7 +432,7 @@ export default function PlayerScreen({
                     { v: '30', l: '30 分钟后停止' }, { v: '60', l: '60 分钟后停止' },
                     { v: 'chapter', l: '播完本章停止' }].map(o => (
                     <TouchableOpacity key={o.v} style={styles.sheetRow}
-                      onPress={() => onSettingsChange({ ...settings, sleepTimer: o.v })}>
+                      onPress={() => onSettingsChange(prev => ({ ...prev, sleepTimer: o.v }))}>
                       <Text style={styles.sheetLabel}>{o.l}</Text>
                       {settings.sleepTimer === o.v &&
                         <PlayerIcon name="check" color="#1F3D33" size={20} />}
@@ -658,7 +658,7 @@ const styles = StyleSheet.create({
   sheetHint: { fontSize: 12, lineHeight: 17, color: '#8A938E', textAlign: 'center', marginTop: 14 },
   panelTitle: { fontSize: 17, lineHeight: 24, fontWeight: '700', color: '#232A27',
                 textAlign: 'center', marginBottom: 8 },
-  chipRowLight: { flexDirection: 'row', gap: 10, justifyContent: 'space-between',
+  chipRowLight: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, justifyContent: 'space-between',
                   flexWrap: 'wrap', paddingVertical: 14 },
   chipLight: { flexBasis: '31.5%', paddingVertical: 12, borderRadius: 14,
                backgroundColor: '#F2F4F3', alignItems: 'center' },

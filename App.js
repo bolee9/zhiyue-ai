@@ -176,8 +176,11 @@ export default function App() {
     if (listenSession || readerSession) scheduleSync(syncOptionsRef.current, 15000);
   }, [listenPosition, readPosition, listenSession, readerSession]);
 
-  const changeSettings = useCallback(s => {
+  const changeSettings = useCallback(arg => {
+    // 支持函数式更新：基于最新 settingsRef 合并，防异步旧快照覆盖刚改的定时关闭等
+    const s = typeof arg === 'function' ? arg(settingsRef.current) : arg;
     const wasSync = !!settingsRef.current.syncReadListenProgress;
+    settingsRef.current = s;
     setSettings(s);
     saveSettings(s);
     // 刚开启「同步进度」：同一本书阅读/听书对齐到一处（播放中以听书为准，否则以阅读为准）

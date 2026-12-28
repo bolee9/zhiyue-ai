@@ -7,7 +7,8 @@ import SettingsScreen from './src/screens/SettingsScreen';
 import DiscoverScreen from './src/screens/DiscoverScreen';
 import SourcesScreen from './src/screens/SourcesScreen';
 import ContinueScreen from './src/screens/ContinueScreen';
-import AiScreen from './src/screens/AiScreen';
+import AiPanel from './src/components/AiPanel';
+import { READER_ACTIONS, BOOK_ACTIONS, buildSelectionExplainPrompt } from './src/core/ai';
 import MineScreen from './src/screens/MineScreen';
 import ToolboxScreen from './src/screens/ToolboxScreen';
 import StatsScreen from './src/screens/StatsScreen';
@@ -34,7 +35,6 @@ const TABS = [
   { key: 'discover', label: '发现', icon: 'search' },
   { key: 'listen', label: '听书', icon: 'headphone' },
   { key: 'reading', label: '阅读', icon: 'book' },
-  { key: 'ai', label: 'AI助手', icon: 'ai' },
   { key: 'mine', label: '我的', icon: 'mine' },
 ];
 
@@ -68,6 +68,11 @@ export default function App() {
     loadPodcastProgress().then(p => { podcastProgressRef.current = p; setPodcastProgress(p); });
   }, []);
   const [pendingExplain, setPendingExplain] = useState('');
+  // AI 面板（取消独立 Tab）：阅读悬浮入口/选区解释/详情辅助共用同一面板与历史
+  const [aiPanel, setAiPanel] = useState(null); // {book,content,position,actions,pendingAction}
+  const openAiPanel = (book, content, position, actions, pendingAction) => {
+    setAiPanel({ book, content, position, actions, pendingAction });
+  };
   const [refreshKey, setRefreshKey] = useState(0);
   const playerRef = useRef(null);
   const settingsRef = useRef(settings);
@@ -373,7 +378,13 @@ export default function App() {
       return (
         <BookshelfScreen settings={settings} onSettingsChange={changeSettings}
           refreshKey={refreshKey}
-          onOpen={book => openBook(book)} onListen={book => openBook(book, { listen: true })} />
+          onOpen={book => openBook(book)} onListen={book => openBook(book, { listen: true })}
+          onAiAssist={async book => {
+            const content = await loadContentCached(book);
+            openAiPanel(book, content,
+              { chapter: book.progress?.chapter || 0, paragraph: book.progress?.paragraph || 0 },
+              BOOK_ACTIONS, null);
+          }} />
       );
     }
     if (tab === 'discover') {
@@ -407,15 +418,6 @@ export default function App() {
         <ContinueScreen settings={settings} refreshKey={refreshKey}
           onOpen={book => openBook(book)} onListen={book => openBook(book, { listen: true })}
           onGoShelf={() => goTab('shelf')} onGoDiscover={() => goTab('discover')} />
-      );
-    }
-    if (tab === 'ai') {
-      return (
-        <AiScreen settings={settings}
-          book={(readerSession || listenSession)?.book || null}
-          content={(readerSession || listenSession)?.content || null}
-          position={readerSession ? readPosition : listenPosition}
-          pendingExplain={pendingExplain} onOpenSettings={openSettings} />
       );
     }
     // 我的
@@ -467,6 +469,11 @@ export default function App() {
         onOpenWishlist={() => goTab('discover')}
         onOpenAccount={() => setMinePage('account')}
         onOpenToolbox={() => setMinePage('toolbox')}
+        onOpenAi={() => {
+          const sess = readerSession || listenSession;
+          openAiPanel(sess?.book || null, sess?.content || null,
+            readerSession ? readPosition : listenPosition, READER_ACTIONS, null);
+        }}
         onOpenSettings={() => setMinePage('settings')} />
     );
   };
@@ -506,10 +513,16 @@ export default function App() {
               readerSessionRef.current = sess; setReaderSession(sess);
             }}
             onAiExplain={text => {
-              setPendingExplain(text);
-              readerBookIdRef.current = null;
-              setReaderBookId(null);
-              goTab('ai');
+              // 选区 AI 解释：自动带选区+书名章节上下文，面板覆盖阅读页不离开
+              const chTitle = readerSession.content.chapters[readPosition.chapter]?.title || '';
+              setPendingExplain(buildSelectionExplainPrompt(readerSession.book, chTitle, text));
+              openAiPanel(readerSession.book, readerSession.content, readPosition,
+                READER_ACTIONS, null);
+            }}
+            onOpenAi={() => {
+              setPendingExplain('');
+              openAiPanel(readerSession.book, readerSession.content, readPosition,
+                READER_ACTIONS, null);
             }}
           />
         ) : renderTab()}
@@ -559,6 +572,7 @@ export default function App() {
           onToggle={togglePlay}
           onPrev={() => playerRef.current?.prev()}
           onJumpChapter={i => playerRef.current?.jump(i, 0)}
+          onJump={(c, para) => playerRef.current?.jump(c, para)}
           onNext={() => playerRef.current?.next()}
           onSettingsChange={changeSettings}
           onRead={() => {
@@ -592,7 +606,15 @@ export default function App() {
         onPrevEp={() => podcastStep(-1)}
         onNextEp={() => podcastStep(1)}
         onSpeed={podcastSpeed}
+        onSelectEpisode={ep => playPodcastEpisode({ name: podcastNow.subName }, ep, podcastNow.episodes)}
       />
+      <AiPanel visible={!!aiPanel} settings={settings}
+        book={aiPanel?.book || null} content={aiPanel?.content || null}
+        position={aiPanel?.position || null}
+        pendingExplain={pendingExplain} pendingAction={aiPanel?.pendingAction || null}
+        actions={aiPanel?.actions || READER_ACTIONS}
+        onOpenSettings={() => { setAiPanel(null); openSettings(); }}
+        onClose={() => { setAiPanel(null); setPendingExplain(''); }} />
     </View>
   );
 }

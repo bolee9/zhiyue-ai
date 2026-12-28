@@ -40,6 +40,47 @@ function buildSystemPrompt(book, chapterTitle) {
     '。回答必须结合用户提供的书籍原文内容；原文没有提到的内容要明确说明，不要编造书中不存在的情节或观点。用简体中文回答，条理清晰。';
 }
 
+/** 阅读页 AI 面板动作（自动关联当前书/章/上下文） */
+const READER_ACTIONS = [
+  { key: 'chapter-summary', label: '章节总结', prompt: '请总结本章的主要内容，列出关键信息与逻辑脉络。' },
+  { key: 'vocab', label: '解释词汇', prompt: '请解释本章中较难理解的词汇与概念，逐个给出通俗解释并结合原文语境。' },
+  { key: 'viewpoint', label: '分析观点', prompt: '请分析本章作者的核心观点、论证方式与可能的前提假设。' },
+  { key: 'example', label: '联系实际举例', prompt: '请把本章观点联系实际生活/工作举例说明，给出可操作的应用建议。' },
+  { key: 'qa', label: '问答', prompt: '请基于本章内容出 3 个思考问题，并逐个给出参考解答。' },
+  { key: 'note', label: '生成笔记', prompt: '请把本章整理成结构化读书笔记：核心观点、关键论据、金句摘录、行动启发。' },
+];
+
+/** 书籍详情 AI 辅助动作（跨章节） */
+const BOOK_ACTIONS = [
+  { key: 'guide', label: '全书导读', prompt: '请为这本书写一份全书导读：主题、结构、适合人群、阅读收获。', bookLevel: true },
+  { key: 'core', label: '核心观点', prompt: '请提炼这本书的核心观点，逐条说明并指出主要出自哪些章节。', bookLevel: true },
+  { key: 'chapters', label: '章节总结', prompt: '请按章节顺序逐章用一两句话总结全书内容。', bookLevel: true },
+  { key: 'plan', label: '阅读计划', prompt: '请为这本书制定一个 7 天阅读计划：每天读哪些章节、重点关注什么、预计时长。', bookLevel: true },
+  { key: 'analysis', label: '书籍分析', prompt: '请分析这本书的写作风格、论证质量、价值与局限。', bookLevel: true },
+];
+
+/** 选区 AI 解释提示：自动带选区原文 + 书名章节上下文 */
+function buildSelectionExplainPrompt(book, chapterTitle, text) {
+  return '请解释下面这段选自《' + (book?.title || '本书') + '》' +
+    (chapterTitle ? '「' + chapterTitle + '」' : '') +
+    '的文字，包括含义、生僻词语和背景，并联系本章上下文说明它的重要性：\n' + text;
+}
+
+/** 跨章节上下文：全书目录 + 各章开头节选（供全书导读/分析/跨章节提问） */
+function bookContext(content, maxChars) {
+  const limit = maxChars || 8000;
+  if (!content || !content.chapters) return '';
+  const toc = content.chapters.map((c, i) => (i + 1) + '. ' + c.title).join('\n');
+  let out = '全书目录（共 ' + content.chapters.length + ' 章）：\n' + toc + '\n\n各章节选：\n';
+  const per = Math.max(120, Math.floor((limit - out.length) / Math.max(1, content.chapters.length)));
+  for (const c of content.chapters) {
+    const text = c.paragraphs.filter(p => !String(p).startsWith('\u0001IMG:')).join(' ');
+    out += '【' + c.title + '】' + text.slice(0, per) + '\n';
+    if (out.length >= limit) break;
+  }
+  return out.slice(0, limit);
+}
+
 const QUICK_ACTIONS = [
   { key: 'summary', label: '总结本章', prompt: '请总结本章的主要内容，列出关键信息。' },
   { key: 'points', label: '核心观点', prompt: '请提取本章的核心观点，逐条列出并简要说明依据。' },
@@ -48,10 +89,13 @@ const QUICK_ACTIONS = [
   { key: 'explain', label: '解释选中文字', prompt: '请解释下面这段文字的含义，包括生僻词语和背景：\n' },
 ];
 
-function buildMessages({ book, chapterTitle, contextText, history, userText }) {
+function buildMessages({ book, chapterTitle, contextText, history, userText, extraContext }) {
   const messages = [{ role: 'system', content: buildSystemPrompt(book, chapterTitle) }];
   if (contextText) {
     messages.push({ role: 'system', content: '以下是当前章节原文（节选）：\n' + contextText });
+  }
+  if (extraContext) {
+    messages.push({ role: 'system', content: '以下是全书结构与各章节选（跨章节参考）：\n' + extraContext });
   }
   for (const m of (history || []).slice(-10)) {
     if (m.role === 'user' || m.role === 'assistant') {
@@ -69,8 +113,33 @@ function parseChatResponse(data) {
   return String(content).trim();
 }
 
+/**
+ * AI 服务单例：全 App 同一实例，配置变化时才重建。
+ * 阅读面板/详情辅助/工具箱/播放器共用，避免重复创建与配置不一致。
+ */
+let aiServiceInstance = null;
+let aiServiceFingerprint = '';
+function getAiService(settings) {
+  const fp = [settings?.aiBaseUrl || '', settings?.aiModel || '',
+    settings?.aiApiKey ? 'key' : ''].join('|');
+  if (!aiServiceInstance || fp !== aiServiceFingerprint) {
+    aiServiceFingerprint = fp;
+    const snapshot = { ...(settings || {}) };
+    aiServiceInstance = {
+      settings: snapshot,
+      isConfigured: () => isAiConfigured(snapshot),
+      ask: messages => askAiDirect(snapshot, messages),
+    };
+  }
+  return aiServiceInstance;
+}
+
 /** 发起请求；失败抛错（明确报错，不兜底假回答） */
 async function askAi(settings, messages) {
+  return getAiService(settings).ask(messages);
+}
+
+async function askAiDirect(settings, messages) {
   if (!isAiConfigured(settings)) {
     throw new Error('尚未配置 AI 服务。请到「我的 → 设置 → AI 服务」填写 API 地址、API Key 和模型名。');
   }
@@ -97,5 +166,6 @@ async function askAi(settings, messages) {
 
 module.exports = {
   isAiConfigured, chatCompletionsUrl, chapterContext, buildSystemPrompt,
-  QUICK_ACTIONS, buildMessages, parseChatResponse, askAi,
+  QUICK_ACTIONS, READER_ACTIONS, BOOK_ACTIONS, buildSelectionExplainPrompt,
+  bookContext, buildMessages, parseChatResponse, askAi, getAiService,
 };

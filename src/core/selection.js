@@ -39,6 +39,7 @@ function rangeEnd(range) { return { para: range.endPara, offset: range.endOffset
 
 /** 选区文字（跨段以换行连接） */
 function selectionText(paragraphs, range) {
+  range = snapSelection(paragraphs, range); // 复制源于选区索引且不切字形簇
   const parts = [];
   for (let p = range.startPara; p <= range.endPara; p++) {
     const text = String((paragraphs || [])[p] || '');
@@ -57,11 +58,18 @@ function expandSelection(paragraphs, pos) {
   const text = String((paragraphs || [])[pos.para] || '');
   if (!text) return normalizeSelection(pos, pos);
   const punct = '。！？；：，、,.!?;:\n';
-  let start = Math.min(pos.offset, text.length);
-  let end = start;
-  while (start > 0 && pos.offset - start < 40 && !punct.includes(text[start - 1])) start--;
-  while (end < text.length && end - pos.offset < 40 && !punct.includes(text[end])) end++;
-  if (end === start) end = Math.min(text.length, start + 1);
+  let start = snapToClusterBoundary(text, Math.min(pos.offset, text.length), -1);
+  let end = snapToClusterBoundary(text, Math.min(pos.offset, text.length), 1);
+  const anchor = start;
+  while (start > 0 && anchor - start < 40) {
+    const prev = snapToClusterBoundary(text, start - 1, -1);
+    if (punct.includes(text[prev])) break;
+    start = prev;
+  }
+  while (end < text.length && end - anchor < 40 && !punct.includes(text[end])) {
+    end = snapToClusterBoundary(text, end + 1, 1);
+  }
+  if (end === start) end = snapToClusterBoundary(text, start + 1, 1);
   return { startPara: pos.para, startOffset: start, endPara: pos.para, endOffset: end };
 }
 
@@ -256,8 +264,10 @@ function normalizeLayoutLines(rawLines, itemText) {
   for (const raw of rawLines || []) {
     let lineText = String(raw.text || '');
     // 去行尾空白（原生常把换行点空格算进本行），偏移以原文为准
-    const trimmed = lineText.replace(/[ \t]+$/, '');
+    const trimmed = lineText.replace(/[ \t\r\n]+$/, '');
     let start = text.indexOf(trimmed, cursor);
+    // 匹配位置与游标之间只能隔空白，否则是重复短语误匹配（旧版错位根因之一）
+    if (start > cursor && !/^[ \t\r\n]*$/.test(text.slice(cursor, start))) start = -1;
     if (start < 0 || !trimmed) { start = cursor; lineText = trimmed; }
     else lineText = trimmed;
     const end = Math.min(text.length, start + lineText.length);
@@ -357,6 +367,152 @@ function rangeRectsLayout(items, frames, layouts, metrics, range) {
   return rects;
 }
 
+
+/* ================= v0.4.8 选区重构：字形片段真实布局帧引擎 =================
+ * 故障根因（旧机制）：RN onTextLayout 只给行矩形、不给逐字形坐标，
+ * 行内列位置只能用字宽模型估算（columnInLine 等比校准），中英/标点/数字
+ * 混排时估算宽与真实字形宽逐字漂移，长按落点、手柄拖动、高亮矩形三者
+ * 都不准，且三者用同一估算互相「自洽」掩盖了与视觉的偏差。
+ * 新机制：正文按字形簇（grapheme cluster）拆成片段逐个渲染，
+ * 每片段 onLayout 记录真实矩形；落点/拖动/高亮全部查真实帧，
+ * 选区偏移恒为簇边界（不切开代理对/组合字符/Emoji 序列），
+ * 视觉高亮、内部选区、剪贴板文本三者逐字一致。
+ */
+
+const COMBINING_RE = /[\u0300-\u036f\u0483-\u0489\u0591-\u05bd\u064b-\u065f\u0670\u20d0-\u20f0\ufe00-\ufe0f\ufe20-\ufe2f]/;
+const SKIN_TONE_RE = /[\u{1f3fb}-\u{1f3ff}]/u;
+const REGIONAL_RE = /[\u{1f1e6}-\u{1f1ff}]/u;
+
+/** 文本拆字形簇：[{text,start,end}]，start/end 为 UTF-16 偏移且恒在簇边界 */
+function segmentText(text) {
+  const s = String(text || '');
+  const segs = [];
+  let i = 0;
+  while (i < s.length) {
+    const cp = s.codePointAt(i);
+    let j = i + (cp > 0xffff ? 2 : 1);
+    // 国旗：两个区域指示符成一簇
+    if (REGIONAL_RE.test(s.slice(i, j))) {
+      const cp2 = s.codePointAt(j);
+      if (cp2 != null && REGIONAL_RE.test(String.fromCodePoint(cp2))) {
+        j += cp2 > 0xffff ? 2 : 1;
+      }
+    }
+    // 吸收组合标记/变体选择符/肤色/键帽，以及 ZWJ 连接的后续簇
+    for (;;) {
+      if (j >= s.length) break;
+      const ncp = s.codePointAt(j);
+      const nch = String.fromCodePoint(ncp);
+      const nlen = ncp > 0xffff ? 2 : 1;
+      if (COMBINING_RE.test(nch) || SKIN_TONE_RE.test(nch) || nch === '\u20e3') {
+        j += nlen; continue;
+      }
+      if (nch === '\u200d' && j + nlen < s.length) { // ZWJ：连同下一个字形一起
+        const acp = s.codePointAt(j + nlen);
+        j += nlen + (acp > 0xffff ? 2 : 1);
+        continue;
+      }
+      break;
+    }
+    segs.push({ text: s.slice(i, j), start: i, end: j });
+    i = j;
+  }
+  return segs;
+}
+
+/** 偏移吸附到簇边界：dir<0 向前（簇首），dir>0 向后（簇尾） */
+function snapToClusterBoundary(text, offset, dir) {
+  const s = String(text || '');
+  const off = Math.max(0, Math.min(s.length, Math.floor(offset) || 0));
+  if (off === 0 || off === s.length) return off;
+  for (const seg of segmentText(s)) {
+    if (off > seg.start && off < seg.end) return dir > 0 ? seg.end : seg.start;
+    if (seg.start >= off) break;
+  }
+  return off;
+}
+
+/** 选区两端吸附簇边界（start 向前、end 向后，绝不切开字形簇） */
+function snapSelection(paragraphs, range) {
+  if (!range) return range;
+  const sp = String((paragraphs || [])[range.startPara] || '');
+  const ep = String((paragraphs || [])[range.endPara] || '');
+  return {
+    ...range,
+    startOffset: snapToClusterBoundary(sp, range.startOffset, -1),
+    endOffset: snapToClusterBoundary(ep, range.endOffset, 1),
+  };
+}
+
+/**
+ * 片段帧索引：segments = [{para,start,end,rect:{x,y,w,h}}]（阅读顺序）。
+ * 按行分组（y 中心接近视为同行），落点查找 O(行数+行内片段数)，
+ * 快速拖手柄不卡顿。坐标系由调用方统一（页面坐标或内容坐标）。
+ */
+function buildSegmentIndex(segments) {
+  const lines = [];
+  for (const seg of segments || []) {
+    if (!seg || !seg.rect) continue;
+    const cy = seg.rect.y + seg.rect.h / 2;
+    let line = lines[lines.length - 1];
+    if (!line || Math.abs(cy - line.cy) > Math.max(4, seg.rect.h / 2)) {
+      line = { y: seg.rect.y, h: seg.rect.h, cy, segments: [] };
+      lines.push(line);
+    }
+    line.segments.push(seg);
+    line.y = Math.min(line.y, seg.rect.y);
+    line.h = Math.max(line.h, seg.rect.y + seg.rect.h - line.y);
+  }
+  return { lines, segments: segments || [] };
+}
+
+/**
+ * 点 -> {para, offset}（真实帧命中，偏移恒为簇边界）。
+ * 落在片段内：左半取簇首、右半取簇尾；落在行间/段间空白：取最近行最近边界；
+ * 行首之前取行首、行尾之后取行尾。无估算、无写死偏移。
+ */
+function pointToSegmentOffset(index, x, y) {
+  const lines = (index && index.lines) || [];
+  if (!lines.length) return null;
+  let line = lines[0];
+  let bestD = Infinity;
+  for (const l of lines) {
+    const d = y < l.y ? l.y - y : y > l.y + l.h ? y - (l.y + l.h) : 0;
+    if (d < bestD) { bestD = d; line = l; if (d === 0) break; }
+  }
+  const segs = line.segments;
+  for (const seg of segs) {
+    const { x: sx, w } = seg.rect;
+    if (x < sx + w / 2) return { para: seg.para, offset: seg.start };
+    if (x < sx + w) return { para: seg.para, offset: seg.end };
+  }
+  const last = segs[segs.length - 1];
+  return { para: last.para, offset: last.end };
+}
+
+/** 选区范围 -> 高亮矩形（真实帧并集，同行相邻片段合并） */
+function rangeRectsFromSegments(index, range) {
+  const rects = [];
+  if (!index || !range) return rects;
+  for (const line of index.lines) {
+    let cur = null;
+    for (const seg of line.segments) {
+      const inRange = seg.para >= range.startPara && seg.para <= range.endPara &&
+        (seg.para > range.startPara || seg.end > range.startOffset) &&
+        (seg.para < range.endPara || seg.start < range.endOffset);
+      if (!inRange) { cur = null; continue; }
+      if (cur && Math.abs(seg.rect.x - (cur.x + cur.w)) < 2) {
+        cur.w = seg.rect.x + seg.rect.w - cur.x;
+        cur.h = Math.max(cur.h, seg.rect.h);
+      } else {
+        cur = { x: seg.rect.x, y: seg.rect.y, w: seg.rect.w, h: seg.rect.h };
+        rects.push(cur);
+      }
+    }
+  }
+  return rects;
+}
+
 module.exports = {
   menuPosition, toLocalPoint, handleDragPoint,
   glyphWidth, glyphTextWidth, normalizeLayoutLines,
@@ -364,4 +520,6 @@ module.exports = {
   HIGHLIGHT_COLORS, highlightColor, comparePos, normalizeSelection,
   rangeStart, rangeEnd, selectionText, expandSelection, wrapLines,
   pointToOffset, rangeRects, highlightRange, hitTestRects,
+  segmentText, snapToClusterBoundary, snapSelection,
+  buildSegmentIndex, pointToSegmentOffset, rangeRectsFromSegments,
 };

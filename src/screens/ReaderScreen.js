@@ -11,7 +11,8 @@ import { normalizeHex, contrastRatio } from '../core/colors';
 import { isImagePara, imageParaName } from '../core/parsers';
 import {
   HIGHLIGHT_COLORS, highlightColor, normalizeSelection, rangeStart, rangeEnd,
-  selectionText, expandSelection, pointToOffsetLayout, rangeRectsLayout, normalizeLayoutLines,
+  selectionText, expandSelection, segmentText, buildSegmentIndex,
+  pointToSegmentOffset, rangeRectsFromSegments,
   highlightRange, hitTestRects, menuPosition, toLocalPoint, handleDragPoint,
 } from '../core/selection';
 import { Clipboard } from 'react-native';
@@ -34,7 +35,7 @@ function formatClock(d = new Date()) {
 export default function ReaderScreen({
   book, content, settings, position, listenPosition, playing,
   onBack, onListen, onListenAt, onTogglePlay, onPositionChange,
-  onSettingsChange, onBookChange, onAiExplain,
+  onSettingsChange, onBookChange, onAiExplain, onOpenAi,
 }) {
   // 阅读位置独立于听书：position=阅读进度；listenPosition 仅用于朗读高亮，
   // 翻页/目录/搜索只动阅读位置，不驱动播放器（同步开关开时由 App 层跟随）。
@@ -82,11 +83,35 @@ export default function ReaderScreen({
   }, [panel]);
   const pageAnim = useRef(new Animated.Value(0)).current;
   const barAnim = useRef(new Animated.Value(0)).current; // 工具栏滑入滑出
-  const itemFramesRef = useRef([]); // 分页模式各片段布局（与 frames state 同步）
-  const [frames, setFrames] = useState([]);
-  // 真实行布局（onTextLayout）：选区落点/高亮按真实换行映射，替代估算字宽（不精准根因）
-  const textLayoutsRef = useRef([]);
-  const [textLayouts, setTextLayouts] = useState([]);
+  // v0.4.8 选区重构：正文按字形簇逐片段渲染，每片段 onLayout 记录真实矩形，
+  // 落点/手柄/高亮全部查真实帧（旧版行矩形+字宽估算推列，混排必然漂移）。
+  const segFramesRef = useRef(new Map()); // key -> {para,start,end,rect(相对行容器)}
+  const rowFramesRef = useRef(new Map()); // rowKey -> {x,y}
+  const [layoutVersion, setLayoutVersion] = useState(0);
+  const layoutRafRef = useRef(null);
+  const scheduleLayoutUpdate = () => {
+    if (layoutRafRef.current) return;
+    layoutRafRef.current = requestAnimationFrame(() => {
+      layoutRafRef.current = null;
+      setLayoutVersion(v => v + 1);
+    });
+  };
+  const registerRowFrame = (rowKey, f) => {
+    const prev = rowFramesRef.current.get(rowKey);
+    if (prev && Math.abs(prev.x - f.x) < 0.5 && Math.abs(prev.y - f.y) < 0.5) return;
+    rowFramesRef.current.set(rowKey, { x: f.x, y: f.y });
+    scheduleLayoutUpdate();
+  };
+  const registerSegFrame = (key, seg, f) => {
+    const prev = segFramesRef.current.get(key);
+    if (prev && Math.abs(prev.rect.x - f.x) < 0.5 && Math.abs(prev.rect.y - f.y) < 0.5 &&
+        Math.abs(prev.rect.w - f.width) < 0.5 && Math.abs(prev.rect.h - f.height) < 0.5) return;
+    segFramesRef.current.set(key, {
+      para: seg.para, start: seg.start, end: seg.end,
+      rect: { x: f.x, y: f.y, w: f.width, h: f.height },
+    });
+    scheduleLayoutUpdate();
+  };
   const pageOriginRef = useRef({ x: 0, y: 0 }); // 阅读容器在屏幕上的原点（坐标校准）
   const pageBoxRef = useRef(null);
   // 文字选区（微信读书式）：长按出现选区+双手柄，松手出菜单；点已划线出改色菜单
@@ -140,37 +165,81 @@ export default function ReaderScreen({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pages, paragraph, chapter, readMode]);
 
-  // 选区几何 metrics（与分页同一宽度模型）+ 当前页片段/划线
-  const selMetrics = useMemo(() => {
-    const marginH = settings.marginH ?? READER_LAYOUT.marginH;
-    const charFactor = settings.fontFamily === 'serif' ? 1.0 : 0.99;
-    return {
-      fontSize: settings.fontSize,
-      linePx: settings.fontSize * settings.lineHeight,
-      charsPerLine: Math.max(8, Math.floor(((dualPage ? layout.w / 2 : layout.w) - marginH * 2) / (settings.fontSize * charFactor))),
-      capacity: ((dualPage ? layout.w / 2 : layout.w) - marginH * 2) / (settings.fontSize * charFactor),
-      marginH,
-    };
-  }, [layout.w, dualPage, settings.fontSize, settings.lineHeight, settings.marginH, settings.fontFamily]);
   const pageItems = pages[page]?.items || [];
   const chapterHighlights = useMemo(
     () => (book.notes || []).filter(n => n.kind === 'highlight' && n.chapter === chapter),
     [book.notes, chapter]);
+  // 当前页片段真实帧索引（分页模式，坐标=阅读容器坐标）
+  const pageIndex = useMemo(() => {
+    const segs = [];
+    pageItems.forEach((it, i) => {
+      if (isImagePara(it.text)) return;
+      const rowKey = 'p' + page + ':' + i;
+      const row = rowFramesRef.current.get(rowKey);
+      if (!row) return;
+      for (const seg of segmentText(it.text)) {
+        const f = segFramesRef.current.get(rowKey + ':' + seg.start);
+        if (!f) continue;
+        segs.push({
+          para: it.para, start: it.start + seg.start, end: it.start + seg.end,
+          rect: { x: row.x + f.rect.x, y: row.y + f.rect.y, w: f.rect.w, h: f.rect.h },
+        });
+      }
+    });
+    return buildSegmentIndex(segs);
+    // layoutVersion 变化即帧更新后重建索引
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pageItems, page, layoutVersion]);
+  // 滚动模式片段真实帧索引（坐标=内容坐标，显示时减 scrollY）
+  const [scrollY, setScrollY] = useState(0);
+  const scrollOffsetRef = useRef(0);
+  const listOriginRef = useRef({ x: 0, y: 0 });
+  const listBoxRef = useRef(null);
+  const [selecting, setSelecting] = useState(false);
+  const scrollIndex = useMemo(() => {
+    const segs = [];
+    ch.paragraphs.forEach((text, para) => {
+      if (isImagePara(text)) return;
+      const rowKey = 's' + para;
+      const row = rowFramesRef.current.get(rowKey);
+      if (!row) return;
+      for (const seg of segmentText(text)) {
+        const f = segFramesRef.current.get(rowKey + ':' + seg.start);
+        if (!f) continue;
+        segs.push({
+          para, start: seg.start, end: seg.end,
+          rect: { x: row.x + f.rect.x, y: row.y + f.rect.y, w: f.rect.w, h: f.rect.h },
+        });
+      }
+    });
+    return buildSegmentIndex(segs);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ch, layoutVersion]);
+  const activeIndex = readMode === 'page' ? pageIndex : scrollIndex;
+  const toDisplayRects = rects => (readMode === 'page'
+    ? rects
+    : rects.map(r => ({ ...r, y: r.y - scrollY })));
   const highlightRects = useMemo(() => chapterHighlights.map(note => ({
     note,
-    rects: rangeRectsLayout(pageItems, frames, textLayouts, selMetrics, highlightRange(note, ch.paragraphs)),
-  })), [chapterHighlights, pageItems, frames, selMetrics, ch]);
+    rects: toDisplayRects(rangeRectsFromSegments(activeIndex, highlightRange(note, ch.paragraphs))),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  })), [chapterHighlights, activeIndex, ch, scrollY, readMode]);
   const selectionRects = useMemo(
-    () => (selection ? rangeRectsLayout(pageItems, frames, textLayouts, selMetrics, selection) : []),
-    [selection, pageItems, frames, selMetrics]);
+    () => (selection ? toDisplayRects(rangeRectsFromSegments(activeIndex, selection)) : []),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [selection, activeIndex, scrollY, readMode]);
   // 手势回调里用的最新值 refs
   const selCtxRef = useRef({});
-  selCtxRef.current = { pageItems, frames, textLayouts, selMetrics, paragraphs: ch.paragraphs, highlightRects };
+  selCtxRef.current = { index: activeIndex, paragraphs: ch.paragraphs, highlightRects, readMode };
   useEffect(() => { clearSelection(); }, [chapter]); // 切章清选区
   useEffect(() => {
-    itemFramesRef.current = []; setFrames([]);
-    textLayoutsRef.current = []; setTextLayouts([]);
-  }, [page, chapter, layout.w, layout.h, settings.fontSize, settings.lineHeight, settings.marginH, settings.fontFamily]);
+    // 翻页/改字号/改行距/改边距：帧失效重测；选区偏移本身保留（刷新不丢选区）
+    segFramesRef.current = new Map();
+    rowFramesRef.current = new Map();
+    scheduleLayoutUpdate();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [page, chapter, layout.w, layout.h, settings.fontSize, settings.lineHeight,
+      settings.marginH, settings.fontFamily, settings.fontWeight, readMode]);
 
   const chapterChars = useMemo(
     () => content.chapters.map(c => c.paragraphs.reduce((n, p) => n + p.length, 0)),
@@ -216,8 +285,8 @@ export default function ReaderScreen({
     pageAnim.setValue(dir * 36);
     Animated.timing(pageAnim, { toValue: 0, duration: 180, useNativeDriver: true }).start();
   };
-  const turnPage = dir => {
-    clearSelection();
+  const turnPage = (dir, opts = {}) => {
+    if (!opts.keepSelection) clearSelection();
     // 用 pageRef 取最新页码：一次手势翻一页，连续手势不依赖渲染时序
     const target = dualPage
       ? (() => {
@@ -250,19 +319,33 @@ export default function ReaderScreen({
     const { x, y } = toLocalPoint(px, py, pageOriginRef.current);
     setDragPoint({ x, y });
     const ctx = selCtxRef.current;
-    const pos = pointToOffsetLayout(ctx.pageItems, ctx.frames, ctx.textLayouts, ctx.selMetrics, x, y);
+    const pos = pointToSegmentOffset(ctx.index, x, y);
+    if (!pos) return;
     anchorRef.current = pos;
     selectingRef.current = true;
+    setSelecting(true);
     setActiveNoteId(null);
     setSelMenu(null);
     setSelection(expandSelection(ctx.paragraphs, pos));
   };
+  const edgeTurnRef = useRef(0);
+  const maybeEdgeTurn = x => {
+    // 拖选到页边缘自动翻页，选区锚点保留，实现跨页选择
+    const now = Date.now();
+    if (now - edgeTurnRef.current < 650) return;
+    if (x > layout.w - 20 && pageRef.current < pages.length - 1) {
+      edgeTurnRef.current = now; turnRef.current(1, { keepSelection: true });
+    } else if (x < 20 && pageRef.current > 0) {
+      edgeTurnRef.current = now; turnRef.current(-1, { keepSelection: true });
+    }
+  };
   const dragSelectionTo = (px, py) => {
     const { x, y } = toLocalPoint(px, py, pageOriginRef.current);
     setDragPoint({ x, y });
+    maybeEdgeTurn(x);
     const ctx = selCtxRef.current;
-    const pos = pointToOffsetLayout(ctx.pageItems, ctx.frames, ctx.textLayouts, ctx.selMetrics, x, y);
-    if (anchorRef.current) setSelection(normalizeSelection(anchorRef.current, pos));
+    const pos = pointToSegmentOffset(ctx.index, x, y);
+    if (pos && anchorRef.current) setSelection(normalizeSelection(anchorRef.current, pos));
   };
   const selGestureRef = useRef({});
   selGestureRef.current = { startSelectionAt, dragSelectionTo };
@@ -295,6 +378,7 @@ export default function ReaderScreen({
       if (selectingRef.current) {
         // 长按拖选松手：弹出选区菜单（划线多色/笔记/复制/AI解释）
         selectingRef.current = false;
+        setSelecting(false);
         setDragPoint(null);
         setSelMenu('selection');
         Animated.timing(pageAnim, { toValue: 0, duration: 160, useNativeDriver: true }).start();
@@ -324,32 +408,50 @@ export default function ReaderScreen({
     },
     onPanResponderTerminate: () => {
       if (longPressTimerRef.current) { clearTimeout(longPressTimerRef.current); longPressTimerRef.current = null; }
-      if (selectingRef.current) { selectingRef.current = false; setSelMenu('selection'); }
+      if (selectingRef.current) { selectingRef.current = false; setSelecting(false); setSelMenu('selection'); }
       Animated.timing(pageAnim, { toValue: 0, duration: 160, useNativeDriver: true }).start();
     },
   }), [pageAnim]);
 
-  // 滚动模式点按：短按<300ms、位移<12 才判定；中央40%呼出/隐藏工具栏，左右滚一屏；
-  // 长按450ms出段落菜单；滑动阅读时取消判定。段落 Text 不挂 onPress/onLongPress 防抢 responder。
+  // 滚动模式手势：短按点按（中央工具栏/左右滚屏/点划线菜单/点空白清选区）；
+  // 长按进入真选区（真实帧命中，跨行跨段），拖动调整、松手出菜单，选区中禁滚动防偏移。
+  const scrollPoint = (pageX, pageY) => ({
+    x: pageX - listOriginRef.current.x,
+    y: pageY - listOriginRef.current.y + scrollOffsetRef.current, // 内容坐标
+  });
   const onTouchStart = e => {
     const { pageX, pageY } = e.nativeEvent;
     touchRef.current = { x: pageX, y: pageY, t: Date.now(), moved: false };
     if (longPressTimerRef.current) clearTimeout(longPressTimerRef.current);
     longPressTimerRef.current = setTimeout(() => {
       longPressTimerRef.current = null;
-      const vis = viewableRef.current;
-      let para = paragraph;
-      if (vis.length) {
-        const idx = Math.min(vis.length - 1, Math.max(0, Math.floor((pageY / SCREEN_H) * vis.length)));
-        para = vis[idx];
-      }
-      if (menuRef.current) menuRef.current(para);
+      const pt = scrollPoint(pageX, pageY);
+      const ctx = selCtxRef.current;
+      const pos = pointToSegmentOffset(ctx.index, pt.x, pt.y);
+      if (!pos) return;
+      anchorRef.current = pos;
+      selectingRef.current = true;
+      setSelecting(true);
+      setActiveNoteId(null);
+      setSelMenu(null);
+      setDragPoint({ x: pt.x, y: pt.y - scrollOffsetRef.current });
+      setSelection(expandSelection(ctx.paragraphs, pos));
     }, 450);
   };
   const onTouchMove = e => {
     const s0 = touchRef.current;
     if (!s0) return;
-    if (Math.abs(e.nativeEvent.pageX - s0.x) > 12 || Math.abs(e.nativeEvent.pageY - s0.y) > 12) {
+    const { pageX, pageY } = e.nativeEvent;
+    if (selectingRef.current) {
+      const pt = scrollPoint(pageX, pageY);
+      setDragPoint({ x: pt.x, y: pt.y - scrollOffsetRef.current });
+      const pos = pointToSegmentOffset(selCtxRef.current.index, pt.x, pt.y);
+      if (pos && anchorRef.current) {
+        setSelection(normalizeSelection(anchorRef.current, pos));
+      }
+      return;
+    }
+    if (Math.abs(pageX - s0.x) > 12 || Math.abs(pageY - s0.y) > 12) {
       s0.moved = true;
       if (longPressTimerRef.current) { clearTimeout(longPressTimerRef.current); longPressTimerRef.current = null; }
     }
@@ -359,9 +461,25 @@ export default function ReaderScreen({
     touchRef.current = null;
     const wasLong = !longPressTimerRef.current;
     if (longPressTimerRef.current) { clearTimeout(longPressTimerRef.current); longPressTimerRef.current = null; }
+    if (selectingRef.current) {
+      selectingRef.current = false;
+      setSelecting(false);
+      setDragPoint(null);
+      setSelMenu('selection');
+      return;
+    }
     if (!s0 || s0.moved || wasLong) return;
     if (Date.now() - s0.t > 300) return;
     const x = e.nativeEvent.pageX;
+    const lp = { x: x - listOriginRef.current.x, y: e.nativeEvent.pageY - listOriginRef.current.y };
+    const hit = selCtxRef.current.highlightRects.find(h => hitTestRects(h.rects, lp.x, lp.y));
+    if (hit) {
+      setActiveNoteId(hit.note.id);
+      setSelection(highlightRange(hit.note, selCtxRef.current.paragraphs));
+      setSelMenu('highlight');
+      return;
+    }
+    if (selectionRef.current) { clearSelection(); return; }
     if (x < SCREEN_W * 0.3) {
       listRef.current?.scrollToOffset({ offset: Math.max(0, offsetRef.current - SCREEN_H * 0.8), animated: true });
     } else if (x > SCREEN_W * 0.7) {
@@ -373,6 +491,9 @@ export default function ReaderScreen({
   const onTouchCancel = () => {
     touchRef.current = null;
     if (longPressTimerRef.current) { clearTimeout(longPressTimerRef.current); longPressTimerRef.current = null; }
+    if (selectingRef.current) {
+      selectingRef.current = false; setSelecting(false); setDragPoint(null); setSelMenu('selection');
+    }
   };
 
   const addBookmark = async () => {
@@ -460,7 +581,7 @@ export default function ReaderScreen({
       kind: 'highlight', chapter,
       paragraph: range.startPara, startOffset: range.startOffset,
       endParagraph: range.endPara, endOffset: range.endOffset,
-      color: colorKey, excerpt: text.slice(0, 500), text: noteText,
+      color: colorKey, excerpt: text, text: noteText, // excerpt 存全文，复制划线逐字一致
     });
     if (u) onBookChange(u);
     clearSelection();
@@ -503,8 +624,12 @@ export default function ReaderScreen({
     setDragPoint({ x, y });
     const range = selectionRef.current;
     if (!range) return;
+    if (readMode === 'page') maybeEdgeTurn(x);
     const ctx = selCtxRef.current;
-    const pos = pointToOffsetLayout(ctx.pageItems, ctx.frames, ctx.textLayouts, ctx.selMetrics, x, y);
+    // 滚动模式手柄坐标是显示坐标，查帧前换算回内容坐标
+    const cy = readMode === 'page' ? y : y + scrollOffsetRef.current;
+    const pos = pointToSegmentOffset(ctx.index, x, cy);
+    if (!pos) return;
     const other = which === 'start' ? rangeEnd(range) : rangeStart(range);
     setSelection(normalizeSelection(pos, other));
   };
@@ -522,7 +647,7 @@ export default function ReaderScreen({
         : { text: '划线标记', onPress: async () => {
             const u = await addNote(book.id, { kind: 'highlight', chapter, paragraph: index,
               startOffset: 0, endParagraph: index, endOffset: text.length, color: 'gold',
-              excerpt: text.slice(0, 500), text: '' }); if (u) onBookChange(u); } },
+              excerpt: text, text: '' }); if (u) onBookChange(u); } },
       { text: '写笔记', onPress: () => {
           Alert.prompt('写笔记', text.slice(0, 60), async noteText => {
             if (!noteText) return;
@@ -604,6 +729,25 @@ export default function ReaderScreen({
     setColorMsg('✓ 颜色已保存并生效');
   };
 
+  // 字形片段行：逐簇渲染并记录真实帧（选区命中/高亮的唯一几何来源）
+  const segStyle = index => ({
+    color: index === listenPara ? theme.accent : theme.text,
+    fontSize: settings.fontSize,
+    lineHeight: settings.fontSize * settings.lineHeight,
+    fontFamily: fontFamilyOf(settings),
+    fontWeight: settings.fontWeight || '400',
+  });
+  const renderSegments = (rowKey, para, text, baseOffset) => (
+    <View key={rowKey} style={styles.segRow}>
+      {segmentText(text).map(seg => (
+        <SegmentText key={rowKey + ':' + seg.start}
+          text={seg.text} style={segStyle(para)}
+          onSegLayout={f => registerSegFrame(rowKey + ':' + seg.start,
+            { para, start: baseOffset + seg.start, end: baseOffset + seg.end }, f)} />
+      ))}
+    </View>
+  );
+
   return (
     <View style={[styles.root, { backgroundColor: theme.bg }]}
       onLayout={e => setLayout({ w: e.nativeEvent.layout.width, h: e.nativeEvent.layout.height })}>
@@ -625,47 +769,18 @@ export default function ReaderScreen({
             {pageItems.map((it, i) => isImagePara(it.text) ? (
               <TouchableOpacity key={page + '-' + i + '-img'}
                 onPress={() => setZoomImage(imageParaName(it.text))}
-                onLayout={e => {
-                  const f = e.nativeEvent.layout;
-                  const next = [...itemFramesRef.current];
-                  next[i] = f;
-                  itemFramesRef.current = next;
-                  setFrames(next);
-                }}
                 style={{ marginBottom: settings.paraSpacing ?? READER_LAYOUT.defaultParaSpacing }}>
                 <Image source={{ uri: imageUri(imageParaName(it.text)) }}
                   style={{ width: '100%', height: 240, borderRadius: 8 }}
                   resizeMode="contain" />
               </TouchableOpacity>
             ) : (
-              <Text key={page + '-' + i + '-' + it.para + '-' + it.start}
-                onTextLayout={e => {
-                  const lines = normalizeLayoutLines(e.nativeEvent.lines, it.text);
-                  const prev = textLayoutsRef.current[i];
-                  const sig = lines.map(l => l.start + ':' + l.end).join('|');
-                  if (!prev || prev._sig !== sig) {
-                    lines._sig = sig;
-                    const next = [...textLayoutsRef.current];
-                    next[i] = lines;
-                    textLayoutsRef.current = next;
-                    setTextLayouts(next);
-                  }
-                }}
-                onLayout={e => {
-                  const f = e.nativeEvent.layout;
-                  const prev = itemFramesRef.current[i];
-                  if (!prev || Math.abs(prev.x - f.x) > 0.5 || Math.abs(prev.y - f.y) > 0.5 ||
-                      Math.abs(prev.w - f.w) > 0.5 || Math.abs(prev.h - f.h) > 0.5) {
-                    const next = [...itemFramesRef.current];
-                    next[i] = f;
-                    itemFramesRef.current = next;
-                    setFrames(next);
-                  }
-                }}
-                style={[...paraTextStyle(it.para),
-                  { marginBottom: it.last ? (settings.paraSpacing ?? READER_LAYOUT.defaultParaSpacing) : 0 }]}>
-                {it.text}
-              </Text>
+              <View key={page + '-' + i + '-' + it.para + '-' + it.start}
+                onLayout={e => registerRowFrame('p' + page + ':' + i, e.nativeEvent.layout)}
+                style={{ marginBottom: it.last
+                  ? (settings.paraSpacing ?? READER_LAYOUT.defaultParaSpacing) : 0 }}>
+                {renderSegments('p' + page + ':' + i, it.para, it.text, it.start)}
+              </View>
             ))}
             {dualPage && (
               <View pointerEvents="none" style={{ position: 'absolute', top: READER_LAYOUT.topPad,
@@ -678,41 +793,6 @@ export default function ReaderScreen({
                     {it.text}
                   </Text>
                 ))}
-              </View>
-            )}
-            {/* 已划线底纹（按偏移矩形渲染，跨页各显示本页部分） */}
-            {highlightRects.flatMap(h => h.rects.map((r, ri) => (
-              <View key={h.note.id + '-' + ri} pointerEvents="none"
-                style={[styles.hlRect, { left: r.x, top: r.y, width: r.w, height: r.h,
-                  backgroundColor: highlightColor(h.note.color).bg,
-                  borderBottomColor: highlightColor(h.note.color).dot }]} />
-            )))}
-            {/* 当前选区高亮 + 双手柄 */}
-            {selectionRects.map((r, ri) => (
-              <View key={'sel-' + ri} pointerEvents="none"
-                style={[styles.selRect, { left: r.x, top: r.y, width: r.w, height: r.h }]} />
-            ))}
-            {selection && selectionRects.length > 0 && selMenu !== 'highlight' && (
-              <>
-                <SelectionHandle x={selectionRects[0].x} y={selectionRects[0].y} stem="down"
-                  onDrag={(x, y) => dragHandleRef.current('start', x, y)}
-                  onRelease={() => { setDragPoint(null); setSelMenu('selection'); }} />
-                <SelectionHandle
-                  x={selectionRects[selectionRects.length - 1].x + selectionRects[selectionRects.length - 1].w}
-                  y={selectionRects[selectionRects.length - 1].y +
-                     selectionRects[selectionRects.length - 1].h} stem="up"
-                  onDrag={(x, y) => dragHandleRef.current('end', x, y)}
-                  onRelease={() => { setDragPoint(null); setSelMenu('selection'); }} />
-              </>
-            )}
-            {/* 拖动放大镜反馈：手指上方显示选区末尾文字 */}
-            {dragPoint && selection && (
-              <View pointerEvents="none" style={[styles.magnifier,
-                { left: Math.max(8, Math.min(layout.w - 168, dragPoint.x - 80)),
-                  top: Math.max(48, dragPoint.y - 86) }]}>
-                <Text style={styles.magnifierText} numberOfLines={2}>
-                  {selectionText(ch.paragraphs, selection).slice(-24)}
-                </Text>
               </View>
             )}
           </Animated.View>
@@ -728,15 +808,27 @@ export default function ReaderScreen({
           </View>
         </View>
       ) : (
-      <View style={{ flex: 1 }} onTouchStart={onTouchStart} onTouchMove={onTouchMove} onTouchEnd={onTouchEnd} onTouchCancel={onTouchCancel}>
+      <View style={{ flex: 1 }} ref={listBoxRef}
+        onLayout={() => {
+          if (listBoxRef.current && listBoxRef.current.measureInWindow) {
+            listBoxRef.current.measureInWindow((x, y) => { listOriginRef.current = { x, y }; });
+          }
+        }}
+        onTouchStart={onTouchStart} onTouchMove={onTouchMove} onTouchEnd={onTouchEnd} onTouchCancel={onTouchCancel}>
         <FlatList
+          scrollEnabled={!selecting}
           key={'chapter-' + chapter}
           ref={listRef}
           data={ch.paragraphs}
           keyExtractor={(_, i) => chapter + '-' + i}
           contentContainerStyle={[styles.body, { paddingHorizontal: settings.marginH ?? READER_LAYOUT.marginH }]}
-          onScroll={e => { if (Date.now() > programmaticRef.current) offsetRef.current = e.nativeEvent.contentOffset.y; }}
-          scrollEventThrottle={64}
+          onScroll={e => {
+            const y = e.nativeEvent.contentOffset.y;
+            scrollOffsetRef.current = y;
+            if (Date.now() > programmaticRef.current) offsetRef.current = y;
+            if (selectionRef.current) setScrollY(y); // 选区/划线覆盖层跟随滚动不偏移
+          }}
+          scrollEventThrottle={16}
           onViewableItemsChanged={({ viewableItems }) => {
             viewableRef.current = viewableItems.map(v => v.index).filter(i => i != null);
           }}
@@ -775,25 +867,18 @@ export default function ReaderScreen({
                 style={{ width: '100%', height: 260, borderRadius: 8 }} resizeMode="contain" />
             </TouchableOpacity>
           ) : (
-            <Text
-              style={[styles.para, {
-                color: index === listenPara ? theme.accent : theme.text,
-                fontSize: settings.fontSize,
-                lineHeight: settings.fontSize * settings.lineHeight,
-                fontFamily: fontFamilyOf(settings),
-                fontWeight: settings.fontWeight || '400',
-                marginBottom: settings.paraSpacing ?? READER_LAYOUT.defaultParaSpacing,
-                backgroundColor: highlightedParas.has(index) ? 'rgba(196,154,76,0.35)' : 'transparent',
-              }]}>
-              {item}
-            </Text>
+            <View onLayout={e => registerRowFrame('s' + index, e.nativeEvent.layout)}
+              style={{ marginBottom: settings.paraSpacing ?? READER_LAYOUT.defaultParaSpacing,
+              backgroundColor: highlightedParas.has(index) ? 'rgba(196,154,76,0.18)' : 'transparent' }}>
+              {renderSegments('s' + index, index, item, 0)}
+            </View>
           )}
         />
       </View>
       )}
 
           {/* 选区菜单（微信读书式：深色圆角横条浮于选区上方，带小三角） */}
-          {readMode === 'page' && selMenu && selection && selectionRects.length > 0 && (() => {
+          {selMenu && selection && selectionRects.length > 0 && (() => {
             const menuW = Math.min(layout.w - 16, 372);
             const menuH = showColors || selMenu === 'highlight' ? 118 : 74;
             const pos = menuPosition(selectionRects, layout.w, layout.h, menuW, menuH);
@@ -811,7 +896,7 @@ export default function ReaderScreen({
                   <Item icon="﹏" label="划线" onPress={() => setShowColors(v => !v)} />
                   <Item icon="✎" label="写想法" onPress={selMenu === 'highlight' ? promptHighlightNote : promptSelectionNote} />
                   <Item icon="↗" label="分享书摘" onPress={quoteSelection} />
-                  <Item icon="✦" label="AI问书" onPress={() => { clearSelection(); onAiExplain && onAiExplain(selText); }} />
+                  <Item icon="✦" label="AI解释" onPress={() => { clearSelection(); onAiExplain && onAiExplain(selText); }} />
                   <Item icon="▶" label="听当前" onPress={listenFromSelection} />
                 </View>
                 {(showColors || selMenu === 'highlight') && (
@@ -853,6 +938,49 @@ export default function ReaderScreen({
               </View>
             );
           })()}
+
+      {/* AI 悬浮入口：右下角小圆钮，不遮挡正文翻页/选区，选区菜单打开时隐藏 */}
+      {!selMenu && !selection && (
+        <TouchableOpacity style={styles.aiFab} activeOpacity={0.85}
+          onPress={() => onOpenAi && onOpenAi()}>
+          <Text style={styles.aiFabText}>AI</Text>
+        </TouchableOpacity>
+      )}
+
+      {/* 划线/选区覆盖层（根坐标，分页与滚动共用；矩形来自真实片段帧） */}
+      {highlightRects.flatMap(h => h.rects.map((r, ri) => (
+        <View key={h.note.id + '-' + ri} pointerEvents="none"
+          style={[styles.hlRect, { left: r.x, top: r.y, width: r.w, height: r.h,
+            backgroundColor: highlightColor(h.note.color).bg,
+            borderBottomColor: highlightColor(h.note.color).dot }]} />
+      )))}
+      {selectionRects.map((r, ri) => (
+        <View key={'sel-' + ri} pointerEvents="none"
+          style={[styles.selRect, { left: r.x, top: r.y, width: r.w, height: r.h }]} />
+      ))}
+      {selection && selectionRects.length > 0 && selMenu !== 'highlight' && (
+        <>
+          <SelectionHandle x={selectionRects[0].x}
+            y={selectionRects[0].y + selectionRects[0].h / 2} stem="down"
+            onDrag={(x, y) => dragHandleRef.current('start', x, y)}
+            onRelease={() => { setDragPoint(null); setSelMenu('selection'); }} />
+          <SelectionHandle
+            x={selectionRects[selectionRects.length - 1].x + selectionRects[selectionRects.length - 1].w}
+            y={selectionRects[selectionRects.length - 1].y +
+               selectionRects[selectionRects.length - 1].h / 2} stem="up"
+            onDrag={(x, y) => dragHandleRef.current('end', x, y)}
+            onRelease={() => { setDragPoint(null); setSelMenu('selection'); }} />
+        </>
+      )}
+      {dragPoint && selection && (
+        <View pointerEvents="none" style={[styles.magnifier,
+          { left: Math.max(8, Math.min(layout.w - 168, dragPoint.x - 80)),
+            top: Math.max(48, dragPoint.y - 86) }]}>
+          <Text style={styles.magnifierText} numberOfLines={2}>
+            {selectionText(ch.paragraphs, selection).slice(-24)}
+          </Text>
+        </View>
+      )}
 
       <Modal visible={!!zoomImage} transparent animationType="fade"
         onRequestClose={() => setZoomImage(null)}>
@@ -1267,6 +1395,17 @@ export default function ReaderScreen({
 }
 
 /** 选区手柄：圆点+竖线，可拖动精确调整起止字；拒绝父级手势抢占 */
+/** 单个字形簇片段：真实布局帧是选区命中的唯一几何来源 */
+const SegmentText = React.memo(function SegmentText({ text, style, onSegLayout }) {
+  const cbRef = useRef(onSegLayout);
+  cbRef.current = onSegLayout;
+  return (
+    <Text style={style} onLayout={e => cbRef.current(e.nativeEvent.layout)}>
+      {text}
+    </Text>
+  );
+});
+
 function SelectionHandle({ x, y, stem, onDrag, onRelease }) {
   const cbRef = useRef({});
   cbRef.current = { onDrag, onRelease, x, y };
@@ -1286,7 +1425,7 @@ function SelectionHandle({ x, y, stem, onDrag, onRelease }) {
   }), []);
   return (
     <View {...responder.panHandlers} hitSlop={16}
-      style={[styles.selHandle, { left: x - 12, top: stem === 'down' ? y - 26 : y - 2 }]}>
+      style={[styles.selHandle, { left: x - 12, top: stem === 'down' ? y - 28 : y }]}>
       {stem === 'down' ? (
         <>
           <View style={styles.selHandleDot} />
@@ -1360,7 +1499,14 @@ const styles = StyleSheet.create({
   chapterHead: { marginBottom: 18, marginTop: 0 },
   chapterTitle: { fontSize: 22, fontWeight: '700', lineHeight: 30 },
   chapterMeta: { fontSize: 12, lineHeight: 17, marginTop: 8 },
-  para: { marginBottom: 16, textAlign: 'left', borderRadius: 4 }, // 左对齐：justify 拉伸字距会使选区 x 映射失真
+  para: { marginBottom: 16, textAlign: 'left', borderRadius: 4 },
+  segRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'flex-start' },
+  aiFab: { position: 'absolute', right: 16, bottom: 96, width: 46, height: 46,
+           borderRadius: 23, backgroundColor: 'rgba(31,61,51,0.92)',
+           alignItems: 'center', justifyContent: 'center',
+           shadowColor: '#000', shadowOpacity: 0.22, shadowRadius: 6,
+           shadowOffset: { width: 0, height: 3 }, elevation: 4 },
+  aiFabText: { color: '#E8C87E', fontSize: 15, lineHeight: 20, fontWeight: '800' },
   chapterFoot: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 30 },
   footBtn: { borderWidth: 1, borderRadius: 22, paddingHorizontal: 34, paddingVertical: 12 },
   topBar: { position: 'absolute', top: 0, left: 0, right: 0, paddingTop: 54, paddingBottom: 12,

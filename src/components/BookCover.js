@@ -7,10 +7,12 @@ import { coverPalette, bookProgressRatio } from '../theme';
  * 生成式书封面：深浅分层色块模拟渐变 + 书脊线 + 大字书名 + 作者 + 底部进度条。
  * size: 'grid' 书架网格 | 'large' 播放页大封面 | 'mini' 迷你播放条
  */
-export default function BookCover({ book, size = 'grid', showProgress = true }) {
+export default function BookCover({ book, size = 'grid', showProgress = true, dims: customDims }) {
   const [dark, light] = coverPalette(book);
   const ratio = bookProgressRatio(book);
-  const dims = size === 'large' ? { w: 168, h: 238, title: 24, author: 13 }
+  const dims = customDims ? { w: customDims.width, h: customDims.height,
+      title: Math.max(16, Math.round(customDims.width * 0.14)), author: 13, radius: customDims.radius }
+    : size === 'large' ? { w: 168, h: 238, title: 24, author: 13 }
     : size === 'small' ? { w: 54, h: 76, title: 11, author: 0 }
     : size === 'mini' ? { w: 36, h: 50, title: 9, author: 0 }
     : { w: '100%', h: undefined, title: 16, author: 11 };
@@ -18,7 +20,7 @@ export default function BookCover({ book, size = 'grid', showProgress = true }) 
   return (
     <View style={[styles.cover, {
       width: dims.w, height: dims.h, aspectRatio: size === 'grid' ? 0.72 : undefined,
-      backgroundColor: dark,
+      backgroundColor: dark, borderRadius: dims.radius != null ? dims.radius : 5,
     }]}>
       {!!book.coverFile && (
         <Image source={{ uri: FileSystem.documentDirectory + 'covers/' + book.coverFile }}

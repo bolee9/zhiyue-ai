@@ -1,165 +1,200 @@
-import React, { useState } from 'react';
-import { View, Text, TouchableOpacity, StyleSheet, Modal, ScrollView, Share } from 'react-native';
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  View, Text, TouchableOpacity, StyleSheet, Modal, ScrollView, Share,
+  useWindowDimensions,
+} from 'react-native';
 import { formatTime } from '../core/podcast';
+import PlayerChrome from '../components/PlayerChrome';
+import PlayerIcon from '../components/PlayerIcon';
+import { coverSize, formatPlayerTime } from '../core/playerLayout';
 
 const SPEEDS = [0.8, 1.0, 1.25, 1.5, 2.0];
+const TIMERS = [
+  { v: 0, l: '关闭' }, { v: 15, l: '15 分钟后停止' },
+  { v: 30, l: '30 分钟后停止' }, { v: 60, l: '60 分钟后停止' },
+];
 
-/** 播客全屏播放页：与听书同一套喜马拉雅式样式，真进度 seek */
+/** 播客全屏播放页：与听书共用统一播放器外壳（PlayerChrome），真进度拖动 seek */
 export default function PodcastPlayerScreen({
   visible, now, onClose, onToggle, onSeekBy, onSeekTo, onPrevEp, onNextEp, onSpeed,
+  onSelectEpisode,
 }) {
   const [showText, setShowText] = useState(true);
-  const [showSpeed, setShowSpeed] = useState(false);
-  const [trackW, setTrackW] = useState(240);
+  const [panel, setPanel] = useState(null); // speed|timer|list|sleep|more
+  const [timerMin, setTimerMin] = useState(0);
+  const timerRef = useRef(null);
+  const { width: screenW } = useWindowDimensions();
+
+  useEffect(() => () => { if (timerRef.current) clearTimeout(timerRef.current); }, []);
   if (!now) return null;
-  const { ep, subName, posSec, durSec, playing, speed } = now;
-  const percent = durSec ? Math.min(100, (posSec / durSec) * 100) : 0;
-  const IconBtn = ({ icon, label, onPress, active, boxed }) => (
-    <TouchableOpacity style={styles.iconBtn} onPress={onPress} hitSlop={8}>
-      {boxed
-        ? <View style={[styles.iconBox, active && styles.iconBoxOn]}>
-            <Text style={[styles.iconBoxText, active && styles.on]}>{icon}</Text>
-          </View>
-        : <Text style={[styles.iconGlyph, active && styles.on]}>{icon}</Text>}
-      <Text style={[styles.iconLabel, active && styles.on]}>{label}</Text>
-    </TouchableOpacity>
-  );
+  const { ep, subName, posSec, durSec, playing, speed, episodes } = now;
+  const ratio = durSec ? Math.min(1, posSec / durSec) : 0;
+  const coverDims = coverSize(screenW, 'podcast');
+
+  const setSleepTimer = min => {
+    setTimerMin(min);
+    if (timerRef.current) clearTimeout(timerRef.current);
+    if (min > 0) {
+      timerRef.current = setTimeout(() => { if (playing) onToggle(); setTimerMin(0); },
+        min * 60000);
+    }
+  };
+  const sheetTitle = { speed: '倍速', timer: '定时关闭', list: '播放列表',
+    sleep: '睡眠定时', more: '更多' }[panel] || '';
+
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
-      <View style={styles.root}>
-        <View style={styles.header}>
-          <TouchableOpacity onPress={onClose} hitSlop={12}><Text style={styles.headerIcon}>⌄</Text></TouchableOpacity>
-          <TouchableOpacity hitSlop={8} onPress={() => setShowText(v => !v)}>
-            <Text style={styles.headerText}>{showText ? '● 文稿' : '○ 文稿'}</Text>
-          </TouchableOpacity>
-          <View style={{ width: 32 }} />
-        </View>
-        <View style={styles.infoRow}>
-          <View style={styles.cover}><Text style={styles.coverText}>播客</Text></View>
-          <View style={{ flex: 1 }}>
-            <Text style={styles.title} numberOfLines={2}>{ep.title}</Text>
-            <Text style={styles.sub} numberOfLines={1}>{subName}</Text>
-          </View>
-        </View>
-        <TouchableOpacity style={styles.scriptWrap} activeOpacity={0.9}
-          onPress={() => setShowText(v => !v)}>
-          {showText ? (
-            <ScrollView showsVerticalScrollIndicator={false}>
-              <Text style={styles.script}>{ep.desc || ep.title}</Text>
-              {!!ep.date && <Text style={styles.scriptMeta}>{ep.date}</Text>}
-            </ScrollView>
-          ) : (
-            <View style={styles.hidden}>
-              <View style={styles.bigCover}><Text style={styles.bigCoverText}>播客</Text></View>
-              <Text style={styles.hint}>点按显示文稿</Text>
-            </View>
-          )}
-        </TouchableOpacity>
-        <View style={styles.iconRow}>
-          <IconBtn icon="↗" label="分享"
-            onPress={() => Share.share({ title: ep.title, message: ep.title + '\n' + ep.url })} />
-          <IconBtn boxed icon={(speed || 1).toFixed(2).replace(/0$/, '') + 'x'} label="倍速"
-            active={showSpeed} onPress={() => setShowSpeed(v => !v)} />
-          <IconBtn boxed icon="播" label="播客" active />
-          <IconBtn icon="▤" label="文稿" active={showText} onPress={() => setShowText(v => !v)} />
-          <IconBtn icon="···" label="更多" onPress={onClose} />
-        </View>
-        {showSpeed && (
-          <View style={styles.chipRow}>
-            {SPEEDS.map(sp => (
-              <TouchableOpacity key={sp} onPress={() => onSpeed(sp)}
-                style={[styles.chip, (speed || 1) === sp && styles.chipOn]}>
-                <Text style={[styles.chipText, (speed || 1) === sp && styles.chipTextOn]}>{sp}x</Text>
-              </TouchableOpacity>
-            ))}
+      <PlayerChrome
+        sourceLabel={'播客 · ' + (subName || '')}
+        title={ep.title}
+        subtitle={subName}
+        coverNode={(
+          <View style={[styles.cover, {
+            width: coverDims.width, height: coverDims.height,
+            borderRadius: coverDims.radius,
+          }]}>
+            <PlayerIcon name="voice" size={54} color="rgba(255,255,255,0.9)" />
+            <Text style={styles.coverText}>播客</Text>
           </View>
         )}
-        <View style={styles.progressRow}>
-          <TouchableOpacity hitSlop={10} onPress={() => onSeekBy(-15)}>
-            <Text style={styles.seekIcon}>↺<Text style={styles.seekNum}>15</Text></Text>
+        scriptNode={(
+          <TouchableOpacity style={{ flex: 1 }} activeOpacity={0.9}
+            onPress={() => setShowText(v => !v)}>
+            {showText ? (
+              <ScrollView showsVerticalScrollIndicator={false}>
+                <Text style={styles.script}>{ep.desc || ep.title}</Text>
+                {!!ep.date && <Text style={styles.scriptMeta}>{ep.date}</Text>}
+              </ScrollView>
+            ) : (
+              <View style={styles.hidden}>
+                <Text style={styles.hint}>文稿已隐藏，点按显示</Text>
+              </View>
+            )}
           </TouchableOpacity>
-          <View style={{ flex: 1 }}>
-            <TouchableOpacity activeOpacity={0.8}
-              onLayout={e => setTrackW(e.nativeEvent.layout.width || 240)}
-              onPress={e => {
-                if (durSec && onSeekTo) {
-                  onSeekTo(Math.max(0, Math.min(1, e.nativeEvent.locationX / trackW)));
-                }
-              }}>
-              <View style={styles.track}><View style={[styles.fill, { width: percent + '%' }]} /></View>
-            </TouchableOpacity>
-            <View style={styles.timeRow}>
-              <Text style={styles.time}>{formatTime(posSec)}</Text>
-              <Text style={styles.time}>高清</Text>
-              <Text style={styles.time}>{formatTime(durSec)}</Text>
-            </View>
+        )}
+        progressRatio={ratio}
+        posLabel={formatPlayerTime(posSec)}
+        totalLabel={formatPlayerTime(durSec)}
+        centerLabel={timerMin > 0 ? timerMin + ' 分钟后停止' : ''}
+        onSeekRatio={r => onSeekTo && onSeekTo(r)}
+        playing={playing}
+        onToggle={onToggle}
+        onPrevChapter={onPrevEp}
+        onNextChapter={onNextEp}
+        onSeekBack={() => onSeekBy(-15)}
+        onSeekForward={() => onSeekBy(15)}
+        onClose={onClose}
+        onMore={() => setPanel('more')}
+        functions={[
+          { icon: 'speed', label: '倍速 ' + (speed || 1) + 'x',
+            active: panel === 'speed', onPress: () => setPanel('speed') },
+          { icon: 'timer', label: '定时', active: timerMin > 0,
+            onPress: () => setPanel('timer') },
+          { icon: 'list', label: '播放列表', onPress: () => setPanel('list') },
+          { icon: 'timer', label: '睡眠', active: timerMin > 0,
+            onPress: () => setPanel('sleep') },
+          { icon: 'more', label: '更多', onPress: () => setPanel('more') },
+        ]}
+      />
+
+      <Modal visible={!!panel} animationType="slide" transparent
+        onRequestClose={() => setPanel(null)}>
+        <TouchableOpacity style={styles.sheetMask} activeOpacity={1}
+          onPress={() => setPanel(null)}>
+          <View style={styles.sheet} onStartShouldSetResponder={() => true}>
+            <View style={styles.sheetHandle} />
+            <Text style={styles.panelTitle}>{sheetTitle}</Text>
+            <ScrollView showsVerticalScrollIndicator={false}>
+              {panel === 'speed' && (
+                <View style={styles.chipRow}>
+                  {SPEEDS.map(sp => (
+                    <TouchableOpacity key={sp} onPress={() => onSpeed(sp)}
+                      style={[styles.chip, (speed || 1) === sp && styles.chipOn]}>
+                      <Text style={[styles.chipText, (speed || 1) === sp && styles.chipTextOn]}>
+                        {sp}x
+                      </Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+              )}
+              {(panel === 'timer' || panel === 'sleep') && TIMERS.map(o => (
+                <TouchableOpacity key={o.v} style={styles.sheetRow}
+                  onPress={() => setSleepTimer(o.v)}>
+                  <Text style={styles.sheetLabel}>{o.l}</Text>
+                  {timerMin === o.v && <PlayerIcon name="check" color="#1F3D33" size={20} />}
+                </TouchableOpacity>
+              ))}
+              {panel === 'list' && (episodes || []).map((e, i) => (
+                <TouchableOpacity key={e.url + i} style={styles.sheetRow}
+                  onPress={() => { setPanel(null); if (onSelectEpisode) onSelectEpisode(e); }}>
+                  <Text style={[styles.sheetLabel, e.url === ep.url && styles.sheetLabelOn]}
+                    numberOfLines={1}>{e.title}</Text>
+                  {e.url === ep.url && <PlayerIcon name="play" color="#1F3D33" size={18} />}
+                </TouchableOpacity>
+              ))}
+              {panel === 'more' && (
+                <View>
+                  <TouchableOpacity style={styles.sheetRow}
+                    onPress={() => { setPanel(null);
+                      Share.share({ title: ep.title, message: ep.title + '\n' + ep.url }); }}>
+                    <Text style={styles.sheetLabel}>分享本期</Text>
+                    <Text style={styles.sheetValue}>›</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity style={styles.sheetRow}
+                    onPress={() => { setShowText(v => !v); setPanel(null); }}>
+                    <Text style={styles.sheetLabel}>{showText ? '隐藏文稿' : '显示文稿'}</Text>
+                    <Text style={styles.sheetValue}>›</Text>
+                  </TouchableOpacity>
+                  <Text style={styles.sheetHint}>
+                    进度 {formatTime(posSec)} / {formatTime(durSec)}，支持后台与锁屏播放
+                  </Text>
+                </View>
+              )}
+            </ScrollView>
           </View>
-          <TouchableOpacity hitSlop={10} onPress={() => onSeekBy(15)}>
-            <Text style={styles.seekIcon}><Text style={styles.seekNum}>15</Text>↻</Text>
-          </TouchableOpacity>
-        </View>
-        <View style={styles.controls}>
-          <TouchableOpacity hitSlop={10} onPress={onClose}><Text style={styles.ctrlIcon}>☰</Text></TouchableOpacity>
-          <TouchableOpacity hitSlop={10} onPress={onPrevEp}><Text style={styles.ctrlIcon}>|◀◀</Text></TouchableOpacity>
-          <TouchableOpacity style={styles.playBtn} onPress={onToggle} activeOpacity={0.85}>
-            <Text style={styles.playIcon}>{playing ? '❚❚' : '▶'}</Text>
-          </TouchableOpacity>
-          <TouchableOpacity hitSlop={10} onPress={onNextEp}><Text style={styles.ctrlIcon}>▶▶|</Text></TouchableOpacity>
-          <TouchableOpacity hitSlop={10} onPress={() => setShowSpeed(v => !v)}>
-            <Text style={styles.ctrlIcon}>◷</Text>
-          </TouchableOpacity>
-        </View>
-      </View>
+        </TouchableOpacity>
+      </Modal>
     </Modal>
   );
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: '#1F3D33', paddingHorizontal: 24, paddingBottom: 34 },
-  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
-            paddingTop: 54, paddingBottom: 10 },
-  headerIcon: { fontSize: 30, lineHeight: 38, color: '#fff', width: 32 },
-  headerText: { fontSize: 14, lineHeight: 20, color: 'rgba(255,255,255,0.85)' },
-  infoRow: { flexDirection: 'row', alignItems: 'center', gap: 14, marginTop: 8 },
-  cover: { width: 54, height: 54, borderRadius: 10, backgroundColor: 'rgba(255,255,255,0.16)',
-           alignItems: 'center', justifyContent: 'center' },
-  coverText: { color: '#fff', fontSize: 14, fontWeight: '700' },
-  title: { fontSize: 19, fontWeight: '700', color: '#fff', lineHeight: 26 },
-  sub: { fontSize: 13, lineHeight: 19, color: 'rgba(255,255,255,0.65)', marginTop: 4 },
-  scriptWrap: { flex: 1, marginTop: 26 },
-  script: { fontSize: 19, lineHeight: 31, color: '#fff' },
-  scriptMeta: { fontSize: 13, color: 'rgba(255,255,255,0.5)', marginTop: 16 },
-  hidden: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 18 },
-  bigCover: { width: 190, height: 190, borderRadius: 22, backgroundColor: 'rgba(255,255,255,0.14)',
-              alignItems: 'center', justifyContent: 'center' },
-  bigCoverText: { color: '#fff', fontSize: 34, fontWeight: '800' },
-  hint: { fontSize: 13, color: 'rgba(255,255,255,0.55)' },
-  iconRow: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 16, paddingHorizontal: 2 },
-  iconBtn: { alignItems: 'center', minWidth: 56, paddingVertical: 4 },
-  iconGlyph: { fontSize: 22, lineHeight: 28, color: '#fff' },
-  on: { color: '#E8C87E' },
-  iconLabel: { fontSize: 11, lineHeight: 15, color: 'rgba(255,255,255,0.7)', marginTop: 3 },
-  iconBox: { borderWidth: 1.4, borderColor: 'rgba(255,255,255,0.9)', borderRadius: 9,
-             paddingHorizontal: 7, paddingVertical: 2, minWidth: 40, alignItems: 'center' },
-  iconBoxOn: { borderColor: '#E8C87E' },
-  iconBoxText: { fontSize: 14, lineHeight: 19, color: '#fff', fontWeight: '600' },
-  chipRow: { flexDirection: 'row', gap: 9, justifyContent: 'center', marginTop: 14, flexWrap: 'wrap' },
-  chip: { paddingHorizontal: 14, paddingVertical: 8, borderRadius: 16,
-          backgroundColor: 'rgba(255,255,255,0.14)' },
-  chipOn: { backgroundColor: '#fff' },
-  chipText: { fontSize: 13, lineHeight: 18, color: '#fff' },
-  chipTextOn: { color: '#1F3D33', fontWeight: '700' },
-  progressRow: { flexDirection: 'row', alignItems: 'center', gap: 16, marginTop: 20 },
-  seekIcon: { fontSize: 24, lineHeight: 30, color: '#fff' },
-  seekNum: { fontSize: 12, lineHeight: 16, color: '#fff' },
-  track: { height: 4, borderRadius: 2, backgroundColor: 'rgba(255,255,255,0.28)', overflow: 'hidden' },
-  fill: { height: 4, backgroundColor: '#fff' },
-  timeRow: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 8 },
-  time: { fontSize: 12, lineHeight: 16, color: 'rgba(255,255,255,0.7)' },
-  controls: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
-              marginTop: 22, paddingHorizontal: 6 },
-  ctrlIcon: { fontSize: 26, lineHeight: 34, color: '#fff' },
-  playBtn: { width: 86, height: 86, borderRadius: 43, backgroundColor: 'rgba(255,255,255,0.20)',
-             alignItems: 'center', justifyContent: 'center' },
-  playIcon: { color: '#fff', fontSize: 28, lineHeight: 38, fontWeight: '700' },
+  cover: {
+    backgroundColor: 'rgba(255,255,255,0.14)',
+    alignItems: 'center', justifyContent: 'center', gap: 10,
+  },
+  coverText: { color: '#fff', fontSize: 20, lineHeight: 28, fontWeight: '700' },
+  script: { fontSize: 18, lineHeight: 30, color: '#fff' },
+  scriptMeta: { fontSize: 13, lineHeight: 19, color: 'rgba(255,255,255,0.5)', marginTop: 16 },
+  hidden: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+  hint: { fontSize: 13, lineHeight: 19, color: 'rgba(255,255,255,0.55)' },
+  sheetMask: { flex: 1, backgroundColor: 'rgba(0,0,0,0.45)', justifyContent: 'flex-end' },
+  sheet: {
+    maxHeight: '78%', backgroundColor: '#FFFFFF', borderTopLeftRadius: 24,
+    borderTopRightRadius: 24, paddingHorizontal: 22, paddingBottom: 30,
+  },
+  sheetHandle: {
+    alignSelf: 'center', width: 44, height: 5, borderRadius: 3,
+    backgroundColor: '#D8DCD9', marginTop: 10, marginBottom: 14,
+  },
+  panelTitle: {
+    fontSize: 17, lineHeight: 24, fontWeight: '700', color: '#232A27',
+    textAlign: 'center', marginBottom: 8,
+  },
+  chipRow: {
+    flexDirection: 'row', gap: 10, justifyContent: 'center',
+    flexWrap: 'wrap', paddingVertical: 14,
+  },
+  chip: { paddingHorizontal: 18, paddingVertical: 10, borderRadius: 18, backgroundColor: '#F2F4F3' },
+  chipOn: { backgroundColor: '#1F3D33' },
+  chipText: { fontSize: 15, lineHeight: 21, color: '#232A27' },
+  chipTextOn: { color: '#fff', fontWeight: '700' },
+  sheetRow: {
+    flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',
+    paddingVertical: 16, borderBottomWidth: 0.5, borderBottomColor: '#EEF0EE',
+  },
+  sheetLabel: { fontSize: 16, lineHeight: 22, color: '#232A27', flex: 1 },
+  sheetLabelOn: { color: '#1F3D33', fontWeight: '700' },
+  sheetValue: { fontSize: 14, lineHeight: 20, color: '#8A938E', marginLeft: 12 },
+  sheetHint: { fontSize: 12, lineHeight: 17, color: '#8A938E', textAlign: 'center', marginTop: 14 },
 });

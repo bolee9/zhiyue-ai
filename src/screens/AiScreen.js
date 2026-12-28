@@ -4,14 +4,15 @@ import {
   ActivityIndicator, ScrollView, KeyboardAvoidingView, Platform,
 } from 'react-native';
 import { loadAiChats, saveAiChats, clearAiChat, addNote } from '../core/store';
-import { isAiConfigured, chapterContext, QUICK_ACTIONS, buildMessages, askAi } from '../core/ai';
+import { isAiConfigured, chapterContext, bookContext, READER_ACTIONS, buildMessages, getAiService } from '../core/ai';
 import { COLORS } from '../theme';
 
 /**
  * AI 助手：结合当前书籍章节原文回答。
  * props: settings, book, content, position（当前阅读会话，可为空）, pendingExplain（待解释文字）, onOpenSettings
  */
-export default function AiScreen({ settings, book, content, position, pendingExplain, onOpenSettings }) {
+export default function AiScreen({ settings, book, content, position, pendingExplain,
+  pendingAction, actions, onOpenSettings, onClose }) {
   const [messages, setMessages] = useState([]);
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(false);
@@ -22,16 +23,23 @@ export default function AiScreen({ settings, book, content, position, pendingExp
   const paragraph = position ? position.paragraph : 0;
   const chapterTitle = content?.chapters?.[chapter]?.title || '';
   const configured = isAiConfigured(settings);
+  const quickActions = actions || READER_ACTIONS;
 
   useEffect(() => {
     loadAiChats().then(chats => setMessages(chats[bookId] || []));
   }, [bookId]);
 
+  const sentActionRef = useRef(0);
   useEffect(() => {
-    if (pendingExplain) {
-      setInput('请解释下面这段文字的含义，包括生僻词语和背景：\n' + pendingExplain);
-    }
+    if (pendingExplain) setInput(pendingExplain);
   }, [pendingExplain]);
+  useEffect(() => {
+    if (pendingAction && pendingAction.nonce !== sentActionRef.current) {
+      sentActionRef.current = pendingAction.nonce;
+      send(pendingAction.prompt, pendingAction.bookLevel);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingAction]);
 
   const persist = async next => {
     const gen = genRef.current;
@@ -41,7 +49,7 @@ export default function AiScreen({ settings, book, content, position, pendingExp
     await saveAiChats(chats).catch(() => {});
   };
 
-  const send = async text => {
+  const send = async (text, bookLevel) => {
     const userText = String(text || '').trim();
     if (!userText || busy) return;
     if (!configured) {
@@ -57,10 +65,12 @@ export default function AiScreen({ settings, book, content, position, pendingExp
     setBusy(true);
     try {
       const contextText = content ? chapterContext(content, chapter, paragraph) : '';
-      const reply = await askAi(settings, buildMessages({
+      const reply = await getAiService(settings).ask(buildMessages({
         book, chapterTitle, contextText,
+        extraContext: content ? bookContext(content) : '',
         history: messages, userText,
       }));
+      void bookLevel;
       const next = [...withUser, { role: 'assistant', content: reply, at: Date.now() }];
       if (genRef.current === sendGen) { setMessages(next); persist(next); }
     } catch (e) {
@@ -105,6 +115,11 @@ export default function AiScreen({ settings, book, content, position, pendingExp
         <TouchableOpacity onPress={clearChat} hitSlop={8}>
           <Text style={styles.clearBtn}>清空对话</Text>
         </TouchableOpacity>
+        {!!onClose && (
+          <TouchableOpacity onPress={onClose} hitSlop={8} style={{ marginLeft: 16 }}>
+            <Text style={styles.clearBtn}>关闭</Text>
+          </TouchableOpacity>
+        )}
       </View>
 
       {!configured && (
@@ -119,16 +134,12 @@ export default function AiScreen({ settings, book, content, position, pendingExp
 
       <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.quickRow}
         contentContainerStyle={{ paddingHorizontal: 20, paddingVertical: 3, alignItems: 'center' }}>
-        {QUICK_ACTIONS.map(a => (
+        {quickActions.map(a => (
           <TouchableOpacity key={a.key} style={styles.quickChip} disabled={busy}
             onPress={() => {
-              if (a.key === 'explain') {
-                const cur = content?.chapters?.[chapter]?.paragraphs?.[paragraph] || '';
-                if (!cur) { Alert.alert('没有选中文字', '先打开一本书，或在阅读页长按段落选择「AI 解释」'); return; }
-                send(a.prompt + cur);
-              } else if (!content) {
+              if (!content) {
                 Alert.alert('先打开一本书', '快捷功能需要结合当前书籍章节内容');
-              } else send(a.prompt);
+              } else send(a.prompt, a.bookLevel);
             }}>
             <Text style={styles.quickText}>{a.label}</Text>
           </TouchableOpacity>
@@ -143,7 +154,7 @@ export default function AiScreen({ settings, book, content, position, pendingExp
         onContentSizeChange={() => listRef.current?.scrollToEnd({ animated: true })}
         ListEmptyComponent={
           <Text style={styles.emptyText}>
-            可以问我关于这本书的问题，或点上方快捷功能：总结本章、核心观点、人物关系、阅读提纲。
+            可以问我关于这本书的问题（支持连续追问与跨章节提问），或点上方快捷功能。
           </Text>
         }
         renderItem={({ item }) => (

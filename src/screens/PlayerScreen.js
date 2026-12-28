@@ -1,9 +1,13 @@
 import React, { useMemo, useState, useEffect, useRef } from 'react';
+import { useWindowDimensions } from 'react-native';
 import { View, Text, TouchableOpacity, StyleSheet, Modal, ScrollView, Alert, Share, TextInput } from 'react-native';
 import { Audio } from 'expo-av';
 import BookCover from '../components/BookCover';
 import { COLORS } from '../theme';
 import VoicePicker from '../components/VoicePicker';
+import PlayerChrome from '../components/PlayerChrome';
+import PlayerIcon from '../components/PlayerIcon';
+import { coverSize, seekBySeconds, positionFromRatio } from '../core/playerLayout';
 import { voicesForPlatform, resolveActiveConfig } from '../core/ttsConfig';
 import {
   chapterCacheStatus, cacheChapterAudio, exportEpisodeMp3, setTtsVolume,
@@ -20,7 +24,7 @@ const SPEEDS = [0.8, 1.0, 1.25, 1.5, 2.0, 2.5];
 
 export default function PlayerScreen({
   visible, book, content, position, playing, settings,
-  onClose, onToggle, onPrev, onNext, onJumpChapter, onSettingsChange, onSpeedChange,
+  onClose, onToggle, onPrev, onNext, onJumpChapter, onJump, onSettingsChange, onSpeedChange,
   onRead, onBookChange,
 }) {
   const { chapter, paragraph } = position;
@@ -51,6 +55,8 @@ export default function PlayerScreen({
   const [showSpeed, setShowSpeed] = useState(false);
   const [showCatalog, setShowCatalog] = useState(false);
   const [showTimer, setShowTimer] = useState(false);
+  const [panel, setPanel] = useState(null); // speed|timer|catalog|sleep|more 统一弹出面板
+  const { width: screenW } = useWindowDimensions();
 
   useEffect(() => () => {
     if (sleepTimerRef.current) clearInterval(sleepTimerRef.current);
@@ -250,7 +256,6 @@ export default function PlayerScreen({
     : '系统语音（免费）';
 
   const shareExcerpt = async () => {
-    setShowMore(false);
     await Share.share({ title: book.title,
       message: nowText + '\n——《' + book.title + '》' + (ch?.title || '') });
   };
@@ -268,7 +273,7 @@ export default function PlayerScreen({
     const text = String(ch?.paragraphs[paragraph] || '');
     const u = await addNote(book.id, { kind: 'highlight', chapter, paragraph,
       startOffset: 0, endParagraph: paragraph, endOffset: text.length,
-      color: 'gold', excerpt: text.slice(0, 500), text: '' });
+      color: 'gold', excerpt: text, text: '' });
     if (u && onBookChange) onBookChange(u);
     setAdvMsg('已划线当前段落');
   };
@@ -285,271 +290,240 @@ export default function PlayerScreen({
   const nowText = String(ch?.paragraphs[paragraph] || '').startsWith('\u0001IMG:')
     ? '（图片段，已跳过朗读）' : (ch?.paragraphs[paragraph] || '');
 
+  const seekSeconds = delta => {
+    const target = seekBySeconds(content, position, delta, 4.5 * (settings.ttsSpeed || 1));
+    if (onJump) onJump(target.chapter, target.paragraph);
+    else if (onJumpChapter) onJumpChapter(target.chapter);
+  };
+  const coverDims = coverSize(screenW, 'book');
+  const sheetTitle = { speed: '倍速', timer: '定时关闭', catalog: '播放列表（目录）',
+    sleep: '睡眠定时', more: '更多' }[panel] || '';
+
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
-      <View style={styles.root}>
-        {/* 顶部：收起 / 文稿开关 */}
-        <View style={styles.header}>
-          <TouchableOpacity onPress={onClose} hitSlop={12}>
-            <Text style={styles.headerIcon}>⌄</Text>
-          </TouchableOpacity>
-          <TouchableOpacity hitSlop={8} onPress={() => setShowText(v => !v)}>
-            <Text style={styles.headerText}>{showText ? '● 文稿' : '○ 文稿'}</Text>
-          </TouchableOpacity>
-          <View style={{ width: 32 }} />
-        </View>
-
-        {/* 封面 + 标题信息 */}
-        <View style={styles.infoRow}>
-          <BookCover book={book} size="small" showProgress={false} />
-          <View style={{ flex: 1 }}>
-            <Text style={styles.title} numberOfLines={2}>{book.title}</Text>
-            <Text style={styles.chapter} numberOfLines={1}>
-              第 {chapter + 1}/{content.chapters.length} 章 · {ch?.title}
-            </Text>
-          </View>
-        </View>
-
-        {/* 中间：当前段大字文稿（点按折叠/展开） */}
-        <TouchableOpacity style={styles.scriptWrap} activeOpacity={0.9}
-          onPress={() => setShowText(v => !v)}>
-          {showText ? (
-            <ScrollView showsVerticalScrollIndicator={false}>
-              {!!ch?.paragraphs[paragraph - 1] &&
-                !String(ch.paragraphs[paragraph - 1]).startsWith('\u0001IMG:') && (
-                <Text style={styles.scriptContext}>{ch.paragraphs[paragraph - 1]}</Text>
-              )}
-              <Text style={styles.scriptNow}>{nowText}</Text>
-              {!!ch?.paragraphs[paragraph + 1] &&
-                !String(ch.paragraphs[paragraph + 1]).startsWith('\u0001IMG:') && (
-                <Text style={styles.scriptContext}>{ch.paragraphs[paragraph + 1]}</Text>
-              )}
-            </ScrollView>
-          ) : (
-            <View style={styles.scriptHidden}>
-              <BookCover book={book} size="large" showProgress={false} />
-              <Text style={styles.scriptHiddenHint}>点按显示文稿</Text>
-            </View>
-          )}
-        </TouchableOpacity>
-
-        {!!advMsg && <Text style={styles.hint}>{advMsg}</Text>}
-
-        {/* 喜马拉雅式第一行五图标：下载 / 倍速 / 音色 / 文稿 / 更多 */}
-        <View style={styles.iconRow}>
-          <IconBtn icon="⤓" label={caching ? Math.round(cacheProgress * 100) + '%'
-              : cacheState && cacheState.total > 0 && cacheState.cached >= cacheState.total
-                ? '已缓存' : '下载'}
-            onPress={doCacheChapter} active={caching} />
-          <IconBtn boxed icon={settings.ttsSpeed.toFixed(2).replace(/0$/, '') + 'x'} label="倍速"
-            onPress={() => { setShowSpeed(v => !v); setShowTimer(false); }} active={showSpeed} />
-          <IconBtn boxed icon="音" label="音色" onPress={() => setShowVoicePicker(true)} />
-          <IconBtn icon="▤" label="文稿" onPress={() => setShowText(v => !v)} active={showText} />
-          <IconBtn icon="···" label="更多" onPress={() => setShowMore(true)} />
-        </View>
-
-        {showSpeed && (
-          <View style={styles.chipRow}>
-            {SPEEDS.map(sp => (
-              <TouchableOpacity key={sp}
-                onPress={() => (onSpeedChange ? onSpeedChange(sp)
-                  : onSettingsChange({ ...settings, ttsSpeed: sp }))}
-                style={[styles.chip, settings.ttsSpeed === sp && styles.chipOn]}>
-                <Text style={[styles.chipText, settings.ttsSpeed === sp && styles.chipTextOn]}>{sp}x</Text>
-              </TouchableOpacity>
-            ))}
-          </View>
-        )}
-        {showTimer && (
-          <View style={styles.chipRow}>
-            {[{ v: 'off', l: '关闭' }, { v: '15', l: '15分钟' }, { v: '30', l: '30分钟' },
-              { v: '60', l: '60分钟' }, { v: 'chapter', l: '播完本章' }].map(o => (
-              <TouchableOpacity key={o.v}
-                onPress={() => onSettingsChange({ ...settings, sleepTimer: o.v })}
-                style={[styles.chip, settings.sleepTimer === o.v && styles.chipOn]}>
-                <Text style={[styles.chipText, settings.sleepTimer === o.v && styles.chipTextOn]}>{o.l}</Text>
-              </TouchableOpacity>
-            ))}
-          </View>
-        )}
-
-        {/* 进度条：前后15秒（约一段）+ 时间 */}
-        <View style={styles.progressRow}>
-          <TouchableOpacity hitSlop={10} onPress={onPrev}>
-            <Text style={styles.seekIcon}>↺<Text style={styles.seekNum}>15</Text></Text>
-          </TouchableOpacity>
-          <View style={{ flex: 1 }}>
-            <View style={styles.progressTrack}>
-              <View style={[styles.progressFill, { width: percent + '%' }]} />
-            </View>
-            <View style={styles.timeRow}>
-              <Text style={styles.timeText}>{timeEst.pos}</Text>
-              <Text style={styles.timeText}>{activeConfig ? '云端语音' : '系统语音'} · 全书 {percent}%</Text>
-              <Text style={styles.timeText}>{timeEst.total}</Text>
-            </View>
-          </View>
-          <TouchableOpacity hitSlop={10} onPress={onNext}>
-            <Text style={styles.seekIcon}><Text style={styles.seekNum}>15</Text>↻</Text>
-          </TouchableOpacity>
-        </View>
-
-        {/* 主控制：目录 / 上一段 / 大圆播放 / 下一段 / 定时 */}
-        <View style={styles.controls}>
-          <TouchableOpacity hitSlop={10} onPress={() => setShowCatalog(true)}>
-            <Text style={styles.ctrlIcon}>☰</Text>
-          </TouchableOpacity>
-          <TouchableOpacity hitSlop={10} onPress={onPrev}>
-            <Text style={styles.ctrlIcon}>|◀◀</Text>
-          </TouchableOpacity>
-          <TouchableOpacity style={styles.playBtn} onPress={onToggle} activeOpacity={0.85}>
-            <Text style={styles.playIcon}>{playing ? '❚❚' : '▶'}</Text>
-          </TouchableOpacity>
-          <TouchableOpacity hitSlop={10} onPress={onNext}>
-            <Text style={styles.ctrlIcon}>▶▶|</Text>
-          </TouchableOpacity>
-          <TouchableOpacity hitSlop={10}
-            onPress={() => { setShowTimer(v => !v); setShowSpeed(false); }}>
-            <Text style={[styles.ctrlIcon, settings.sleepTimer !== 'off' && styles.iconGlyphOn]}>◷</Text>
-          </TouchableOpacity>
-        </View>
-
-        {/* 更多：底部白色圆角面板（喜马拉雅式） */}
-        <Modal visible={showMore} animationType="slide" transparent
-          onRequestClose={() => setShowMore(false)}>
-          <TouchableOpacity style={styles.sheetMask} activeOpacity={1}
-            onPress={() => setShowMore(false)}>
-            <View style={styles.moreSheet} onStartShouldSetResponder={() => true}>
-              <View style={styles.sheetHandle} />
-              <View style={styles.sheetTopRow}>
-                {[
-                  { icon: '↗', label: '分享', fn: shareExcerpt },
-                  { icon: '▤', label: '播放器样式', fn: () => { setShowText(v => !v); setShowMore(false); } },
-                  { icon: '♡', label: '收藏书签', fn: () => { addBookmarkHere(); setShowMore(false); } },
-                  { icon: '﹏', label: '划线本段', fn: () => { highlightHere(); setShowMore(false); } },
-                ].map(it => (
-                  <TouchableOpacity key={it.label} style={styles.sheetTopItem} onPress={it.fn}>
-                    <View style={styles.sheetCircle}><Text style={styles.sheetCircleIcon}>{it.icon}</Text></View>
-                    <Text style={styles.sheetTopLabel}>{it.label}</Text>
-                  </TouchableOpacity>
-                ))}
-              </View>
+      <PlayerChrome
+        sourceLabel={'听书 · ' + (activeConfig ? '云端语音' : '系统语音')}
+        title={book.title}
+        subtitle={(book.author ? book.author + ' · ' : '') +
+          '第 ' + (chapter + 1) + '/' + content.chapters.length + ' 章 · ' + (ch?.title || '')}
+        coverNode={<BookCover book={book} dims={coverDims} showProgress={false} />}
+        scriptNode={(
+          <TouchableOpacity style={{ flex: 1 }} activeOpacity={0.9}
+            onPress={() => setShowText(v => !v)}>
+            {showText ? (
               <ScrollView showsVerticalScrollIndicator={false}>
-                <TouchableOpacity style={styles.sheetRow}
-                  onPress={() => { setShowMore(false); setShowVoicePicker(true); }}>
-                  <Text style={styles.sheetLabel}>⚙  播放设置（音色）</Text>
-                  <Text style={styles.sheetValue}>{voiceName} ›</Text>
-                </TouchableOpacity>
-                <View style={styles.sheetRow}>
-                  <Text style={styles.sheetLabel}>≫  自动跳过片头（章节标题）</Text>
-                  <TouchableOpacity style={[styles.switchTrack, settings.ttsSkipTitle !== false && styles.switchOn]}
-                    onPress={() => onSettingsChange({ ...settings, ttsSkipTitle: settings.ttsSkipTitle === false })}>
-                    <View style={[styles.switchThumb, settings.ttsSkipTitle !== false && styles.switchThumbOn]} />
-                  </TouchableOpacity>
-                </View>
-                <TouchableOpacity style={styles.sheetRow}
-                  onPress={() => { setShowMore(false); setShowSpeed(true); }}>
-                  <Text style={styles.sheetLabel}>♫  音质音效（倍速）</Text>
-                  <Text style={styles.sheetValue}>{settings.ttsSpeed}x ›</Text>
-                </TouchableOpacity>
-                <TouchableOpacity style={styles.sheetRow}
-                  onPress={() => { setShowMore(false); if (onRead) onRead(); else onClose(); }}>
-                  <Text style={styles.sheetLabel}>▤  边听边看（阅读页）</Text>
-                  <Text style={styles.sheetValue}>›</Text>
-                </TouchableOpacity>
-                <TouchableOpacity style={styles.sheetRow}
-                  onPress={() => { setShowMore(false); doCacheChapter(); }}>
-                  <Text style={styles.sheetLabel}>＋  添加到听单（缓存整章）</Text>
-                  <Text style={styles.sheetValue}>{caching ? '缓存中…' : '›'}</Text>
-                </TouchableOpacity>
-            {!!settings.featAudiobook && (
-              <TouchableOpacity style={styles.sheetRow} onPress={() => doExportAudiobook(false)}>
-                <Text style={styles.sheetLabel}>导出本章有声书 MP3</Text>
-                <Text style={styles.sheetValue}>{advBusy === 'export' ? '导出中…' : '分集分享 ›'}</Text>
-              </TouchableOpacity>
-            )}
-            {!!settings.featAudiobook && (
-              <TouchableOpacity style={styles.sheetRow} onPress={() => doExportAudiobook(true)}>
-                <Text style={styles.sheetLabel}>整本导出有声书</Text>
-                <Text style={styles.sheetValue}>全部章节 ›</Text>
-              </TouchableOpacity>
-            )}
-            {!!settings.featSleep && (
-              <TouchableOpacity style={styles.sheetRow} onPress={doSleepMode}>
-                <Text style={styles.sheetLabel}>睡前模式</Text>
-                <Text style={styles.sheetValue}>{sleepDim > 0 ? '渐弱中，点按关闭' : '20分钟渐弱 ›'}</Text>
-              </TouchableOpacity>
-            )}
-            {!!settings.featSummaryHead && (
-              <TouchableOpacity style={styles.sheetRow} onPress={doSummaryHead}>
-                <Text style={styles.sheetLabel}>章节摘要片头</Text>
-                <Text style={styles.sheetValue}>{advBusy === 'summary' ? '生成中…' : 'AI 前情提要 ›'}</Text>
-              </TouchableOpacity>
-            )}
-            {!!settings.featRoleVoicing && (
-              <TouchableOpacity style={styles.sheetRow} onPress={doRoleVoicing}>
-                <Text style={styles.sheetLabel}>角色配音朗读本章</Text>
-                <Text style={styles.sheetValue}>{advBusy === 'role' ? '播放中，点按停止' : 'AI 标注多音色 ›'}</Text>
-              </TouchableOpacity>
-            )}
-            {!!settings.featVoiceCompanion && (
-              <View style={styles.companionBox}>
-                <TouchableOpacity style={styles.sheetRow} onPress={toggleRecording}>
-                  <Text style={styles.sheetLabel}>{recording ? '结束录音并提问' : '语音提问（陪读）'}</Text>
-                  <Text style={styles.sheetValue}>{recording ? '● 录音中' : '开口问 ›'}</Text>
-                </TouchableOpacity>
-                <TextInput style={styles.companionInput} placeholder="或打字提问，如：刚才这段什么意思？"
-                  placeholderTextColor="#9AA39D" value={companionText}
-                  onChangeText={setCompanionText} />
-                <TouchableOpacity style={styles.companionBtn}
-                  onPress={() => companionText.trim() && askCompanion(companionText.trim())}>
-                  <Text style={styles.companionBtnText}>{advBusy === 'companion' ? '思考中…' : '文字提问'}</Text>
-                </TouchableOpacity>
-                {!!companionAnswer && <Text style={styles.companionAnswer}>{companionAnswer}</Text>}
-              </View>
-            )}
-            <Text style={styles.sheetHint}>
-              {activeConfig
-                ? '云端神经语音支持后台播放与锁屏控制'
-                : '系统语音免费离线；锁屏听书请点上方音色切换云端配置'}
-            </Text>
-
+                {!!ch?.paragraphs[paragraph - 1] &&
+                  !String(ch.paragraphs[paragraph - 1]).startsWith('\u0001IMG:') && (
+                  <Text style={styles.scriptContext}>{ch.paragraphs[paragraph - 1]}</Text>
+                )}
+                <Text style={styles.scriptNow}>{nowText}</Text>
+                {!!ch?.paragraphs[paragraph + 1] &&
+                  !String(ch.paragraphs[paragraph + 1]).startsWith('\u0001IMG:') && (
+                  <Text style={styles.scriptContext}>{ch.paragraphs[paragraph + 1]}</Text>
+                )}
               </ScrollView>
-            </View>
-          </TouchableOpacity>
-        </Modal>
-
-        {/* 目录 */}
-        <Modal visible={showCatalog} animationType="slide" transparent
-          onRequestClose={() => setShowCatalog(false)}>
-          <View style={styles.sheetMask}>
-            <View style={styles.sheet}>
-              <View style={styles.sheetHeader}>
-                <Text style={styles.sheetTitle}>目录</Text>
-                <TouchableOpacity hitSlop={10} onPress={() => setShowCatalog(false)}>
-                  <Text style={styles.sheetClose}>关闭</Text>
-                </TouchableOpacity>
+            ) : (
+              <View style={styles.scriptHidden}>
+                <Text style={styles.scriptHiddenHint}>文稿已隐藏，点按显示</Text>
               </View>
-              <ScrollView>
-                {content.chapters.map((c, i) => (
-                  <TouchableOpacity key={i} style={styles.tocItem}
-                    onPress={() => { setShowCatalog(false); if (onJumpChapter) onJumpChapter(i); }}>
-                    <Text style={[styles.tocText, i === chapter && styles.tocTextOn]} numberOfLines={1}>
-                      {i === chapter ? '▶ ' : ''}{c.title}
+            )}
+          </TouchableOpacity>
+        )}
+        hint={advMsg}
+        progressRatio={percent / 100}
+        posLabel={timeEst.pos}
+        totalLabel={timeEst.total}
+        centerLabel={'全书 ' + percent + '%'}
+        onSeekRatio={ratio => {
+          const target = positionFromRatio(content, ratio);
+          if (onJump) onJump(target.chapter, target.paragraph);
+        }}
+        playing={playing}
+        onToggle={onToggle}
+        onPrevChapter={() => onJumpChapter && onJumpChapter(Math.max(0, chapter - 1))}
+        onNextChapter={() => onJumpChapter &&
+          onJumpChapter(Math.min(content.chapters.length - 1, chapter + 1))}
+        onSeekBack={() => seekSeconds(-15)}
+        onSeekForward={() => seekSeconds(15)}
+        onClose={onClose}
+        onMore={() => setPanel('more')}
+        functions={[
+          { icon: 'speed', label: '倍速 ' + settings.ttsSpeed + 'x',
+            active: panel === 'speed', onPress: () => setPanel('speed') },
+          { icon: 'timer', label: '定时', active: settings.sleepTimer !== 'off',
+            onPress: () => setPanel('timer') },
+          { icon: 'list', label: '播放列表', onPress: () => setPanel('catalog') },
+          { icon: 'timer', label: '睡眠', active: sleepDim > 0,
+            onPress: () => setPanel('sleep') },
+          { icon: 'more', label: '更多', onPress: () => setPanel('more') },
+        ]}
+      />
+
+      {/* 统一弹出面板：倍速/定时/播放列表/睡眠/更多同一容器 */}
+      <Modal visible={!!panel} animationType="slide" transparent
+        onRequestClose={() => setPanel(null)}>
+        <TouchableOpacity style={styles.sheetMask} activeOpacity={1}
+          onPress={() => setPanel(null)}>
+          <View style={styles.moreSheet} onStartShouldSetResponder={() => true}>
+            <View style={styles.sheetHandle} />
+            <Text style={styles.panelTitle}>{sheetTitle}</Text>
+            <ScrollView showsVerticalScrollIndicator={false}>
+              {panel === 'speed' && (
+                <View style={styles.chipRowLight}>
+                  {SPEEDS.map(sp => (
+                    <TouchableOpacity key={sp}
+                      onPress={() => (onSpeedChange ? onSpeedChange(sp)
+                        : onSettingsChange({ ...settings, ttsSpeed: sp }))}
+                      style={[styles.chipLight, settings.ttsSpeed === sp && styles.chipLightOn]}>
+                      <Text style={[styles.chipLightText,
+                        settings.ttsSpeed === sp && styles.chipLightTextOn]}>{sp}x</Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+              )}
+              {panel === 'timer' && (
+                <View>
+                  {[{ v: 'off', l: '关闭' }, { v: '15', l: '15 分钟后停止' },
+                    { v: '30', l: '30 分钟后停止' }, { v: '60', l: '60 分钟后停止' },
+                    { v: 'chapter', l: '播完本章停止' }].map(o => (
+                    <TouchableOpacity key={o.v} style={styles.sheetRow}
+                      onPress={() => onSettingsChange({ ...settings, sleepTimer: o.v })}>
+                      <Text style={styles.sheetLabel}>{o.l}</Text>
+                      {settings.sleepTimer === o.v &&
+                        <PlayerIcon name="check" color="#1F3D33" size={20} />}
+                    </TouchableOpacity>
+                  ))}
+                </View>
+              )}
+              {panel === 'sleep' && (
+                <View>
+                  <TouchableOpacity style={styles.sheetRow}
+                    onPress={() => { setPanel(null); doSleepMode(); }}>
+                    <Text style={styles.sheetLabel}>睡前模式（20 分钟渐弱渐慢调暗）</Text>
+                    <Text style={styles.sheetValue}>{sleepDim > 0 ? '渐弱中，点按关闭' : '开启 ›'}</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity style={styles.sheetRow} onPress={() => setPanel('timer')}>
+                    <Text style={styles.sheetLabel}>定时关闭</Text>
+                    <Text style={styles.sheetValue}>
+                      {settings.sleepTimer === 'off' ? '未开启 ›' : settings.sleepTimer + ' ›'}
                     </Text>
                   </TouchableOpacity>
-                ))}
-              </ScrollView>
-            </View>
+                </View>
+              )}
+              {panel === 'catalog' && content.chapters.map((c, i) => (
+                <TouchableOpacity key={i} style={styles.sheetRow}
+                  onPress={() => { setPanel(null); if (onJumpChapter) onJumpChapter(i); }}>
+                  <Text style={[styles.sheetLabel, i === chapter && styles.tocTextOn]}
+                    numberOfLines={1}>{c.title}</Text>
+                  {i === chapter && <PlayerIcon name="play" color="#1F3D33" size={18} />}
+                </TouchableOpacity>
+              ))}
+              {panel === 'more' && (
+                <View>
+                  <View style={styles.sheetTopRow}>
+                    {[
+                      { icon: 'share', label: '分享', fn: () => { setPanel(null); shareExcerpt(); } },
+                      { icon: 'text', label: showText ? '隐藏文稿' : '显示文稿',
+                        fn: () => { setShowText(v => !v); setPanel(null); } },
+                      { icon: 'bookmark', label: '收藏书签',
+                        fn: () => { addBookmarkHere(); setPanel(null); } },
+                      { icon: 'heart', label: '划线本段',
+                        fn: () => { highlightHere(); setPanel(null); } },
+                    ].map(it => (
+                      <TouchableOpacity key={it.label} style={styles.sheetTopItem} onPress={it.fn}>
+                        <View style={styles.sheetCircle}>
+                          <PlayerIcon name={it.icon} color="#2B3330" size={24} />
+                        </View>
+                        <Text style={styles.sheetTopLabel}>{it.label}</Text>
+                      </TouchableOpacity>
+                    ))}
+                  </View>
+                  <TouchableOpacity style={styles.sheetRow}
+                    onPress={() => { setPanel(null); setShowVoicePicker(true); }}>
+                    <Text style={styles.sheetLabel}>播放设置（音色）</Text>
+                    <Text style={styles.sheetValue}>{voiceName} ›</Text>
+                  </TouchableOpacity>
+                  <View style={styles.sheetRow}>
+                    <Text style={styles.sheetLabel}>自动跳过片头（章节标题）</Text>
+                    <TouchableOpacity style={[styles.switchTrack, settings.ttsSkipTitle !== false && styles.switchOn]}
+                      onPress={() => onSettingsChange({ ...settings, ttsSkipTitle: settings.ttsSkipTitle === false })}>
+                      <View style={[styles.switchThumb, settings.ttsSkipTitle !== false && styles.switchThumbOn]} />
+                    </TouchableOpacity>
+                  </View>
+                  <TouchableOpacity style={styles.sheetRow}
+                    onPress={() => { setPanel(null); if (onRead) onRead(); else onClose(); }}>
+                    <Text style={styles.sheetLabel}>边听边看（阅读页）</Text>
+                    <Text style={styles.sheetValue}>›</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity style={styles.sheetRow}
+                    onPress={() => { setPanel(null); doCacheChapter(); }}>
+                    <Text style={styles.sheetLabel}>
+                      {caching ? '取消缓存' : '下载缓存整章（离线听）'}
+                    </Text>
+                    <Text style={styles.sheetValue}>
+                      {caching ? Math.round(cacheProgress * 100) + '%'
+                        : cacheState && cacheState.total > 0 && cacheState.cached >= cacheState.total
+                          ? '已缓存' : '›'}
+                    </Text>
+                  </TouchableOpacity>
+                  {!!settings.featAudiobook && (
+                    <TouchableOpacity style={styles.sheetRow} onPress={() => doExportAudiobook(false)}>
+                      <Text style={styles.sheetLabel}>导出本章有声书 MP3</Text>
+                      <Text style={styles.sheetValue}>{advBusy === 'export' ? '导出中…' : '分集分享 ›'}</Text>
+                    </TouchableOpacity>
+                  )}
+                  {!!settings.featAudiobook && (
+                    <TouchableOpacity style={styles.sheetRow} onPress={() => doExportAudiobook(true)}>
+                      <Text style={styles.sheetLabel}>整本导出有声书</Text>
+                      <Text style={styles.sheetValue}>全部章节 ›</Text>
+                    </TouchableOpacity>
+                  )}
+                  {!!settings.featSummaryHead && (
+                    <TouchableOpacity style={styles.sheetRow} onPress={doSummaryHead}>
+                      <Text style={styles.sheetLabel}>章节摘要片头</Text>
+                      <Text style={styles.sheetValue}>{advBusy === 'summary' ? '生成中…' : 'AI 前情提要 ›'}</Text>
+                    </TouchableOpacity>
+                  )}
+                  {!!settings.featRoleVoicing && (
+                    <TouchableOpacity style={styles.sheetRow} onPress={doRoleVoicing}>
+                      <Text style={styles.sheetLabel}>角色配音朗读本章</Text>
+                      <Text style={styles.sheetValue}>{advBusy === 'role' ? '播放中，点按停止' : 'AI 标注多音色 ›'}</Text>
+                    </TouchableOpacity>
+                  )}
+                  {!!settings.featVoiceCompanion && (
+                    <View style={styles.companionBox}>
+                      <TouchableOpacity style={styles.sheetRow} onPress={toggleRecording}>
+                        <Text style={styles.sheetLabel}>{recording ? '结束录音并提问' : '语音提问（陪读）'}</Text>
+                        <Text style={styles.sheetValue}>{recording ? '录音中…' : '开口问 ›'}</Text>
+                      </TouchableOpacity>
+                      <TextInput style={styles.companionInput} placeholder="或打字提问，如：刚才这段什么意思？"
+                        placeholderTextColor="#9AA39D" value={companionText}
+                        onChangeText={setCompanionText} />
+                      <TouchableOpacity style={styles.companionBtn}
+                        onPress={() => companionText.trim() && askCompanion(companionText.trim())}>
+                        <Text style={styles.companionBtnText}>{advBusy === 'companion' ? '思考中…' : '文字提问'}</Text>
+                      </TouchableOpacity>
+                      {!!companionAnswer && <Text style={styles.companionAnswer}>{companionAnswer}</Text>}
+                    </View>
+                  )}
+                  <Text style={styles.sheetHint}>
+                    {activeConfig
+                      ? '云端神经语音支持后台播放与锁屏控制'
+                      : '系统语音免费离线；锁屏听书请点上方音色切换云端配置'}
+                  </Text>
+                </View>
+              )}
+            </ScrollView>
           </View>
-        </Modal>
+        </TouchableOpacity>
+      </Modal>
 
-        {sleepDim > 0 && (
-          <View pointerEvents="none" style={{ position: 'absolute', top: 0, left: 0, right: 0,
-            bottom: 0, backgroundColor: 'rgba(0,0,0,' + sleepDim.toFixed(2) + ')' }} />
-        )}
-        <VoicePicker visible={showVoicePicker} settings={settings}
-          onSettingsChange={onSettingsChange} onClose={() => setShowVoicePicker(false)} />
-      </View>
+      {sleepDim > 0 && (
+        <View pointerEvents="none" style={{ position: 'absolute', top: 0, left: 0, right: 0,
+          bottom: 0, backgroundColor: 'rgba(0,0,0,' + sleepDim.toFixed(2) + ')' }} />
+      )}
+      <VoicePicker visible={showVoicePicker} settings={settings}
+        onSettingsChange={onSettingsChange} onClose={() => setShowVoicePicker(false)} />
     </Modal>
   );
 }
@@ -616,6 +590,15 @@ const styles = StyleSheet.create({
   sheetLabel: { fontSize: 16, lineHeight: 22, color: '#232A27', flex: 1 },
   sheetValue: { fontSize: 14, lineHeight: 20, color: '#8A938E', marginLeft: 12 },
   sheetHint: { fontSize: 12, lineHeight: 17, color: '#8A938E', textAlign: 'center', marginTop: 14 },
+  panelTitle: { fontSize: 17, lineHeight: 24, fontWeight: '700', color: '#232A27',
+                textAlign: 'center', marginBottom: 8 },
+  chipRowLight: { flexDirection: 'row', gap: 10, justifyContent: 'center',
+                  flexWrap: 'wrap', paddingVertical: 14 },
+  chipLight: { paddingHorizontal: 18, paddingVertical: 10, borderRadius: 18,
+               backgroundColor: '#F2F4F3' },
+  chipLightOn: { backgroundColor: '#1F3D33' },
+  chipLightText: { fontSize: 15, lineHeight: 21, color: '#232A27' },
+  chipLightTextOn: { color: '#fff', fontWeight: '700' },
   switchTrack: { width: 52, height: 31, borderRadius: 16, backgroundColor: '#D9DEDB',
                  justifyContent: 'center', paddingHorizontal: 3 },
   switchOn: { backgroundColor: '#1F3D33' },

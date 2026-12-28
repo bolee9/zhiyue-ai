@@ -709,13 +709,18 @@ export default function App() {
         actions={aiPanel?.actions || READER_ACTIONS}
         remoteConfig={remoteConfig}
         onOpenBrain={() => setShowBrain(true)}
-        onVoiceCompanion={async () => {
-          // 语音陪读归位到听书播放页：关 AI 面板，打开当前书播放页用录音提问
-          const book = aiPanel?.book || readerSession?.book || listenSession?.book;
+        onVoiceCompanion={pickedBook => {
+          // 语音陪读归位到听书播放页：用 AI 页当前书（含页内选的书）。
+          // 先关 AI 面板、等 Modal 收起动画结束再开播放页，避免 iOS 双 Modal
+          // 同帧切换导致提示/页面滞后到关闭后才在「我的」页弹出。
+          const book = pickedBook || aiPanel?.book || readerSession?.book || listenSession?.book;
+          if (!book) return; // 无书时 AI 页不显示该入口、改走页内选书，不在此弹滞后提示
           setAiPanel(null); setPendingExplain('');
-          if (!book) { Alert.alert('先打开一本书', '语音陪读需要结合当前书籍'); return; }
-          if (listenSession?.book?.id === book.id) { setMiniHidden(false); setShowPlayer(true); }
-          else await startListen(book);
+          setTimeout(() => {
+            if (listenSessionRef.current?.book?.id === book.id) {
+              setMiniHidden(false); setShowPlayer(true);
+            } else startListen(book);
+          }, 380);
         }}
         onOpenSettings={() => { setAiPanel(null); openSettings('ai'); }}
         onClose={() => { setAiPanel(null); setPendingExplain(''); }} />

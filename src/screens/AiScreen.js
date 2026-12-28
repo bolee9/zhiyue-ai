@@ -57,10 +57,10 @@ export default function AiScreen({ settings, book: propBook, content: propConten
       prompt: '请为本章生成思维导图：只输出 Markdown 层级列表（- 与两个空格缩进），根节点是本章主题，最多 4 层、每层不超过 6 个节点，节点文字简短。' },
     content && settings.featQuiz && { key: 'quiz', label: '阅读小测',
       prompt: '请根据本章出 3 道阅读理解选择题，每题 4 个选项。先只出题、不要公布答案；等我作答后再逐题公布正确答案与解析。' },
-    content && settings.featVoiceCompanion && onVoiceCompanion && { key: 'companion', label: '语音陪读', fn: onVoiceCompanion },
-    onOpenBrain && featureOn(remoteConfig, 'brain') && { key: 'brain', label: '脑洞版', fn: onOpenBrain },
+    content && settings.featVoiceCompanion && onVoiceCompanion && { key: 'companion', label: '语音陪读', fn: () => onVoiceCompanion(book) },
   ].filter(Boolean);
   const quickActions = [...baseActions, ...sceneActions];
+  const showBrainEntry = !!(onOpenBrain && featureOn(remoteConfig, 'brain'));
 
   useEffect(() => {
     loadAiChats().then(chats => setMessages(chats[bookId] || []));
@@ -149,9 +149,11 @@ export default function AiScreen({ settings, book: propBook, content: propConten
                   : '通用阅读问答 · 也可以选择一本书结合内容聊'}
           </Text>
         </View>
-        <TouchableOpacity onPress={clearChat} hitSlop={8}>
-          <Text style={styles.clearBtn}>清空对话</Text>
-        </TouchableOpacity>
+        {messages.length > 0 && (
+          <TouchableOpacity onPress={clearChat} hitSlop={8}>
+            <Text style={styles.clearBtn}>清空对话</Text>
+          </TouchableOpacity>
+        )}
         {!!onClose && (
           <TouchableOpacity onPress={onClose} hitSlop={8} style={{ marginLeft: 16 }}>
             <Text style={styles.clearBtn}>关闭</Text>
@@ -189,18 +191,28 @@ export default function AiScreen({ settings, book: propBook, content: propConten
         </TouchableOpacity>
       )}
 
-      <Accordion title="AI 功能" icon="voice" count={quickActions.length}>
+      <Accordion title="AI 功能" icon="voice" count={quickActions.length + (showBrainEntry ? 1 : 0)}>
         <View style={styles.quickGrid}>
           {quickActions.map(a => (
-            <TouchableOpacity key={a.key} style={styles.quickChip} disabled={busy}
+            <TouchableOpacity key={a.key} disabled={busy}
+              style={[styles.quickChip, { flexBasis: quickActions.length <= 4 ? '48%' : '31.5%' }]}
               onPress={() => {
                 if (a.fn) { a.fn(); return; }
                 send(a.prompt, a.bookLevel);
               }}>
-              <Text style={styles.quickText}>{a.label}</Text>
+              <Text style={styles.quickText} numberOfLines={1}>{a.label}</Text>
             </TouchableOpacity>
           ))}
         </View>
+        {showBrainEntry && (
+          <TouchableOpacity style={styles.brainCard} onPress={onOpenBrain}>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.brainTitle}>脑洞版</Text>
+              <Text style={styles.brainSub}>人物聊天 · 场景氛围 · 关系图谱 · 结局改写 · 辩论 · 年度报告</Text>
+            </View>
+            <Text style={styles.brainChevron}>›</Text>
+          </TouchableOpacity>
+        )}
       </Accordion>
 
       <FlatList
@@ -224,7 +236,7 @@ export default function AiScreen({ settings, book: propBook, content: propConten
                 <MarkdownText text={item.content} />
               )}
             </View>
-            {item.role === 'assistant' && !item.error && (
+            {item.role === 'assistant' && !item.error && !!book && (
               <TouchableOpacity onPress={() => saveToNotes(item)} hitSlop={6}>
                 <Text style={styles.saveNoteBtn}>保存为笔记</Text>
               </TouchableOpacity>
@@ -294,9 +306,15 @@ const styles = StyleSheet.create({
   configTitle: { fontSize: 16, lineHeight: 22, fontWeight: '700', color: '#8A683C' },
   configHint: { fontSize: 13, lineHeight: 20, color: '#8A683C', marginTop: 6 },
   quickGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, paddingVertical: 6 },
-  quickChip: { paddingHorizontal: 15, paddingVertical: 8, borderRadius: 17, marginRight: 8,
-               backgroundColor: COLORS.accentSoft, marginRight: 0 },
+  quickChip: { paddingHorizontal: 6, paddingVertical: 11, borderRadius: 12,
+               backgroundColor: COLORS.accentSoft, alignItems: 'center' },
   quickText: { fontSize: 14, lineHeight: 20, color: COLORS.accent, fontWeight: '600' },
+  brainCard: { flexDirection: 'row', alignItems: 'center', marginTop: 10,
+               backgroundColor: COLORS.accent, borderRadius: 14,
+               paddingHorizontal: 16, paddingVertical: 14 },
+  brainTitle: { fontSize: 16, lineHeight: 22, fontWeight: '700', color: '#fff' },
+  brainSub: { fontSize: 12, lineHeight: 17, color: '#C9D8CF', marginTop: 3 },
+  brainChevron: { fontSize: 22, lineHeight: 26, color: '#fff', marginLeft: 10 },
   list: { paddingHorizontal: 20, paddingTop: 16, paddingBottom: 60 },
   emptyText: { fontSize: 14, lineHeight: 22, color: COLORS.faint, textAlign: 'center',
                marginTop: 50, paddingHorizontal: 20 },

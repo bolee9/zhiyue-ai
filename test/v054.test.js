@@ -36,4 +36,14 @@ ok(ai.includes('换一本书') && ai.includes('改为通用问答'), '选书后�
 
 const app = JSON.parse(readSrc('app.json')).expo;
 ok(app.version === '0.5.4', 'version 0.5.4');
+
+const brain = readSrc('src/screens/BrainScreen.js');
+ok(!brain.includes('家人音色克隆') && !brain.includes('本版不做'), '删家人音色克隆评估文案');
+ok(brain.includes('>脑洞版<') && !brain.includes('脑洞版 v0.5'), '脑洞版标题去写死版本');
+ok(brain.includes('模块开关') && brain.includes('visibleFeatures.map'), '六模块页内直接开关');
+ok(ai.includes('messages.length > 0') && ai.includes('清空对话'), '无对话隐藏清空');
+ok(ai.includes('brainCard') && ai.includes("flexBasis: quickActions.length <= 4 ? '48%' : '31.5%'"), 'AI 网格整齐列+脑洞独立卡');
+ok(ai.includes('onVoiceCompanion(book)'), '语音陪读带当前书跳转');
+const appSrc = readSrc('App.js');
+ok(appSrc.includes('pickedBook') && appSrc.includes('setTimeout'), '语音陪读等 Modal 收起再开播放页');
 console.log('v054 ok -', n, 'assertions');

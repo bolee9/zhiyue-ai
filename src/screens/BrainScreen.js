@@ -11,7 +11,7 @@ import { loadStats, listBooks } from '../core/store';
 import { askAi, isAiConfigured, chapterContext, bookContext } from '../core/ai';
 import { formatDuration } from '../core/stats';
 import {
-  BRAIN_FEATURES, BRAIN_KEYS, brainChatKey, VOICE_CLONE_NOTE,
+  BRAIN_FEATURES, BRAIN_KEYS, brainChatKey,
   parseCharacters, parseRelationGraph, parseDebate,
   charactersPrompt, buildCharacterMessages, relationGraphPrompt,
   rewritePrompt, debatePrompt, classifyScene,
@@ -29,7 +29,7 @@ const FLAG_OF = {
  * v0.5 脑洞版：可选模块全部默认关，在本页逐个开启才可用。
  * AI 类功能用用户自填 OpenAI 兼容配置（core/ai），未配置明确提示、绝不假装；
  * 每次生成都由用户手动触发（云端按次调用）。无书时年度报告/辩论仍可用，
- * 其余提示先打开书。家人音色克隆本版不做，页内说明评估结论。
+ * 其余提示先打开书。
  */
 
 function Card({ title, children }) {
@@ -289,11 +289,11 @@ export default function BrainScreen({ settings, onSettingsChange, onBack, sessio
     <ScrollView style={styles.root} contentContainerStyle={{ paddingBottom: 120 }}>
       <View style={styles.header}>
         <TouchableOpacity onPress={onBack} hitSlop={10}><Text style={styles.back}>‹ 返回</Text></TouchableOpacity>
-        <Text style={styles.title}>脑洞版 v0.5</Text>
+        <Text style={styles.title}>脑洞版</Text>
         <View style={{ width: 64 }} />
       </View>
       <Text style={styles.intro}>
-        可选模块默认关闭，在「设置 → 实验性功能」逐个开启才可用。AI 类功能用你自填的 AI 配置、每次手动触发（云端按次调用）；
+        可选模块默认关闭，在下方直接开启即可用（「设置 → 实验性功能」里也能开关）。AI 类功能用你自填的 AI 配置、每次手动触发（云端按次调用）；
         未配置会明确提示，不生成假内容。{book ? `当前书：《${book.title}》` : '当前未打开书：年度报告与辩论可用，其余先打开一本书。'}
       </Text>
       {!aiReady && (
@@ -301,8 +301,14 @@ export default function BrainScreen({ settings, onSettingsChange, onBack, sessio
           请到「我的 → 设置 → AI 服务」填写 API 地址、Key 和模型名。场景氛围与年度报告是本地功能，不受影响。</Text>
       )}
 
+      <Card title="模块开关">
+        {visibleFeatures.map(f => (
+          <Toggle key={f.key} label={f.label} hint={f.hint}
+            value={!!settings[f.key]} onChange={v => set({ [f.key]: v })} />
+        ))}
+      </Card>
       {visibleFeatures.every(f => !settings[f.key]) && (
-        <Text style={styles.warn}>六个模块都还没开启：到「设置 → 实验性功能」打开想用的模块，再回来这里使用。</Text>
+        <Text style={styles.warn}>六个模块都还没开启：点上方任意模块即可直接开启使用。</Text>
       )}
 
       {!!settings.featBrainChat && remoteOn('featBrainChat') && (
@@ -516,9 +522,6 @@ export default function BrainScreen({ settings, onSettingsChange, onBack, sessio
         </Card>
       )}
 
-      <Card title="家人音色克隆（本版不做）">
-        <Text style={styles.padText}>{VOICE_CLONE_NOTE}</Text>
-      </Card>
     </ScrollView>
   );
 }

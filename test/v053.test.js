@@ -13,7 +13,7 @@ const {
 const {
   latestEpisodes, filterEpisodes, episodePlayed,
   formatEpisodeDate, episodeMetaText,
-  RECOMMENDED_PODCASTS, parsePodcastFeed, parseOpml, importSubscriptions,
+  parsePodcastFeed, parseOpml, importSubscriptions,
 } = require('../src/core/podcast');
 
 // 规范常量
@@ -105,12 +105,6 @@ ok(!podSrc.includes("setMsg('✓ 已刷新"), '刷新提示不再常驻');
 const app = require('../app.json').expo;
 eq(app.version, '0.5.3', 'version');
 
-// 推荐订阅预置与实测标注
-eq(RECOMMENDED_PODCASTS.length, 6, '推荐预置6个');
-eq(RECOMMENDED_PODCASTS.filter(r => r.verified).map(r => r.name),
-  ['硅谷101', '声动早咖啡', '市井雄心', '少数派播客'], '实测可达4个');
-eq(RECOMMENDED_PODCASTS.filter(r => !r.verified).map(r => r.name),
-  ['忽左忽右', 'JustPod制造'], 'JustPod 标注暂不可达不假装');
 
 // 节目级封面：itunes:image 优先，无则频道封面
 const feedXml = '<rss><channel><title>播客</title>' +
@@ -154,7 +148,7 @@ const imp = importSubscriptions(existing, [
 ]);
 eq([imp.added.length, imp.skipped, imp.subs.length], [1, 2, 2], '批量导入去重计数');
 eq(imp.added[0].coverUrl, 'https://x.com/c.jpg', '导入带封面');
-ok(podSrc.includes('推荐订阅') && podSrc.includes('OPML 批量导入'), '添加页推荐+OPML入口');
-ok(podSrc.includes('当前不可达'), '失效源界面标注');
+ok(podSrc.includes('OPML 批量导入'), '添加页 OPML 入口');
+ok(!podSrc.includes('推荐订阅') && !podSrc.includes('RECOMMENDED'), '无内置推荐订阅清单');
 
 console.log('v053 ok -', n, 'assertions');

@@ -10,23 +10,6 @@ const DEFAULT_PODCAST_SUBS = [
     url: 'https://bolee9.github.io/intel-podcast/feed.xml', builtin: true },
 ];
 
-/**
- * 推荐订阅预置（v0.5.3）。verified 为 2026-12-29 实测结果：
- * 前 4 个 HTTP 200 且含 enclosure；JustPod 两个 https 空响应/http 404，
- * 标注暂不可达不假装可用（仍允许订阅，网络恢复后自动拉取）。
- */
-const RECOMMENDED_PODCASTS = [
-  { name: '硅谷101', url: 'https://feeds.fireside.fm/sv101/rss', verified: true,
-    coverUrl: 'https://cdn.fireside.fm/file/fireside-images-2024/podcasts/images/f/f0f20376-8faf-4940-b920-84af6c734e2d/cover.jpg?v=6' },
-  { name: '声动早咖啡', url: 'https://feeds.fireside.fm/sheng-espresso/rss', verified: true,
-    coverUrl: 'https://cdn.fireside.fm/file/fireside-images-2024/podcasts/images/1/12647593-905b-40ef-8977-371837f74e89/cover.jpg?v=4' },
-  { name: '市井雄心', url: 'https://feeds.fireside.fm/citiesandambition/rss', verified: true,
-    coverUrl: 'https://cdn.fireside.fm/file/fireside-images-2024/podcasts/images/0/0504d562-19a8-45e1-81b9-1bae25588468/cover.jpg?v=2' },
-  { name: '少数派播客', url: 'https://sspai.typlog.io/episodes/feed.xml', verified: true,
-    coverUrl: 'https://media-one.wavpub.com/covers/ec9c0c83-c380-4d92-b92e-dced232c20a1/hosted-2c754343f26fa8bf.jpg' },
-  { name: '忽左忽右', url: 'https://justpodmedia.com/rss/left-right.xml', verified: false },
-  { name: 'JustPod制造', url: 'https://justpodmedia.com/rss/life-pod.xml', verified: false },
-];
 
 function decodeEntities(s) {
   return String(s || '')
@@ -222,7 +205,7 @@ function parseOpml(xml) {
 }
 
 /**
- * 批量导入订阅（OPML/推荐共用）：与已有按 URL 去重。
+ * 批量导入订阅（OPML 用）：与已有按 URL 去重。
  * 返回 {subs, added:[sub], skipped: 已存在/无效数量}
  */
 function importSubscriptions(subs, items) {
@@ -241,7 +224,7 @@ function importSubscriptions(subs, items) {
 }
 
 module.exports = {
-  DEFAULT_PODCAST_SUBS, RECOMMENDED_PODCASTS, parsePodcastFeed, validFeedUrl,
+  DEFAULT_PODCAST_SUBS, parsePodcastFeed, validFeedUrl,
   addSubscription, removeSubscription, saveProgress, resumePosition, formatTime,
   episodeTime, latestEpisodes, episodePlayed, filterEpisodes,
   formatEpisodeDate, episodeMetaText, parseOpml, importSubscriptions,

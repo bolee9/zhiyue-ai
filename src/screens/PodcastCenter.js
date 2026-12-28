@@ -8,7 +8,7 @@ import * as FileSystem from 'expo-file-system';
 import { COLORS } from '../theme';
 import { loadPodcastSubs, savePodcastSubs } from '../core/store';
 import {
-  DEFAULT_PODCAST_SUBS, RECOMMENDED_PODCASTS, parsePodcastFeed, addSubscription,
+  DEFAULT_PODCAST_SUBS, parsePodcastFeed, addSubscription,
   removeSubscription, latestEpisodes, filterEpisodes, episodeMetaText,
   parseOpml, importSubscriptions,
 } from '../core/podcast';
@@ -140,17 +140,6 @@ export default function PodcastCenter({
     setUrlDraft(''); setNameDraft(''); setDirty(false); setShowAdd(false);
     showToast('已保存订阅：' + r.sub.name);
     fetchFeed(r.sub, r.subs).catch(() => {});
-  };
-
-  /** 推荐订阅一键订阅（已订阅显示状态；暂不可达的如实标注仍可订） */
-  const subscribeRecommended = async rec => {
-    if ((subs || []).some(s => s.url === rec.url)) { showToast('已订阅：' + rec.name); return; }
-    const r = importSubscriptions(subs || [], [rec]);
-    if (!r.added.length) { showToast('订阅失败，请重试'); return; }
-    await persistSubs(r.subs);
-    showToast('已订阅：' + rec.name);
-    fetchFeed(r.added[0], r.subs).catch(() =>
-      showToast(rec.name + ' 暂不可达，恢复后下拉刷新'));
   };
 
   /** OPML 批量导入：解析 xmlUrl 去重订阅，逐个静默拉取封面/节目 */
@@ -330,27 +319,6 @@ export default function PodcastCenter({
             <Text style={styles.saveText}>{dirty ? '保存订阅（未保存）' : '保存订阅'}</Text>
           </TouchableOpacity>
 
-          <Text style={styles.addSectionTitle}>推荐订阅</Text>
-          {RECOMMENDED_PODCASTS.map(rec => {
-            const subscribed = (subs || []).some(s => s.url === rec.url);
-            return (
-              <View key={rec.url} style={styles.recRow}>
-                {coverBox(rec, 44, 10)}
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.recName} numberOfLines={1}>{rec.name}</Text>
-                  {!rec.verified && <Text style={styles.recWarn}>当前不可达，恢复后可刷新</Text>}
-                </View>
-                <TouchableOpacity activeOpacity={0.8} disabled={subscribed}
-                  style={[styles.recBtn, subscribed && styles.recBtnDone]}
-                  onPress={() => subscribeRecommended(rec)}>
-                  <Text style={[styles.recBtnText, subscribed && styles.recBtnTextDone]}>
-                    {subscribed ? '已订阅' : '订阅'}
-                  </Text>
-                </TouchableOpacity>
-              </View>
-            );
-          })}
-
           <Text style={styles.addSectionTitle}>OPML 批量导入</Text>
           <View style={styles.opmlBtnRow}>
             <TouchableOpacity style={styles.opmlBtn} activeOpacity={0.8} onPress={pickOpmlFile}>
@@ -484,16 +452,6 @@ const styles = StyleSheet.create({
   addSectionTitle: {
     fontSize: 14, lineHeight: 20, fontWeight: '800', color: COLORS.ink, marginTop: 10,
   },
-  recRow: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 56 },
-  recName: { fontSize: 14, lineHeight: 20, fontWeight: '600', color: COLORS.ink },
-  recWarn: { fontSize: 11, lineHeight: 16, color: COLORS.danger, marginTop: 1 },
-  recBtn: {
-    minWidth: 64, minHeight: 36, borderRadius: 18, paddingHorizontal: 14,
-    backgroundColor: COLORS.accent, alignItems: 'center', justifyContent: 'center',
-  },
-  recBtnDone: { backgroundColor: COLORS.accentSoft },
-  recBtnText: { fontSize: 13, lineHeight: 18, fontWeight: '700', color: '#fff' },
-  recBtnTextDone: { color: COLORS.accent },
   opmlBtnRow: { flexDirection: 'row', gap: 10 },
   opmlBtn: {
     flex: 1, minHeight: LISTEN_UI.hitMin, borderRadius: 12, alignItems: 'center',

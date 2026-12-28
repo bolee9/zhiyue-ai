@@ -19,7 +19,7 @@ const SORTS = [
   { key: 'title', label: '书名' },
 ];
 
-export default function BookshelfScreen({ settings, onSettingsChange, onOpen, onListen, onAiAssist, refreshKey }) {
+export default function BookshelfScreen({ settings, onSettingsChange, onOpen, onListen, onAiAssist, onRoundtable, refreshKey }) {
   const [books, setBooks] = useState([]);
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState('全部');
@@ -74,6 +74,7 @@ export default function BookshelfScreen({ settings, onSettingsChange, onOpen, on
         { text: '开始阅读', onPress: () => onOpen(book) },
         { text: '听书', onPress: () => onListen(book) },
         { text: 'AI 辅助（导读/观点/计划）', onPress: () => onAiAssist && onAiAssist(book) },
+        { text: '书架圆桌会（多书辩论）', onPress: () => onRoundtable && onRoundtable() },
         { text: book.pinned ? '取消置顶' : '置顶',
           onPress: async () => { await updateBook(book.id, { pinned: !book.pinned }); refresh(); } },
         { text: book.finished ? '取消已读完标记' : '标记已读完',

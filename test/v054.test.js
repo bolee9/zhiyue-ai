@@ -246,4 +246,15 @@ ok(pg.chooseTtsPlan({ ttsConfigs: [] }).mode === 'none', '未配置TTS引导');
 ok(pg.currentSegmentIndex(parsed, 90, 100) === 3, '文稿同步定位');
 const genSrc = fs.readFileSync(path.join(__dirname, '..', 'src/screens/PodcastGenScreen.js'), 'utf8');
 ok(!genSrc.includes('<Modal') && genSrc.includes('1/3') && genSrc.includes('2/3') && genSrc.includes('3/3'), '生成页非Modal分步进度');
+// 圆桌会+反方律师
+const rt = require('../src/core/roundtable');
+const debate = rt.parseDebate('[{"bookId":"b1","speaker":"《甲》代表","argument":"观点一"},{"bookId":"b2","speaker":"《乙》代表","argument":"反驳"}]',
+  [{ id: 'b1' }, { id: 'b2' }]);
+ok(debate.length === 2 && debate[0].bookId === 'b1', '辩论JSON解析');
+ok(rt.buildDebatePrompt([{ id: 'b1', title: '甲', excerpt: '原文' }], '辩题', 1, []).includes('章节原话'), '辩论Prompt带原话要求');
+ok(rt.COUNTER_PROMPT.includes('核心假设') && rt.COUNTER_PROMPT.includes('公允度评估'), '反方律师四部分');
+const counterAction = buildSelectionAction({ title: '甲' }, '第一章', '选段文字', 'counter');
+ok(counterAction.display.startsWith('反方律师') && counterAction.prompt.includes('逻辑漏洞'), '划词反方律师简洁气泡');
+const rtSrc = fs.readFileSync(path.join(__dirname, '..', 'src/screens/RoundtableScreen.js'), 'utf8');
+ok(!rtSrc.includes('<Modal') && rtSrc.includes('转成播客') && rtSrc.includes('再辩一轮'), '圆桌会页非Modal可转播客');
 console.log('v054 ok -', n, 'assertions');

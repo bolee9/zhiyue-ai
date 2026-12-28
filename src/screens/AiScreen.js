@@ -9,6 +9,7 @@ import { COLORS } from '../theme';
 import Accordion from '../components/Accordion';
 import MarkdownText from '../components/MarkdownText';
 import { featureOn } from '../core/remoteConfig';
+import { COUNTER_PROMPT } from '../core/roundtable';
 
 /**
  * AI 助手：结合当前书籍章节原文回答。
@@ -16,7 +17,7 @@ import { featureOn } from '../core/remoteConfig';
  */
 export default function AiScreen({ settings, book: propBook, content: propContent,
   position: propPosition, pendingExplain,
-  pendingAction, actions, onOpenSettings, onClose, onOpenBrain, onVoiceCompanion, onPodcastGen, remoteConfig }) {
+  pendingAction, actions, onOpenSettings, onClose, onOpenBrain, onVoiceCompanion, onPodcastGen, onRoundtable, remoteConfig }) {
   // 未打开书时可在本页「选择一本书」带入上下文；不选则通用阅读问答
   const [picked, setPicked] = useState(null); // {book, content, position}
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -60,6 +61,8 @@ export default function AiScreen({ settings, book: propBook, content: propConten
       prompt: '请根据本章出 3 道阅读理解选择题，每题 4 个选项。先只出题、不要公布答案；等我作答后再逐题公布正确答案与解析。' },
     content && settings.featVoiceCompanion && onVoiceCompanion && { key: 'companion', label: '语音陪读', fn: () => onVoiceCompanion(book) },
     onPodcastGen && { key: 'podcastGen', label: '生成双人播客', fn: () => onPodcastGen(book, content) },
+    content && { key: 'counter', label: '反方律师', prompt: COUNTER_PROMPT },
+    onRoundtable && { key: 'roundtable', label: '书架圆桌会', fn: () => onRoundtable() },
   ].filter(Boolean);
   const quickActions = [...baseActions, ...sceneActions];
   const showBrainEntry = !!(onOpenBrain && featureOn(remoteConfig, 'brain'));

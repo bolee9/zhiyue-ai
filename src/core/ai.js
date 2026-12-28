@@ -85,6 +85,14 @@ function buildSelectionExplainPrompt(book, chapterTitle, text) {
 function buildSelectionAction(book, chapterTitle, text, kind) {
   const t = String(text || '').trim();
   const brief = t.length > 60 ? t.slice(0, 60) + '…' : t;
+  if (kind === 'counter') {
+    const { COUNTER_PROMPT } = require('./roundtable');
+    return {
+      display: '反方律师：「' + brief + '」',
+      prompt: COUNTER_PROMPT + '\n\n审查对象（《' + (book ? book.title : '') + '》' +
+        (chapterTitle ? '「' + chapterTitle + '」' : '') + '选段）：\n' + t,
+    };
+  }
   if (kind === 'translate') {
     return {
       display: '对照翻译：「' + brief + '」',

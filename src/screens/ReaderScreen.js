@@ -1023,6 +1023,12 @@ export default function ReaderScreen({
                         <Text style={styles.selBarExtra}>金句卡片</Text>
                       </TouchableOpacity>
                     )}
+                    <TouchableOpacity hitSlop={6} onPress={() => {
+                      clearSelection();
+                      onAiExplain && onAiExplain(selText, 'counter');
+                    }}>
+                      <Text style={styles.selBarExtra}>反方律师</Text>
+                    </TouchableOpacity>
                   </View>
                 )}
                 <View style={[styles.selBarArrow,

@@ -20,6 +20,7 @@ import PlayerScreen from './src/screens/PlayerScreen';
 import ListenScreen from './src/screens/ListenScreen';
 import PodcastPlayerScreen from './src/screens/PodcastPlayerScreen';
 import PodcastGenScreen from './src/screens/PodcastGenScreen';
+import RoundtableScreen from './src/screens/RoundtableScreen';
 import { Audio } from 'expo-av';
 import { initAudioMode } from './src/core/tts';
 import { saveProgress as savePodProgress, resumePosition, formatTime } from './src/core/podcast';
@@ -83,6 +84,7 @@ export default function App() {
   const [aiVisible, setAiVisible] = useState(false);
   const [showBrain, setShowBrain] = useState(false); // 脑洞版：从 AI 助手快捷区进入
   const [podcastGen, setPodcastGen] = useState(null); // {book,content} AI 生成双人播客页
+  const [showRoundtable, setShowRoundtable] = useState(false); // 书架圆桌会
   const openAiPanel = (book, content, position, actions, pendingAction) => {
     setAiPanel({ book, content, position, actions, pendingAction });
     setAiVisible(true);
@@ -461,7 +463,8 @@ export default function App() {
             openAiPanel(book, content,
               { chapter: book.progress?.chapter || 0, paragraph: book.progress?.paragraph || 0 },
               BOOK_ACTIONS, null);
-          }} />
+          }}
+          onRoundtable={() => setShowRoundtable(true)} />
       );
     }
     if (tab === 'discover') {
@@ -713,7 +716,7 @@ export default function App() {
         onSpeed={podcastSpeed}
         onSelectEpisode={ep => playPodcastEpisode({ name: podcastNow.subName }, ep, podcastNow.episodes)}
       />
-      <AiPanel visible={aiVisible && !showBrain && !podcastGen} settings={settings}
+      <AiPanel visible={aiVisible && !showBrain && !podcastGen && !showRoundtable} settings={settings}
         book={aiPanel?.book || null} content={aiPanel?.content || null}
         position={aiPanel?.position || null}
         pendingExplain={pendingExplain} pendingAction={aiPanel?.pendingAction || null}
@@ -737,6 +740,10 @@ export default function App() {
           closeAiPanel();
           setTimeout(() => setPodcastGen({ book, content }), 380);
         }}
+        onRoundtable={() => {
+          closeAiPanel();
+          setTimeout(() => setShowRoundtable(true), 380);
+        }}
         onOpenSettings={() => { closeAiPanel(); openSettings('ai'); }}
         onClose={closeAiPanel} />
       {!!podcastGen && (
@@ -745,6 +752,17 @@ export default function App() {
             initialBook={podcastGen.book} initialContent={podcastGen.content}
             onBack={() => setPodcastGen(null)}
             onOpenSettings={section => { setPodcastGen(null); openSettings(section); }}
+            onPlayEpisode={(sub, ep, eps) => {
+              playPodcastEpisode(sub, ep, eps);
+              setShowPodcastPlayer(true);
+            }} />
+        </View>
+      )}
+      {showRoundtable && (
+        <View style={styles.brainOverlay}>
+          <RoundtableScreen settings={settings}
+            onBack={() => setShowRoundtable(false)}
+            onOpenSettings={section => { setShowRoundtable(false); openSettings(section); }}
             onPlayEpisode={(sub, ep, eps) => {
               playPodcastEpisode(sub, ep, eps);
               setShowPodcastPlayer(true);

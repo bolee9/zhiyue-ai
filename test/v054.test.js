@@ -46,4 +46,19 @@ ok(ai.includes('brainCard') && ai.includes("flexBasis: quickActions.length <= 4 
 ok(ai.includes('onVoiceCompanion(book)'), '语音陪读带当前书跳转');
 const appSrc = readSrc('App.js');
 ok(appSrc.includes('pickedBook') && appSrc.includes('setTimeout'), '语音陪读等 Modal 收起再开播放页');
+
+const { voiceFingerprint, playbackFingerprint, voicesForPlatform } = require('../src/core/ttsConfig');
+const base = { ttsSpeed: 1, ttsConfigs: [{ id: 'c1', platform: 'siliconflow', url: 'https://api.siliconflow.cn/v1', token: 'k', voice: 'claire', model: 'FunAudioLLM/CosyVoice2-0.5B' }], ttsActiveConfigId: 'c1' };
+ok(voiceFingerprint(base) === voiceFingerprint({ ...base, ttsSpeed: 2 }), '只切倍速音色指纹不变');
+ok(playbackFingerprint(base) !== playbackFingerprint({ ...base, ttsSpeed: 2 }), '含速指纹随倍速变');
+ok(voicesForPlatform('siliconflow').find(v => v.id === 'claire').name === '温柔女声 claire', '音色名精简');
+ok(voicesForPlatform('azure').every(v => !v.name.includes('推荐')), 'Azure 音色名去推荐后缀');
+const player = readSrc('src/core/player.js');
+ok(player.includes('setCloudRate') && player.includes('_chunkBaseSpeed'), '切倍速平滑调速保持位置');
+const ps = readSrc('src/screens/PlayerScreen.js');
+ok(ps.includes('prevChapterRef') && ps.includes('setAdvScript(null)'), '切章清提要残留');
+ok(ps.includes("label: '前情提要'") && ps.includes("'角色配音 · '"), '提要/角色文稿同步');
+ok(ps.includes("onAsk={() => setPanel('ask')}") && !ps.includes("onMore={() => setPanel('more')}"), '右上改提问入口');
+ok(ps.includes("flexBasis: '31.5%'"), '倍速 3x2 网格');
+ok(!ps.includes('activeConfig.name'), '音色名去配置前缀');
 console.log('v054 ok -', n, 'assertions');

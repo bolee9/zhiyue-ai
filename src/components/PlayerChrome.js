@@ -20,7 +20,7 @@ export default function PlayerChrome({
   sourceLabel, title, subtitle, coverNode, scriptNode, hint,
   progressRatio, posLabel, totalLabel, centerLabel, onSeekRatio, onCenterLabelPress,
   playing, onToggle, onPrevChapter, onNextChapter, onSeekBack, onSeekForward,
-  functions, onClose, onMore,
+  functions, onClose, onMore, onAsk,
 }) {
   const { width, height } = useWindowDimensions();
   const insets = safeInsets(width, height, Platform.OS);
@@ -71,8 +71,9 @@ export default function PlayerChrome({
           <PlayerIcon name="chevron-down" />
         </TouchableOpacity>
         <Text style={styles.source} numberOfLines={1}>{sourceLabel}</Text>
-        <TouchableOpacity style={styles.headerBtn} onPress={onMore} activeOpacity={0.75}>
-          <PlayerIcon name="more" />
+        <TouchableOpacity style={styles.headerBtn} activeOpacity={0.75}
+          onPress={onAsk || onMore}>
+          <PlayerIcon name={onAsk ? 'voice' : 'more'} />
         </TouchableOpacity>
       </View>
 

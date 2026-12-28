@@ -25,25 +25,25 @@ const PLATFORMS = [
 ];
 
 const AZURE_VOICES = [
-  { id: 'zh-CN-XiaoxiaoNeural', name: '晓晓 · 温暖女声（推荐朗读）' },
-  { id: 'zh-CN-YunxiNeural', name: '云希 · 清朗男声（推荐朗读）' },
-  { id: 'zh-CN-XiaoyiNeural', name: '晓伊 · 活泼女声（推荐小说）' },
+  { id: 'zh-CN-XiaoxiaoNeural', name: '晓晓 · 温暖女声' },
+  { id: 'zh-CN-YunxiNeural', name: '云希 · 清朗男声' },
+  { id: 'zh-CN-XiaoyiNeural', name: '晓伊 · 活泼女声' },
   { id: 'zh-CN-YunjianNeural', name: '云健 · 沉稳男声' },
   { id: 'zh-CN-YunyangNeural', name: '云扬 · 播音男声' },
 ];
 
 const SILICONFLOW_BASE_URL = 'https://api.siliconflow.cn/v1';
 const SILICONFLOW_MODELS = [
-  { id: 'FunAudioLLM/CosyVoice2-0.5B', name: 'CosyVoice2-0.5B（推荐朗读）' },
-  { id: 'fnlp/MOSS-TTSD-v0.5', name: 'MOSS-TTSD-v0.5（对话播客）' },
+  { id: 'FunAudioLLM/CosyVoice2-0.5B', name: 'CosyVoice2-0.5B' },
+  { id: 'fnlp/MOSS-TTSD-v0.5', name: 'MOSS-TTSD-v0.5' },
 ];
 /** 官方系统预置 8 音色；请求 voice = 模型 + ':' + id */
 const SILICONFLOW_VOICES = [
-  { id: 'claire', name: '温柔女声 claire（推荐朗读）' },
+  { id: 'claire', name: '温柔女声 claire' },
   { id: 'anna', name: '沉稳女声 anna' },
   { id: 'bella', name: '激情女声 bella' },
   { id: 'diana', name: '欢快女声 diana' },
-  { id: 'alex', name: '沉稳男声 alex（推荐朗读）' },
+  { id: 'alex', name: '沉稳男声 alex' },
   { id: 'benjamin', name: '低沉男声 benjamin' },
   { id: 'charles', name: '磁性男声 charles' },
   { id: 'david', name: '欢快男声 david' },
@@ -268,6 +268,14 @@ function ttsCacheKey(config, text, speed) {
 }
 
 /** 播放相关设置指纹：变化即需用新配置重合成当前段 */
+/** 不含语速的指纹：只切倍速时当前音频平滑调速续播，不重头合成 */
+function voiceFingerprint(settings) {
+  const active = resolveActiveConfig(settings || {});
+  if (!active) return 'system';
+  return [active.id, active.platform, active.url, active.token || '',
+    active.voice, active.model || '', active.style || ''].join('|');
+}
+
 function playbackFingerprint(settings) {
   const active = resolveActiveConfig(settings || {});
   if (!active) return 'system|' + (settings?.ttsSpeed || 1);
@@ -280,5 +288,5 @@ module.exports = {
   SILICONFLOW_MODELS, SILICONFLOW_VOICES, voicesForPlatform, defaultVoiceFor,
   normalizeConfig, migrateTtsSettings, resolveActiveConfig, isSystemVoice,
   setActiveConfig, upsertConfig, removeConfig, setActiveVoice, setActiveStyle,
-  buildTtsRequest, describeTtsError, ttsCacheKey, playbackFingerprint,
+  buildTtsRequest, describeTtsError, ttsCacheKey, playbackFingerprint, voiceFingerprint,
 };

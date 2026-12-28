@@ -44,6 +44,7 @@ export default function PlayerScreen({
   const cancelRef = useRef(false);
   const [advBusy, setAdvBusy] = useState('');
   const [advMsg, setAdvMsg] = useState('');
+  const [advScript, setAdvScript] = useState(null); // {label, text} 提要/角色配音当前音频文稿，与高亮同步
   const [sleepDim, setSleepDim] = useState(0);
   const [progressScope, setProgressScope] = useState('book'); // book 全书 | chapter 本章
   const sleepTimerRef = useRef(null);
@@ -64,6 +65,18 @@ export default function PlayerScreen({
     if (sleepTimerRef.current) clearInterval(sleepTimerRef.current);
     if (roleStopRef.current) roleStopRef.current();
   }, []);
+
+  // 切章立刻清前情提要/角色配音残留并停其音频，不串到新章
+  const prevChapterRef = useRef(chapter);
+  useEffect(() => {
+    if (prevChapterRef.current === chapter) return;
+    prevChapterRef.current = chapter;
+    if (roleStopRef.current) { roleStopRef.current(); roleStopRef.current = null; }
+    setAdvScript(null);
+    setAdvMsg('');
+    setCompanionAnswer('');
+    setAdvBusy(b => (b === 'summary' || b === 'role' ? '' : b));
+  }, [chapter]);
 
   const needAi = () => {
     if (!isAiConfigured(settings)) {
@@ -132,11 +145,13 @@ export default function PlayerScreen({
       const prev = content.chapters[chapter - 1];
       const text = await askAi(settings, [{ role: 'user', content: summaryHeadPrompt(
         book.title, prev.title, prev.paragraphs.join('\n').slice(0, 6000)) }]);
-      setAdvMsg('前情提要：' + text);
+      setAdvMsg('正在播前情提要');
+      setAdvScript({ label: '前情提要', text });
+      if (playing) onToggle();
       await initAudioMode();
       roleStopRef.current = speakParagraph(text, settings, {
-        onDone: () => setAdvMsg('提要播完，点播放继续听本章'),
-        onError: e => Alert.alert('朗读提要失败', e.message),
+        onDone: () => { setAdvScript(null); setAdvMsg('提要播完，点播放继续听本章'); },
+        onError: e => { setAdvScript(null); Alert.alert('朗读提要失败', e.message); },
       });
     } catch (e) { Alert.alert('生成提要失败', e.message); }
     finally { setAdvBusy(''); }
@@ -146,6 +161,7 @@ export default function PlayerScreen({
   const doRoleVoicing = async () => {
     if (roleStopRef.current && advBusy === 'role') {
       roleStopRef.current(); roleStopRef.current = null; setAdvBusy('');
+      setAdvScript(null);
       setAdvMsg('角色配音已停止');
       return;
     }
@@ -159,14 +175,18 @@ export default function PlayerScreen({
       const voiceMap = assignRoleVoices(segments,
         voicesForPlatform(activeConfig.platform), activeConfig.voice);
       setAdvMsg('角色配音中：' + Object.keys(voiceMap).join('、') + '（再点一次停止）');
+      if (playing) onToggle();
       await initAudioMode();
       let idx = 0;
       const playNext = () => {
-        if (idx >= segments.length) { setAdvBusy(''); setAdvMsg('本章角色配音播完'); return; }
+        if (idx >= segments.length) {
+          setAdvBusy(''); setAdvScript(null); setAdvMsg('本章角色配音播完'); return;
+        }
         const seg = segments[idx++];
+        setAdvScript({ label: '角色配音 · ' + seg.role, text: seg.text });
         roleStopRef.current = speakWithVoice(seg.text, settings, voiceMap[seg.role], {
           onDone: playNext,
-          onError: e => { setAdvBusy(''); Alert.alert('角色配音出错', e.message); },
+          onError: e => { setAdvBusy(''); setAdvScript(null); Alert.alert('角色配音出错', e.message); },
         });
       };
       playNext();
@@ -253,9 +273,8 @@ export default function PlayerScreen({
   }, [content, chapter, paragraph, settings.ttsSpeed]);
   const activeConfig = resolveActiveConfig(settings);
   const voiceName = activeConfig
-    ? activeConfig.name + ' · ' +
-      (voicesForPlatform(activeConfig.platform).find(v => v.id === activeConfig.voice)?.name || activeConfig.voice)
-    : '系统语音（免费）';
+    ? (voicesForPlatform(activeConfig.platform).find(v => v.id === activeConfig.voice)?.name || activeConfig.voice)
+    : '系统语音';
 
   const shareExcerpt = async () => {
     await Share.share({ title: book.title,
@@ -299,7 +318,7 @@ export default function PlayerScreen({
   };
   const coverDims = coverSize(screenW, 'book');
   const sheetTitle = { speed: '倍速', timer: '定时关闭', catalog: '播放列表（目录）',
-    sleep: '睡眠定时', more: '更多' }[panel] || '';
+    sleep: '睡眠定时', more: '更多', ask: '语音提问' }[panel] || '';
 
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
@@ -312,7 +331,12 @@ export default function PlayerScreen({
         scriptNode={(
           <TouchableOpacity style={{ flex: 1 }} activeOpacity={0.9}
             onPress={() => setShowText(v => !v)}>
-            {showText ? (
+            {showText && advScript ? (
+              <ScrollView showsVerticalScrollIndicator={false}>
+                <Text style={styles.advScriptLabel}>{advScript.label}</Text>
+                <Text style={styles.scriptNow}>{advScript.text}</Text>
+              </ScrollView>
+            ) : showText ? (
               <ScrollView showsVerticalScrollIndicator={false}>
                 {!!ch?.paragraphs[paragraph - 1] &&
                   !String(ch.paragraphs[paragraph - 1]).startsWith('\u0001IMG:') && (
@@ -353,7 +377,7 @@ export default function PlayerScreen({
         onSeekBack={() => seekSeconds(-15)}
         onSeekForward={() => seekSeconds(15)}
         onClose={onClose}
-        onMore={() => setPanel('more')}
+        onAsk={() => setPanel('ask')}
         functions={[
           { icon: 'speed', label: '倍速 ' + settings.ttsSpeed + 'x',
             active: panel === 'speed', onPress: () => setPanel('speed') },
@@ -428,6 +452,28 @@ export default function PlayerScreen({
                   {i === chapter && <PlayerIcon name="play" color="#1F3D33" size={18} />}
                 </TouchableOpacity>
               ))}
+              {panel === 'ask' && (
+                <View>
+                  {!!settings.featVoiceCompanion ? (
+                <View style={styles.companionBox}>
+                  <TouchableOpacity style={styles.sheetRow} onPress={toggleRecording}>
+                    <Text style={styles.sheetLabel}>{recording ? '结束录音并提问' : '语音提问（陪读）'}</Text>
+                    <Text style={styles.sheetValue}>{recording ? '录音中…' : '开口问 ›'}</Text>
+                  </TouchableOpacity>
+                  <TextInput style={styles.companionInput} placeholder="或打字提问，如：刚才这段什么意思？"
+                    placeholderTextColor="#9AA39D" value={companionText}
+                    onChangeText={setCompanionText} />
+                  <TouchableOpacity style={styles.companionBtn}
+                    onPress={() => companionText.trim() && askCompanion(companionText.trim())}>
+                    <Text style={styles.companionBtnText}>{advBusy === 'companion' ? '思考中…' : '文字提问'}</Text>
+                  </TouchableOpacity>
+                  {!!companionAnswer && <Text style={styles.companionAnswer}>{companionAnswer}</Text>}
+                </View>
+                  ) : (
+                    <Text style={styles.sheetHint}>语音陪读未开启：到「设置 → 朗读与音色」打开「语音陪读」后可用。</Text>
+                  )}
+                </View>
+              )}
               {panel === 'more' && (
                 <View>
                   <View style={styles.sheetTopRow}>
@@ -478,7 +524,7 @@ export default function PlayerScreen({
                   </TouchableOpacity>
                   <Accordion title="听书功能" icon="voice" flat
                     count={[settings.featAudiobook, settings.featSleep, settings.featSummaryHead,
-                      settings.featRoleVoicing, settings.featVoiceCompanion]
+                      settings.featRoleVoicing]
                       .filter(Boolean).length}>
                   {!!settings.featSleep && (
                     <TouchableOpacity style={styles.sheetRow}
@@ -510,22 +556,6 @@ export default function PlayerScreen({
                       <Text style={styles.sheetLabel}>角色配音朗读本章</Text>
                       <Text style={styles.sheetValue}>{advBusy === 'role' ? '播放中，点按停止' : 'AI 标注多音色 ›'}</Text>
                     </TouchableOpacity>
-                  )}
-                  {!!settings.featVoiceCompanion && (
-                    <View style={styles.companionBox}>
-                      <TouchableOpacity style={styles.sheetRow} onPress={toggleRecording}>
-                        <Text style={styles.sheetLabel}>{recording ? '结束录音并提问' : '语音提问（陪读）'}</Text>
-                        <Text style={styles.sheetValue}>{recording ? '录音中…' : '开口问 ›'}</Text>
-                      </TouchableOpacity>
-                      <TextInput style={styles.companionInput} placeholder="或打字提问，如：刚才这段什么意思？"
-                        placeholderTextColor="#9AA39D" value={companionText}
-                        onChangeText={setCompanionText} />
-                      <TouchableOpacity style={styles.companionBtn}
-                        onPress={() => companionText.trim() && askCompanion(companionText.trim())}>
-                        <Text style={styles.companionBtnText}>{advBusy === 'companion' ? '思考中…' : '文字提问'}</Text>
-                      </TouchableOpacity>
-                      {!!companionAnswer && <Text style={styles.companionAnswer}>{companionAnswer}</Text>}
-                    </View>
                   )}
                   </Accordion>
                   <Text style={styles.sheetHint}>
@@ -561,6 +591,7 @@ const styles = StyleSheet.create({
   title: { fontSize: 19, fontWeight: '700', color: '#fff', lineHeight: 26 },
   chapter: { fontSize: 13, lineHeight: 19, color: 'rgba(255,255,255,0.65)', marginTop: 4 },
   scriptWrap: { flex: 1, marginTop: 26 },
+  advScriptLabel: { fontSize: 13, lineHeight: 19, color: '#E8C87E', fontWeight: '700', marginBottom: 10 },
   scriptNow: { fontSize: 21, lineHeight: 34, color: '#fff', fontWeight: '600' },
   scriptContext: { fontSize: 16, lineHeight: 27, color: 'rgba(255,255,255,0.45)', marginVertical: 12 },
   scriptHidden: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 18 },
@@ -614,10 +645,10 @@ const styles = StyleSheet.create({
   sheetHint: { fontSize: 12, lineHeight: 17, color: '#8A938E', textAlign: 'center', marginTop: 14 },
   panelTitle: { fontSize: 17, lineHeight: 24, fontWeight: '700', color: '#232A27',
                 textAlign: 'center', marginBottom: 8 },
-  chipRowLight: { flexDirection: 'row', gap: 10, justifyContent: 'center',
+  chipRowLight: { flexDirection: 'row', gap: 10, justifyContent: 'space-between',
                   flexWrap: 'wrap', paddingVertical: 14 },
-  chipLight: { paddingHorizontal: 18, paddingVertical: 10, borderRadius: 18,
-               backgroundColor: '#F2F4F3' },
+  chipLight: { flexBasis: '31.5%', paddingVertical: 12, borderRadius: 14,
+               backgroundColor: '#F2F4F3', alignItems: 'center' },
   chipLightOn: { backgroundColor: '#1F3D33' },
   chipLightText: { fontSize: 15, lineHeight: 21, color: '#232A27' },
   chipLightTextOn: { color: '#fff', fontWeight: '700' },

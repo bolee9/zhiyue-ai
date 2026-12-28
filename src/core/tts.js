@@ -259,6 +259,12 @@ export function prefetchParagraph(text, settings, opts) {
   pumpPrefetch();
 }
 
+/** 当前云端音频平滑调速（保持播放位置）：倍速切换时按新/旧语速比调整 rate */
+export async function setCloudRate(multiplier) {
+  if (!sound) return false;
+  const rate = Math.min(3.2, Math.max(0.3, multiplier || 1));
+  try { await sound.setRateAsync(rate, true); return true; } catch (e) { return false; }
+}
 export async function pauseCloud() { if (sound) await sound.pauseAsync(); }
 export async function resumeCloud() { if (sound) await sound.playAsync(); }
 

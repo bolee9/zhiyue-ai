@@ -1,5 +1,5 @@
-import { speakParagraph, pauseCloud, resumeCloud, initAudioMode, prefetchParagraph } from './tts';
-import { playbackFingerprint, isSystemVoice, resolveActiveConfig } from './ttsConfig';
+import { speakParagraph, pauseCloud, resumeCloud, setCloudRate, initAudioMode, prefetchParagraph } from './tts';
+import { voiceFingerprint, isSystemVoice, resolveActiveConfig } from './ttsConfig';
 import { saveListenProgress } from './store';
 import { resolveListenStart } from './listen';
 import { splitLongParagraph } from './textChunks';
@@ -62,11 +62,22 @@ export class Player {
    * 避免「切换声音不生效」（旧实现只更新 settings 引用，当前段与暂停音频仍是旧音色）。
    */
   async updateSettings(next) {
-    const changed = playbackFingerprint(this.settings) !== playbackFingerprint(next) ||
+    const voiceChanged = voiceFingerprint(this.settings) !== voiceFingerprint(next) ||
       !!this.settings.ttsDialogueVoice !== !!next.ttsDialogueVoice ||
       !!this.settings.ttsAdaptiveSpeed !== !!next.ttsAdaptiveSpeed;
+    const oldSpeed = this.settings.ttsSpeed || 1;
+    const newSpeed = next.ttsSpeed || 1;
     this.settings = next;
-    if (!changed) return;
+    if (!voiceChanged) {
+      // 只切倍速：保持位置继续播，不重头。云端当前音频按倍率平滑调速
+      // （后续片段按新语速合成、rate 自动回到 1）；系统语音当前句读完，
+      // 下一片段起用新语速。暂停中同样只调 rate，恢复时原位置续播。
+      if (oldSpeed !== newSpeed && !isSystemVoice(next)) {
+        // 以当前片段合成时的语速为基准累计倍率，连切多次不叠错
+        await setCloudRate(newSpeed / (this._chunkBaseSpeed || oldSpeed));
+      }
+      return;
+    }
     if (this.playing) {
       if (this.stopCurrent) await this.stopCurrent();
       this.speakCurrent();
@@ -171,6 +182,7 @@ export class Player {
   }
 
   speakChunk(text, isTitle = false) {
+    this._chunkBaseSpeed = this.settings.ttsSpeed || 1;
     const plan = this.planFor(text, this._prevChunkText, isTitle);
     this._prevChunkText = text;
     // 先启动当前段合成/播放，再预取后续：首声优先，不被预取抢带宽

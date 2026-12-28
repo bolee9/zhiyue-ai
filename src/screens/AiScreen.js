@@ -110,25 +110,43 @@ export default function AiScreen({ settings, book: propBook, content: propConten
       return;
     }
     const sendGen = genRef.current;
-    const withUser = [...messages, { role: 'user', content: displayText || userText, at: Date.now() }];
+    // 用户气泡 + AI 占位气泡先上屏，再发请求（思考中可见，不等整段返回）
+    const withUser = [...messages,
+      { role: 'user', content: displayText || userText, at: Date.now() },
+      { role: 'assistant', content: '', at: Date.now() + 1, streaming: true }];
     setMessages(withUser);
     if (!displayText) setInput(''); // 自动发送不清空/拼接旧草稿
     setBusy(true);
+    let acc = '';
+    let lastPaint = 0;
+    const paint = force => {
+      const now = Date.now();
+      if (!force && now - lastPaint < 60) return; // 节流刷新，逐字感不卡顿
+      lastPaint = now;
+      if (genRef.current !== sendGen) return;
+      setMessages(prev => prev.map((m, i) =>
+        i === prev.length - 1 && m.streaming ? { ...m, content: acc } : m));
+    };
     try {
       const contextText = content ? chapterContext(content, chapter, paragraph) : '';
-      const reply = await getAiService(settings).ask(buildMessages({
+      const svc = getAiService(settings);
+      const reqMessages = buildMessages({
         book, chapterTitle, contextText,
         extraContext: content ? bookContext(content) : '',
         history: messages, userText,
-      }));
+      });
       void bookLevel;
-      const next = [...withUser, { role: 'assistant', content: reply, at: Date.now() }];
+      const reply = svc.askStream
+        ? await svc.askStream(reqMessages, delta => { acc += delta; paint(false); })
+        : await svc.ask(reqMessages);
+      const next = [...withUser.slice(0, -1),
+        { role: 'assistant', content: reply, at: Date.now() }];
       if (genRef.current === sendGen) { setMessages(next); persist(next); }
     } catch (e) {
-      const next = [...withUser,
-        { role: 'assistant', content: '⚠️ ' + e.message, at: Date.now(), error: true }];
-      setMessages(next);
-      persist(next);
+      const next = [...withUser.slice(0, -1),
+        { role: 'assistant', content: (acc ? acc + '\n\n' : '') + '⚠️ ' + e.message,
+          at: Date.now(), error: true }];
+      if (genRef.current === sendGen) { setMessages(next); persist(next); }
     } finally { setBusy(false); }
   };
 
@@ -156,7 +174,7 @@ export default function AiScreen({ settings, book: propBook, content: propConten
     <KeyboardAvoidingView style={styles.root}
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <View style={styles.header}>
-        <View style={{ flex: 1 }}>
+        <View style={{ flex: 1, marginRight: 12 }}>
           <Text style={styles.title}>AI 助手</Text>
           <Text style={styles.subTitle} numberOfLines={1}>
             {book ? '正在结合《' + book.title + '》' + (chapterTitle ? ' · ' + chapterTitle : '') + ' 回答'
@@ -247,11 +265,13 @@ export default function AiScreen({ settings, book: propBook, content: propConten
             <View style={[styles.bubble, item.role === 'user' ? styles.bubbleUser : styles.bubbleAi]}>
               {item.role === 'user' ? (
                 <Text style={[styles.bubbleText, styles.bubbleTextUser]}>{item.content}</Text>
+              ) : item.streaming && !item.content ? (
+                <Text style={styles.thinkingText}>思考中···</Text>
               ) : (
                 <MarkdownText text={item.content} />
               )}
             </View>
-            {item.role === 'assistant' && !item.error && !!book && (
+            {item.role === 'assistant' && !item.error && !item.streaming && !!book && (
               <TouchableOpacity onPress={() => saveToNotes(item)} hitSlop={6}>
                 <Text style={styles.saveNoteBtn}>保存为笔记</Text>
               </TouchableOpacity>
@@ -315,7 +335,8 @@ const styles = StyleSheet.create({
   header: { flexDirection: 'row', alignItems: 'flex-end', paddingHorizontal: 22 },
   title: { fontSize: 30, lineHeight: 42, fontWeight: '700', color: COLORS.ink, letterSpacing: 1 },
   subTitle: { fontSize: 12, lineHeight: 17, color: COLORS.sub, marginTop: 4 },
-  clearBtn: { fontSize: 14, lineHeight: 20, color: COLORS.sub, paddingBottom: 4 },
+  clearBtn: { fontSize: 14, lineHeight: 20, color: COLORS.sub, paddingBottom: 4, marginRight: 4 },
+  thinkingText: { fontSize: 15, lineHeight: 24, color: COLORS.sub },
   configCard: { marginHorizontal: 20, marginTop: 18, backgroundColor: '#FFF3E0', borderRadius: 14,
                 borderWidth: 0.5, borderColor: '#E8C87E', padding: 16 },
   configTitle: { fontSize: 16, lineHeight: 22, fontWeight: '700', color: '#8A683C' },

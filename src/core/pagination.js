@@ -103,6 +103,12 @@ function paginateChapter(paragraphs, opts) {
     let start = 0;
     let first = true;
     while (rest.length > 0 || first) {
+      // 小标题孤行：标题落在页尾且其后正文放不下至少 2 行时，标题顺延下一页
+      if (first && page.items.length && headingLevel(text) &&
+          para < (paragraphs || []).length - 1) {
+        const headNeed = paraLines(rest, charsPerLine, opts.imageLines) * 1.35 + gap;
+        if (capacity - used < headNeed + 2) { flush(); continue; }
+      }
       const gapLines = first && page.items.length ? gap : 0;
       const avail = capacity - used - gapLines;
       const need = paraLines(rest, charsPerLine, opts.imageLines);
@@ -261,7 +267,16 @@ function migrateReaderLayout(settings) {
   return s;
 }
 
+/** 横滑松手吸附目标：整页或回正，绝不停在中间偏移（返回 translateX 终点） */
+function snapPageOffset(dx, vx) {
+  const quick = Math.abs(vx || 0) > 0.35;
+  if (dx < -46 || (quick && vx < 0 && dx < -14)) return 'next';
+  if (dx > 46 || (quick && vx > 0 && dx > 14)) return 'prev';
+  return 'stay';
+}
+
 module.exports = {
+  snapPageOffset,
   charWeight, textWidth, paraLines, paginateChapter, pageOfParagraph, firstParaOfPage,
   pageContainsParagraph, resolvePageSync, turnTarget, classifyPageGesture,
   READER_LAYOUT, pageCapacity, migrateReaderLayout,

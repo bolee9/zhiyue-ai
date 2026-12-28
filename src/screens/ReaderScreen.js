@@ -314,6 +314,7 @@ export default function ReaderScreen({
     }
   }, [paragraph, chapter, playing, readMode, syncOn]);
 
+  useEffect(() => { pageAnim.setValue(0); }, [chapter, readMode]); // 切章/切模式偏移清零
   const jump = (c, p) => {
     pageAnchorRef.current = { chapter: c, para: p, offset: 0 };
     onPositionChange && onPositionChange({ chapter: c, paragraph: p });
@@ -321,11 +322,17 @@ export default function ReaderScreen({
   const prevChapter = () => chapter > 0 && jump(chapter - 1, 0);
   const nextChapter = () => chapter < content.chapters.length - 1 && jump(chapter + 1, 0);
 
-  const animateTurn = () => {
-    // 从跟手位移平滑回正，不跳变偏移（无重影闪烁）
-    Animated.timing(pageAnim, { toValue: 0, duration: 180, useNativeDriver: true })
-      .start(({ finished }) => { if (finished) pageAnim.setValue(0); });
+  const pageAnimRef = useRef(null);
+  const resetPageAnim = (duration = 180) => {
+    // 单一动画所有者：先停旧动画再回正，回调无论完成/被打断都精确归零，
+    // 杜绝双 timing 竞争导致页面偏左卡在中间偏移（v0.5.5 彻底修复）
+    if (pageAnimRef.current) pageAnimRef.current.stop();
+    const anim = Animated.timing(pageAnim,
+      { toValue: 0, duration, useNativeDriver: true });
+    pageAnimRef.current = anim;
+    anim.start(() => { pageAnim.setValue(0); if (pageAnimRef.current === anim) pageAnimRef.current = null; });
   };
+  const animateTurn = () => resetPageAnim(180);
   const turnPage = (dir, opts = {}) => {
     if (!opts.keepSelection) clearSelection();
     // 用 pageRef 取最新页码：一次手势翻一页，连续手势不依赖渲染时序
@@ -412,7 +419,7 @@ export default function ReaderScreen({
         if (longPressTimerRef.current) { clearTimeout(longPressTimerRef.current); longPressTimerRef.current = null; }
       }
       if (Math.abs(g.dx) > Math.abs(g.dy)) {
-        pageAnim.setValue(Math.max(-140, Math.min(140, g.dx * 0.85))); // 横滑跟手
+        pageAnim.setValue(Math.max(-SCREEN_W * 0.35, Math.min(SCREEN_W * 0.35, g.dx * 0.85))); // 横滑跟手，松手吸附整页/回正
       }
     },
     onPanResponderRelease: (_, g) => {
@@ -424,7 +431,7 @@ export default function ReaderScreen({
         setSelecting(false);
         setDragPoint(null);
         setSelMenu('selection');
-        Animated.timing(pageAnim, { toValue: 0, duration: 160, useNativeDriver: true }).start();
+        resetPageAnim(160);
         return;
       }
       const action = classifyPageGesture({
@@ -444,16 +451,15 @@ export default function ReaderScreen({
         }
         if (selectionRef.current) { clearSelection(); return; } // 点空白取消选区
       }
-      if (isEdgeSwipeBack(g)) { onBack && onBack(); } // 左边缘右滑返回，优先于翻页
-      else if (action === 'next') turnRef.current(1);
+      if (isEdgeSwipeBack(g)) { onBack && onBack(); resetPageAnim(160); }
+      else if (action === 'next') turnRef.current(1); // turnPage 内已回正，不再叠加动画
       else if (action === 'prev') turnRef.current(-1);
-      else if (action === 'bars') setShowBars(v => !v);
-      Animated.timing(pageAnim, { toValue: 0, duration: 160, useNativeDriver: true }).start();
+      else { if (action === 'bars') setShowBars(v => !v); resetPageAnim(160); }
     },
     onPanResponderTerminate: () => {
       if (longPressTimerRef.current) { clearTimeout(longPressTimerRef.current); longPressTimerRef.current = null; }
       if (selectingRef.current) { selectingRef.current = false; setSelecting(false); setSelMenu('selection'); }
-      Animated.timing(pageAnim, { toValue: 0, duration: 160, useNativeDriver: true }).start();
+      resetPageAnim(160);
     },
   }), [pageAnim]);
 
@@ -823,7 +829,8 @@ export default function ReaderScreen({
               pageBoxRef.current.measureInWindow((x, y) => { pageOriginRef.current = { x, y }; });
             }
           }}>
-          <Animated.View style={{ flex: 1, transform: [{ translateX: pageAnim }],
+          <Animated.View style={{ flex: 1, width: layout.w || SCREEN_W,
+            transform: [{ translateX: pageAnim }],
             paddingLeft: Math.max(18, settings.marginH ?? READER_LAYOUT.marginH),
             paddingRight: dualPage ? layout.w / 2 + 12 : Math.max(18, settings.marginH ?? READER_LAYOUT.marginH),
             paddingTop: READER_LAYOUT.topPad, paddingBottom: READER_LAYOUT.bottomReserve }}>
@@ -1121,7 +1128,7 @@ export default function ReaderScreen({
 
       <>
           <Animated.View pointerEvents={showBars ? 'auto' : 'none'}
-            style={[styles.topBar, { backgroundColor: theme.bar + 'F2', borderBottomColor: theme.line,
+            style={[styles.topBar, { backgroundColor: theme.bar + 'E6', borderBottomColor: theme.line,
               opacity: barAnim,
               transform: [{ translateY: barAnim.interpolate({ inputRange: [0, 1], outputRange: [-110, 0] }) }] }]}>
             <TouchableOpacity onPress={onBack} hitSlop={10}>
@@ -1139,7 +1146,7 @@ export default function ReaderScreen({
           </Animated.View>
 
           <Animated.View pointerEvents={showBars ? 'auto' : 'none'}
-            style={[styles.bottomBar, { backgroundColor: theme.bar + 'F2', borderTopColor: theme.line,
+            style={[styles.bottomBar, { backgroundColor: theme.bar + 'E6', borderTopColor: theme.line,
               opacity: barAnim,
               transform: [{ translateY: barAnim.interpolate({ inputRange: [0, 1], outputRange: [170, 0] }) }] }]}>
             <View style={styles.progressRow}>
@@ -1693,7 +1700,7 @@ const styles = StyleSheet.create({
             borderBottomWidth: 0.5 },
   topBtn: { fontSize: 15, lineHeight: 21 },
   topTitle: { flex: 1, flexShrink: 1, textAlign: 'center', fontSize: 16, lineHeight: 22, fontWeight: '600', marginHorizontal: 16 },
-  topActions: { flexDirection: 'row', gap: 20, flexShrink: 0, marginLeft: 8 },
+  topActions: { flexDirection: 'row', gap: 20, flexShrink: 0, marginLeft: 8, marginRight: 4 },
   bottomBar: { position: 'absolute', bottom: 0, left: 0, right: 0, paddingHorizontal: 20,
                paddingTop: 14, paddingBottom: 30, borderTopWidth: 0.5 },
   progressRow: { flexDirection: 'row', alignItems: 'center', gap: 14 },

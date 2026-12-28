@@ -9,6 +9,9 @@ import { isAiConfigured, getAiService } from '../core/ai';
 import { synthesizeWithConfig } from '../core/tts';
 import {
   buildScriptPrompt, parseScript, scriptStats, chooseTtsPlan, mossText,
+  selectableChapters, firstContentChapterIndex, filterChaptersByQuery,
+  chapterRangeLabel, buildMultiChapterPrompt, planDigestBatches,
+  buildDigestPrompt, buildWholeBookPrompt, estimateGenCost, chapterText,
 } from '../core/podcastGen';
 import { COLORS } from '../theme';
 
@@ -23,6 +26,10 @@ export default function PodcastGenScreen({ settings, initialBook, initialContent
   const [book, setBook] = useState(initialBook || null);
   const [content, setContent] = useState(initialContent || null);
   const [chapterIdx, setChapterIdx] = useState(0);
+  const [mode, setMode] = useState('single'); // single | multi | whole
+  const [selected, setSelected] = useState([]);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [pickerQuery, setPickerQuery] = useState('');
   const [script, setScript] = useState(null);
   const [step, setStep] = useState(''); // '' | script | synth | save
   const [progress, setProgress] = useState('');
@@ -30,6 +37,10 @@ export default function PodcastGenScreen({ settings, initialBook, initialContent
   const cancelRef = useRef(false);
 
   useEffect(() => {
+    if (initialContent) {
+      const first = firstContentChapterIndex(initialContent.chapters);
+      setChapterIdx(first); setSelected([first]);
+    }
     listBooks().then(setBooks).catch(() => {});
     loadGeneratedPodcasts().then(setCollection).catch(() => {});
   }, []);
@@ -38,7 +49,8 @@ export default function PodcastGenScreen({ settings, initialBook, initialContent
     if (b.syncedOnly) { Alert.alert('正文未下载', '先在书架导入或下载正文再生成'); return; }
     try {
       const c = await loadBookContent(b.id);
-      setBook(b); setContent(c); setChapterIdx(0); setScript(null);
+      const first = firstContentChapterIndex(c.chapters);
+      setBook(b); setContent(c); setChapterIdx(first); setSelected([first]); setScript(null);
     } catch (e) { Alert.alert('打开失败', e.message); }
   };
 
@@ -62,13 +74,35 @@ export default function PodcastGenScreen({ settings, initialBook, initialContent
     if (!book || !content) { Alert.alert('先选一本书', '在下方书架里选书，再选章节'); return; }
     if (needConfig()) return;
     cancelRef.current = false;
-    setStep('script'); setProgress('1/3 正在生成剧本…');
+    setStep('script');
+    const ai = getAiService(settings);
     try {
-      const ch = content.chapters[chapterIdx];
-      const text = (ch.paragraphs || []).join('\n');
-      const reply = await getAiService(settings).ask([
-        { role: 'user', content: buildScriptPrompt(book.title, ch.title, text) },
-      ]);
+      let prompt;
+      if (mode === 'whole') {
+        const batches = planDigestBatches(content.chapters);
+        if (!batches.length) { Alert.alert('没有可用的正文章节', '这本书的章节疑似只有目录/版权页'); setStep(''); return; }
+        const digests = [];
+        for (let i = 0; i < batches.length; i++) {
+          if (cancelRef.current) { setStep(''); setProgress(''); return; }
+          setProgress('1/4 正在提取各章要点 ' + (i + 1) + '/' + batches.length + '…');
+          digests.push(await ai.ask([{ role: 'user', content: buildDigestPrompt(book.title, batches[i]) }]));
+        }
+        if (cancelRef.current) { setStep(''); setProgress(''); return; }
+        setProgress('2/4 正在汇总全书精华剧本…');
+        prompt = buildWholeBookPrompt(book.title, digests);
+      } else if (mode === 'multi') {
+        if (!selected.length) { Alert.alert('先勾选章节', '点「选章」勾选要合并的章节'); setStep(''); return; }
+        setProgress('1/3 正在生成多章合并剧本…');
+        const chapters = [...selected].sort((a, b) => a - b).map(i => ({
+          title: content.chapters[i].title, text: chapterText(content.chapters[i]),
+        }));
+        prompt = buildMultiChapterPrompt(book.title, chapters);
+      } else {
+        setProgress('1/3 正在生成剧本…');
+        const ch = content.chapters[chapterIdx];
+        prompt = buildScriptPrompt(book.title, ch.title, chapterText(ch));
+      }
+      const reply = await ai.ask([{ role: 'user', content: prompt }]);
       if (cancelRef.current) { setStep(''); setProgress(''); return; }
       setScript(parseScript(reply));
       setProgress('');
@@ -88,7 +122,7 @@ export default function PodcastGenScreen({ settings, initialBook, initialContent
       const parts = [];
       for (let i = 0; i < script.length; i++) {
         if (cancelRef.current) throw new Error('已取消生成');
-        setProgress('2/3 正在合成 ' + (i + 1) + '/' + script.length +
+        setProgress((mode === 'whole' ? '3/4' : '2/3') + ' 正在合成 ' + (i + 1) + '/' + script.length +
           (usePlan.mode === 'moss' ? '（MOSS 双人对话）' : '（双音色拼接）'));
         const seg = script[i];
         const cfg = usePlan.mode === 'moss'
@@ -113,7 +147,7 @@ export default function PodcastGenScreen({ settings, initialBook, initialContent
           parts = await synthAll(plan.fallback);
         } else throw e;
       }
-      setStep('save'); setProgress('3/3 正在入库…');
+      setStep('save'); setProgress((mode === 'whole' ? '4/4' : '3/3') + ' 正在入库…');
       let binary = '';
       for (const b64 of parts) binary += atob(b64);
       const dir = FileSystem.documentDirectory + 'podcast-gen/';
@@ -124,10 +158,13 @@ export default function PodcastGenScreen({ settings, initialBook, initialContent
       await FileSystem.writeAsStringAsync(uri, btoa(binary),
         { encoding: FileSystem.EncodingType.Base64 });
       const ch = content.chapters[chapterIdx];
+      const scopeLabel = mode === 'whole' ? '全书精华'
+        : mode === 'multi' ? chapterRangeLabel(selected, content.chapters)
+        : (ch.title || '第' + (chapterIdx + 1) + '章');
       const ep = {
-        id, title: '《' + book.title + '》' + (ch.title || '第' + (chapterIdx + 1) + '章'),
+        id, title: '《' + book.title + '》' + scopeLabel,
         url: uri, desc: script.map(x => x.speaker + '：' + x.text).join('\n'),
-        script, bookTitle: book.title, chapterTitle: ch.title || '',
+        script, bookTitle: book.title, chapterTitle: scopeLabel, genMode: mode,
         modeLabel, createdAt: Date.now(),
         durationSec: Math.round(scriptStats(script).estMin * 60),
       };
@@ -158,16 +195,17 @@ export default function PodcastGenScreen({ settings, initialBook, initialContent
   const busy = !!step;
 
   return (
-    <ScrollView style={styles.root} contentContainerStyle={{ paddingBottom: 240 }}>
+    <View style={styles.root}>
+    <ScrollView contentContainerStyle={{ paddingBottom: 240 }}>
       <View style={styles.header}>
         <TouchableOpacity onPress={onBack} hitSlop={10}><Text style={styles.back}>‹ 返回</Text></TouchableOpacity>
         <Text style={styles.title}>AI 生成播客</Text>
         <View style={{ width: 52 }} />
       </View>
-      <Text style={styles.hint}>选一章，AI 改写成双人对话剧本并合成播客（约 5~8 分钟）。</Text>
+      <Text style={styles.hint}>选一章、多章或整本书，AI 改写成双人对话剧本并合成播客。</Text>
 
       <View style={styles.card}>
-        <Text style={styles.cardTitle}>1. 选书{book ? '：' + book.title : ''}</Text>
+        <Text style={styles.cardTitle} numberOfLines={1} ellipsizeMode="tail">1. 选书{book ? '：' + book.title : ''}</Text>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginTop: 10 }}>
           {books.map(b => (
             <TouchableOpacity key={b.id} onPress={() => pickBook(b)}
@@ -180,16 +218,28 @@ export default function PodcastGenScreen({ settings, initialBook, initialContent
         </ScrollView>
         {!!content && (
           <>
-            <Text style={[styles.cardTitle, { marginTop: 16 }]}>2. 选章</Text>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginTop: 10 }}>
-              {content.chapters.map((c, i) => (
-                <TouchableOpacity key={i} onPress={() => { setChapterIdx(i); setScript(null); }}
-                  style={[styles.chip, chapterIdx === i && styles.chipOn]}>
-                  <Text style={[styles.chipText, chapterIdx === i && styles.chipTextOn]}
-                    numberOfLines={1}>{c.title || '第' + (i + 1) + '章'}</Text>
+            <Text style={[styles.cardTitle, { marginTop: 16 }]}>2. 生成范围</Text>
+            <View style={styles.modeRow}>
+              {[['single', '单章'], ['multi', '多选章节'], ['whole', '整本书 · 全书精华']].map(([k, label]) => (
+                <TouchableOpacity key={k} onPress={() => { setMode(k); setScript(null); }}
+                  style={[styles.modeChip, mode === k && styles.chipOn]}>
+                  <Text style={[styles.chipText, mode === k && styles.chipTextOn]} numberOfLines={1}>{label}</Text>
                 </TouchableOpacity>
               ))}
-            </ScrollView>
+            </View>
+            {mode !== 'whole' && (
+              <TouchableOpacity style={styles.pickBtn} onPress={() => { setPickerQuery(''); setPickerOpen(true); }}>
+                <Text style={styles.pickBtnText} numberOfLines={1} ellipsizeMode="tail">
+                  {mode === 'multi'
+                    ? '已选 ' + selected.length + ' 章：' + (chapterRangeLabel(selected, content.chapters) || '未选') + '  ›'
+                    : '当前章：' + (content.chapters[chapterIdx]?.title || '第' + (chapterIdx + 1) + '章') + '  ›'}
+                </Text>
+              </TouchableOpacity>
+            )}
+            <Text style={styles.costHint}>
+              {estimateGenCost(mode, selected.length,
+                mode === 'whole' ? planDigestBatches(content.chapters).length : 0).hint}
+            </Text>
           </>
         )}
         <TouchableOpacity style={styles.primaryBtn} disabled={busy} onPress={genScript}>
@@ -245,7 +295,59 @@ export default function PodcastGenScreen({ settings, initialBook, initialContent
             </View>
           ))}
       </View>
+
+      {pickerOpen && !!content && (
+        <View style={styles.pickerMask}>
+          <View style={styles.pickerCard}>
+            <View style={styles.pickerHead}>
+              <Text style={styles.cardTitle}>{mode === 'multi' ? '勾选章节' : '选择章节'}</Text>
+              <TouchableOpacity hitSlop={8} onPress={() => setPickerOpen(false)}>
+                <Text style={styles.back}>完成</Text>
+              </TouchableOpacity>
+            </View>
+            <TextInput style={styles.pickerSearch} placeholder="搜索章节名或序号"
+              placeholderTextColor={COLORS.sub} value={pickerQuery} onChangeText={setPickerQuery} />
+            {mode === 'multi' && (
+              <View style={styles.pickerTools}>
+                <TouchableOpacity hitSlop={6} onPress={() => setSelected(
+                  selectableChapters(content.chapters).filter(x => !x.filtered).map(x => x.index))}>
+                  <Text style={styles.toolText}>全选正文章</Text>
+                </TouchableOpacity>
+                <TouchableOpacity hitSlop={6} onPress={() => setSelected([])}>
+                  <Text style={styles.toolText}>清空</Text>
+                </TouchableOpacity>
+                <Text style={styles.hintInline}>已选 {selected.length} 章</Text>
+              </View>
+            )}
+            <ScrollView style={{ maxHeight: 420 }}>
+              {filterChaptersByQuery(selectableChapters(content.chapters), pickerQuery).map(item => {
+                const on = mode === 'multi' ? selected.includes(item.index) : chapterIdx === item.index;
+                return (
+                  <TouchableOpacity key={item.index} disabled={item.filtered}
+                    style={[styles.pickerRow, item.filtered && { opacity: 0.45 }]}
+                    onPress={() => {
+                      setScript(null);
+                      if (mode === 'multi') {
+                        setSelected(prev => prev.includes(item.index)
+                          ? prev.filter(x => x !== item.index) : [...prev, item.index]);
+                      } else { setChapterIdx(item.index); setSelected([item.index]); setPickerOpen(false); }
+                    }}>
+                    <Text style={[styles.checkBox, on && styles.checkBoxOn]}>{on ? '✓' : ''}</Text>
+                    <Text style={styles.pickerTitle} numberOfLines={1} ellipsizeMode="tail">
+                      {item.index + 1}. {item.title}
+                    </Text>
+                    <Text style={styles.hintInline}>
+                      {item.filtered ? '已过滤·' + item.reason : Math.round(item.chars / 100) / 10 + 'k字'}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </ScrollView>
+          </View>
+        </View>
+      )}
     </ScrollView>
+    </View>
   );
 }
 
@@ -282,4 +384,26 @@ const styles = StyleSheet.create({
            borderTopWidth: 0.5, borderTopColor: COLORS.line, marginTop: 8 },
   epTitle: { fontSize: 15, lineHeight: 21, color: COLORS.ink, fontWeight: '600' },
   deleteText: { fontSize: 14, lineHeight: 20, color: COLORS.danger },
+  modeRow: { flexDirection: 'row', gap: 10, marginTop: 10 },
+  modeChip: { paddingHorizontal: 14, paddingVertical: 8, borderRadius: 16, backgroundColor: '#EFE9DA' },
+  pickBtn: { marginTop: 12, borderWidth: 0.5, borderColor: COLORS.line, borderRadius: 10,
+             paddingHorizontal: 14, paddingVertical: 12, backgroundColor: '#fff' },
+  pickBtnText: { fontSize: 15, lineHeight: 21, color: COLORS.ink },
+  costHint: { fontSize: 12, lineHeight: 18, color: COLORS.sub, marginTop: 10 },
+  pickerMask: { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0,
+                backgroundColor: 'rgba(30,35,30,0.45)', justifyContent: 'flex-end' },
+  pickerCard: { backgroundColor: COLORS.paper, borderTopLeftRadius: 20, borderTopRightRadius: 20,
+                padding: 20, paddingBottom: 36 },
+  pickerHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  pickerSearch: { marginTop: 14, borderWidth: 0.5, borderColor: COLORS.line, borderRadius: 10,
+                  paddingHorizontal: 12, paddingVertical: 10, fontSize: 15, color: COLORS.ink, backgroundColor: '#fff' },
+  pickerTools: { flexDirection: 'row', gap: 20, alignItems: 'center', marginTop: 12 },
+  toolText: { fontSize: 14, lineHeight: 20, color: COLORS.accent, fontWeight: '600' },
+  hintInline: { fontSize: 12, lineHeight: 18, color: COLORS.sub },
+  pickerRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12,
+               borderTopWidth: 0.5, borderTopColor: COLORS.line },
+  checkBox: { width: 24, height: 24, borderRadius: 6, borderWidth: 1, borderColor: COLORS.line,
+              textAlign: 'center', lineHeight: 22, color: '#fff', overflow: 'hidden' },
+  checkBoxOn: { backgroundColor: COLORS.accent, borderColor: COLORS.accent },
+  pickerTitle: { flex: 1, fontSize: 15, lineHeight: 21, color: COLORS.ink },
 });

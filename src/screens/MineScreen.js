@@ -1,6 +1,6 @@
 import React, { useEffect, useState, useCallback } from 'react';
 import { View, Text, TouchableOpacity, StyleSheet, ScrollView } from 'react-native';
-import { listBooks, loadStats, loadWishlist } from '../core/store';
+import { listBooks, loadStats, loadWishlist, loadVocab } from '../core/store';
 import { summarize, formatDuration } from '../core/stats';
 import { bookStatus } from '../core/library';
 import { COLORS } from '../theme';
@@ -8,15 +8,17 @@ import Accordion from '../components/Accordion';
 import Constants from 'expo-constants';
 
 /** 我的 Tab：阅读数据总览入口 / 笔记 / 想读 / 设置 / 版本 */
-export default function MineScreen({ settings, onOpenStats, onOpenNotes, onOpenWishlist, onOpenAccount, onOpenSettings, onOpenToolbox, onOpenAi, refreshKey }) {
+export default function MineScreen({ settings, onOpenStats, onOpenNotes, onOpenVocab, onOpenWishlist, onOpenAccount, onOpenSettings, onOpenAi, refreshKey }) {
   const [sum, setSum] = useState(null);
   const [books, setBooks] = useState([]);
   const [wishCount, setWishCount] = useState(0);
+  const [vocabCount, setVocabCount] = useState(0);
 
   const refresh = useCallback(async () => {
     setSum(summarize(await loadStats()));
     setBooks(await listBooks());
     setWishCount((await loadWishlist()).length);
+    setVocabCount((await loadVocab()).length);
   }, []);
   useEffect(() => { refresh(); }, [refresh, refreshKey]);
 
@@ -55,14 +57,14 @@ export default function MineScreen({ settings, onOpenStats, onOpenNotes, onOpenW
         </Text>
       </TouchableOpacity>
 
-      <Accordion title="阅读与数据" icon="text" count={3}>
+      <Accordion title="阅读与数据" icon="text" count={4}>
         <Entry label="阅读数据" value={sum ? '累计 ' + formatDuration(sum.total) : ''} onPress={onOpenStats} />
         <Entry label="我的笔记与划线" value={notesCount + ' 条'} onPress={onOpenNotes} />
+        <Entry label="生词本" value={vocabCount + ' 词'} onPress={onOpenVocab} />
         <Entry label="想读收藏" value={wishCount + ' 本'} onPress={onOpenWishlist} last />
       </Accordion>
-      <Accordion title="智能功能" icon="voice" count={2}>
-        <Entry label="AI 助手" value="结合当前书问答" onPress={onOpenAi} />
-        <Entry label="高级工具箱" value="词典·生词·导图·小测" onPress={onOpenToolbox} last />
+      <Accordion title="智能功能" icon="voice" count={1}>
+        <Entry label="AI 助手" value="导图·小测·陪读·脑洞版" onPress={onOpenAi} last />
       </Accordion>
       <Accordion title="账号与设置" icon="timer" count={3}>
         <Entry label="账号与同步" value="多设备" onPress={onOpenAccount} />

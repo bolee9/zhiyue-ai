@@ -8,13 +8,14 @@ import { isAiConfigured, chapterContext, bookContext, READER_ACTIONS, buildMessa
 import { COLORS } from '../theme';
 import Accordion from '../components/Accordion';
 import MarkdownText from '../components/MarkdownText';
+import { featureOn } from '../core/remoteConfig';
 
 /**
  * AI 助手：结合当前书籍章节原文回答。
  * props: settings, book, content, position（当前阅读会话，可为空）, pendingExplain（待解释文字）, onOpenSettings
  */
 export default function AiScreen({ settings, book, content, position, pendingExplain,
-  pendingAction, actions, onOpenSettings, onClose }) {
+  pendingAction, actions, onOpenSettings, onClose, onOpenBrain, onVoiceCompanion, remoteConfig }) {
   const [messages, setMessages] = useState([]);
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(false);
@@ -25,7 +26,17 @@ export default function AiScreen({ settings, book, content, position, pendingExp
   const paragraph = position ? position.paragraph : 0;
   const chapterTitle = content?.chapters?.[chapter]?.title || '';
   const configured = isAiConfigured(settings);
-  const quickActions = actions || READER_ACTIONS;
+  const baseActions = actions || READER_ACTIONS;
+  // v0.5.3 拆工具箱：思维导图/小测/语音陪读/脑洞版归位到 AI 助手快捷功能区
+  const sceneActions = [
+    settings.featMindmap && { key: 'mindmap', label: '本章思维导图',
+      prompt: '请为本章生成思维导图：只输出 Markdown 层级列表（- 与两个空格缩进），根节点是本章主题，最多 4 层、每层不超过 6 个节点，节点文字简短。' },
+    settings.featQuiz && { key: 'quiz', label: '阅读小测',
+      prompt: '请根据本章出 3 道阅读理解选择题，每题 4 个选项。先只出题、不要公布答案；等我作答后再逐题公布正确答案与解析。' },
+    settings.featVoiceCompanion && onVoiceCompanion && { key: 'companion', label: '语音陪读', fn: onVoiceCompanion },
+    onOpenBrain && featureOn(remoteConfig, 'brain') && { key: 'brain', label: '脑洞版', fn: onOpenBrain },
+  ].filter(Boolean);
+  const quickActions = [...baseActions, ...sceneActions];
 
   useEffect(() => {
     loadAiChats().then(chats => setMessages(chats[bookId] || []));
@@ -139,6 +150,7 @@ export default function AiScreen({ settings, book, content, position, pendingExp
           {quickActions.map(a => (
             <TouchableOpacity key={a.key} style={styles.quickChip} disabled={busy}
               onPress={() => {
+                if (a.fn) { a.fn(); return; }
                 if (!content) {
                   Alert.alert('先打开一本书', '快捷功能需要结合当前书籍章节内容');
                 } else send(a.prompt, a.bookLevel);

@@ -195,4 +195,36 @@ const adminSrc = fs.readFileSync(path.join(__dirname, '../admin-worker/worker.js
 ok(adminSrc.includes('/config.json') && adminSrc.includes('/admin') &&
    adminSrc.includes('unauthorized'), '后台 worker 路由齐全');
 
+// 拆高级工具箱按场景归位：入口删除、功能逐项搬家、实验性纯开关
+const readSrc = f => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
+ok(!fs.existsSync(path.join(__dirname, '../src/screens/ToolboxScreen.js')), '工具箱页面已删除');
+const appSrc2 = readSrc('App.js');
+const mineSrc = readSrc('src/screens/MineScreen.js');
+ok(!appSrc2.includes('Toolbox') && !mineSrc.includes('高级工具箱'), '无高级工具箱入口');
+const readerSrc = readSrc('src/screens/ReaderScreen.js');
+ok(readerSrc.includes('划词词典') && readerSrc.includes('对照翻译') &&
+   readerSrc.includes('金句卡片') && readerSrc.includes('加入生词本'), '选区菜单场景功能直接可用');
+ok(readerSrc.includes('横屏双页') && readerSrc.includes('护眼提醒'), '双页/护眼进 Aa 面板');
+const aiSrc = readSrc('src/screens/AiScreen.js');
+ok(aiSrc.includes('本章思维导图') && aiSrc.includes('阅读小测') &&
+   aiSrc.includes('语音陪读') && aiSrc.includes('脑洞版'), 'AI 快捷区四项归位');
+ok(!aiSrc.includes('为《'), '思维导图文案不塞长书名');
+const playerSrc = readSrc('src/screens/PlayerScreen.js');
+ok(playerSrc.includes('整本导出有声书') && playerSrc.includes('睡前模式') &&
+   playerSrc.includes('章节摘要片头') && playerSrc.includes('角色配音'), '听书功能归位播放页');
+ok(!playerSrc.includes('PodcastCenter'), '播放页无播客列表');
+const sourcesSrc = readSrc('src/screens/SourcesScreen.js');
+ok(sourcesSrc.includes('书源自动搜集') && sourcesSrc.includes('检测全部书源失效'), '书源自动搜集/检测归位书源管理');
+ok(mineSrc.includes('生词本') && mineSrc.indexOf('我的笔记与划线') < mineSrc.indexOf('生词本') &&
+   mineSrc.indexOf('生词本') < mineSrc.indexOf('想读收藏'), '生词本与笔记划线并列');
+const settingsSrc = readSrc('src/screens/SettingsScreen.js');
+ok(settingsSrc.includes('提醒与通知') && settingsSrc.includes('每日阅读提醒'), '每日提醒进设置');
+ok(settingsSrc.includes('实验性功能（纯开关）') && settingsSrc.includes('脑洞版 · 人物聊天'), '实验性功能纯开关');
+ok(settingsSrc.includes('选区与阅读功能') && settingsSrc.includes('整本导出有声书'), '场景开关分区');
+const brainSrc = readSrc('src/screens/BrainScreen.js');
+ok(!brainSrc.includes('功能开关（默认关）') && brainSrc.includes('实验性功能'), '脑洞页无开关卡');
+const storeSrc = readSrc('src/core/store.js');
+ok(storeSrc.includes('sceneFeaturesV053') && storeSrc.includes('featDict: true'), '场景功能默认开+一次性迁移');
+ok(fs.existsSync(path.join(__dirname, '../src/screens/VocabScreen.js')), '生词本独立页');
+
 console.log('v053 ok -', n, 'assertions');

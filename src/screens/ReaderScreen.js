@@ -880,7 +880,12 @@ export default function ReaderScreen({
           {/* 选区菜单（微信读书式：深色圆角横条浮于选区上方，带小三角） */}
           {selMenu && selection && selectionRects.length > 0 && (() => {
             const menuW = Math.min(layout.w - 16, 372);
-            const menuH = showColors || selMenu === 'highlight' ? 118 : 74;
+            const sceneActions = [
+              settings.featDict && 'dict', settings.featVocab && 'vocab',
+              settings.featTranslation && 'translate', settings.featQuoteCard && 'quote',
+            ].filter(Boolean);
+            const menuH = 74 + (showColors || selMenu === 'highlight' ? 44 : 0) +
+              (sceneActions.length ? 40 : 0);
             const pos = menuPosition(selectionRects, layout.w, layout.h, menuW, menuH);
             const selText = selectionText(ch.paragraphs, selection);
             const Item = ({ icon, label, onPress }) => (
@@ -895,7 +900,6 @@ export default function ReaderScreen({
                   <Item icon="⎘" label="复制" onPress={() => { copyText('选中文字', selText); clearSelection(); }} />
                   <Item icon="﹏" label="划线" onPress={() => setShowColors(v => !v)} />
                   <Item icon="✎" label="写想法" onPress={selMenu === 'highlight' ? promptHighlightNote : promptSelectionNote} />
-                  <Item icon="↗" label="分享书摘" onPress={quoteSelection} />
                   <Item icon="✦" label="AI解释" onPress={() => { clearSelection(); onAiExplain && onAiExplain(selText); }} />
                   <Item icon="▶" label="听当前" onPress={listenFromSelection} />
                 </View>
@@ -912,22 +916,31 @@ export default function ReaderScreen({
                         <Text style={styles.selBarDelete}>删划线</Text>
                       </TouchableOpacity>
                     )}
+                  </View>
+                )}
+                {sceneActions.length > 0 && (
+                  <View style={styles.selBarColors}>
                     {!!settings.featDict && (
                       <TouchableOpacity onPress={lookupSelection} hitSlop={6}>
-                        <Text style={styles.selBarExtra}>查词</Text>
+                        <Text style={styles.selBarExtra}>划词词典</Text>
                       </TouchableOpacity>
                     )}
                     {!!settings.featVocab && (
                       <TouchableOpacity onPress={() => addSelectionToVocab(null)} hitSlop={6}>
-                        <Text style={styles.selBarExtra}>生词</Text>
+                        <Text style={styles.selBarExtra}>加入生词本</Text>
                       </TouchableOpacity>
                     )}
                     {!!settings.featTranslation && (
                       <TouchableOpacity hitSlop={6} onPress={() => {
                         clearSelection();
-                        onAiExplain && onAiExplain('请翻译成简体中文（原文是中文则译英文），只输出译文：\n' + selText);
+                        onAiExplain && onAiExplain('请对照翻译下面文字：原文是外文译简体中文，原文是中文译英文；逐段输出「原文 / 译文」对照：\n' + selText);
                       }}>
-                        <Text style={styles.selBarExtra}>翻译</Text>
+                        <Text style={styles.selBarExtra}>对照翻译</Text>
+                      </TouchableOpacity>
+                    )}
+                    {!!settings.featQuoteCard && (
+                      <TouchableOpacity onPress={quoteSelection} hitSlop={6}>
+                        <Text style={styles.selBarExtra}>金句卡片</Text>
                       </TouchableOpacity>
                     )}
                   </View>
@@ -1308,6 +1321,37 @@ export default function ReaderScreen({
                 <Text style={{ color: settings.marginH === o.v ? '#fff' : theme.text, fontSize: 14 }}>{o.l}</Text>
               </TouchableOpacity>
             ))}
+          </View>
+        </View>
+        <View style={styles.settingRow}>
+          <Text style={[styles.settingLabel, { color: theme.text }]}>横屏双页</Text>
+          <View style={styles.chips}>
+            {[{ v: true, l: '开启' }, { v: false, l: '关闭' }].map(o => (
+              <TouchableOpacity key={o.l}
+                onPress={() => onSettingsChange({ ...settings, featDualPage: o.v })}
+                style={[styles.chip, { borderColor: theme.line },
+                  !!settings.featDualPage === o.v && { backgroundColor: theme.accent, borderColor: theme.accent }]}>
+                <Text style={{ color: !!settings.featDualPage === o.v ? '#fff' : theme.text, fontSize: 14 }}>{o.l}</Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+        </View>
+        <View style={styles.settingRow}>
+          <Text style={[styles.settingLabel, { color: theme.text }]}>护眼提醒</Text>
+          <View style={styles.chips}>
+            {[{ v: false, l: '关闭' }, { v: 20, l: '20分钟' }, { v: 30, l: '30分钟' }, { v: 45, l: '45分钟' }].map(o => {
+              const on = o.v === false ? !settings.featEyeCare
+                : !!settings.featEyeCare && (settings.eyeCareMin || 30) === o.v;
+              return (
+                <TouchableOpacity key={o.l}
+                  onPress={() => onSettingsChange({ ...settings,
+                    featEyeCare: o.v !== false, eyeCareMin: o.v || settings.eyeCareMin || 30 })}
+                  style={[styles.chip, { borderColor: theme.line },
+                    on && { backgroundColor: theme.accent, borderColor: theme.accent }]}>
+                  <Text style={{ color: on ? '#fff' : theme.text, fontSize: 14 }}>{o.l}</Text>
+                </TouchableOpacity>
+              );
+            })}
           </View>
         </View>
         <View style={styles.colorSection}>

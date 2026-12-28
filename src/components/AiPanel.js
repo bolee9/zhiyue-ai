@@ -8,13 +8,16 @@ import AiScreen from '../screens/AiScreen';
  * 自动关联当前书/章/上下文，关闭后回到原页面不打断阅读。
  */
 export default function AiPanel({ visible, settings, book, content, position,
-  pendingExplain, pendingAction, actions, onOpenSettings, onClose }) {
+  pendingExplain, pendingAction, actions, onOpenSettings, onClose,
+  onOpenBrain, onVoiceCompanion, remoteConfig }) {
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
       <View style={styles.root}>
         <AiScreen settings={settings} book={book} content={content} position={position}
           pendingExplain={pendingExplain} pendingAction={pendingAction} actions={actions}
-          onOpenSettings={onOpenSettings} onClose={onClose} />
+          onOpenSettings={onOpenSettings} onClose={onClose}
+          onOpenBrain={onOpenBrain} onVoiceCompanion={onVoiceCompanion}
+          remoteConfig={remoteConfig} />
       </View>
     </Modal>
   );

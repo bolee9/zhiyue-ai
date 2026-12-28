@@ -12,7 +12,8 @@ import ContinueScreen from './src/screens/ContinueScreen';
 import AiPanel from './src/components/AiPanel';
 import { READER_ACTIONS, BOOK_ACTIONS, buildSelectionExplainPrompt } from './src/core/ai';
 import MineScreen from './src/screens/MineScreen';
-import ToolboxScreen from './src/screens/ToolboxScreen';
+import VocabScreen from './src/screens/VocabScreen';
+import BrainScreen from './src/screens/BrainScreen';
 import StatsScreen from './src/screens/StatsScreen';
 import NotesScreen from './src/screens/NotesScreen';
 import PlayerScreen from './src/screens/PlayerScreen';
@@ -78,6 +79,7 @@ export default function App() {
   const [pendingExplain, setPendingExplain] = useState('');
   // AI 面板（取消独立 Tab）：阅读悬浮入口/选区解释/详情辅助共用同一面板与历史
   const [aiPanel, setAiPanel] = useState(null); // {book,content,position,actions,pendingAction}
+  const [showBrain, setShowBrain] = useState(false); // 脑洞版：从 AI 助手快捷区进入
   const openAiPanel = (book, content, position, actions, pendingAction) => {
     setAiPanel({ book, content, position, actions, pendingAction });
   };
@@ -515,14 +517,8 @@ export default function App() {
           onSynced={merged => { if (merged) setSettings(merged); setRefreshKey(k => k + 1); }} />
       );
     }
-    if (minePage === 'toolbox') {
-      return (
-        <ToolboxScreen settings={settings} onSettingsChange={changeSettings} remoteConfig={remoteConfig}
-          session={listenSession || readerSession} position={listenSession ? listenPosition : readPosition}
-          podcastNow={podcastNow} podcastProgress={podcastProgress}
-          onPlayEpisode={playPodcastEpisode}
-          onBack={() => setMinePage(null)} />
-      );
+    if (minePage === 'vocab') {
+      return <VocabScreen onBack={() => setMinePage(null)} />;
     }
     if (minePage === 'settings') {
       return (
@@ -538,7 +534,7 @@ export default function App() {
         onOpenNotes={() => setMinePage('notes')}
         onOpenWishlist={() => goTab('discover')}
         onOpenAccount={() => setMinePage('account')}
-        onOpenToolbox={() => setMinePage('toolbox')}
+        onOpenVocab={() => setMinePage('vocab')}
         onOpenAi={() => {
           const sess = readerSession || listenSession;
           openAiPanel(sess?.book || null, sess?.content || null,
@@ -705,13 +701,33 @@ export default function App() {
         onSpeed={podcastSpeed}
         onSelectEpisode={ep => playPodcastEpisode({ name: podcastNow.subName }, ep, podcastNow.episodes)}
       />
-      <AiPanel visible={!!aiPanel} settings={settings}
+      <AiPanel visible={!!aiPanel && !showBrain} settings={settings}
         book={aiPanel?.book || null} content={aiPanel?.content || null}
         position={aiPanel?.position || null}
         pendingExplain={pendingExplain} pendingAction={aiPanel?.pendingAction || null}
         actions={aiPanel?.actions || READER_ACTIONS}
+        remoteConfig={remoteConfig}
+        onOpenBrain={() => setShowBrain(true)}
+        onVoiceCompanion={async () => {
+          // 语音陪读归位到听书播放页：关 AI 面板，打开当前书播放页用录音提问
+          const book = aiPanel?.book || readerSession?.book || listenSession?.book;
+          setAiPanel(null); setPendingExplain('');
+          if (!book) { Alert.alert('先打开一本书', '语音陪读需要结合当前书籍'); return; }
+          if (listenSession?.book?.id === book.id) { setMiniHidden(false); setShowPlayer(true); }
+          else await startListen(book);
+        }}
         onOpenSettings={() => { setAiPanel(null); openSettings(); }}
         onClose={() => { setAiPanel(null); setPendingExplain(''); }} />
+      {showBrain && (
+        <View style={styles.brainOverlay}>
+          <BrainScreen settings={settings} onSettingsChange={changeSettings}
+            remoteConfig={remoteConfig}
+            session={aiPanel ? { book: aiPanel.book, content: aiPanel.content }
+              : (readerSession || listenSession)}
+            position={aiPanel?.position || (readerSession ? readPosition : listenPosition)}
+            onBack={() => setShowBrain(false)} />
+        </View>
+      )}
     </View>
   );
 }
@@ -758,6 +774,7 @@ function TabButton({ label, active, onPress, icon }) {
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: COLORS.paper },
+  brainOverlay: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: COLORS.paper, zIndex: 50 },
   annBanner: {
     flexDirection: 'row', alignItems: 'center', gap: 10,
     marginHorizontal: 16, marginTop: 48, marginBottom: 4,

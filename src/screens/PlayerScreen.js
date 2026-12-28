@@ -476,10 +476,17 @@ export default function PlayerScreen({
                           ? '已缓存' : '›'}
                     </Text>
                   </TouchableOpacity>
-                  <Accordion title="高级功能" icon="voice" flat
-                    count={[settings.featAudiobook, settings.featSummaryHead,
+                  <Accordion title="听书功能" icon="voice" flat
+                    count={[settings.featAudiobook, settings.featSleep, settings.featSummaryHead,
                       settings.featRoleVoicing, settings.featVoiceCompanion]
                       .filter(Boolean).length}>
+                  {!!settings.featSleep && (
+                    <TouchableOpacity style={styles.sheetRow}
+                      onPress={() => setPanel('sleep')}>
+                      <Text style={styles.sheetLabel}>睡前模式</Text>
+                      <Text style={styles.sheetValue}>{sleepDim > 0 ? '渐弱中 ›' : '20 分钟渐弱渐慢调暗 ›'}</Text>
+                    </TouchableOpacity>
+                  )}
                   {!!settings.featAudiobook && (
                     <TouchableOpacity style={styles.sheetRow} onPress={() => doExportAudiobook(false)}>
                       <Text style={styles.sheetLabel}>导出本章有声书 MP3</Text>

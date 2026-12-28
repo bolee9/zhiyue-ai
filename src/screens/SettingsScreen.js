@@ -14,6 +14,8 @@ import { exportBackup, importBackup, cacheSize, clearCache } from '../core/store
 import { STYLE_OPTIONS } from '../core/ssml';
 import { COLORS, THEMES, FONT_OPTIONS } from '../theme';
 import Constants from 'expo-constants';
+import { scheduleDailyReminder, cancelDailyReminder } from '../core/reminder';
+import { featureOn } from '../core/remoteConfig';
 
 function Card({ title, children }) {
   return (
@@ -68,7 +70,7 @@ export default function SettingsScreen({ settings, onChange, onBack, onDataResto
   const [cacheBytes, setCacheBytes] = useState(null);
   const [ttsCache, setTtsCache] = useState(null);
   const [busy, setBusy] = useState(false);
-  const [section, setSection] = useState('reading'); // 二级菜单：reading/voice/ai/sources/data
+  const [section, setSection] = useState('reading'); // 二级菜单：reading/voice/ai/sources/reminder/experimental/data
   const [feedback, setFeedback] = useState('');
   const feedbackTimer = React.useRef(null);
   const flash = msg => {
@@ -199,7 +201,7 @@ export default function SettingsScreen({ settings, onChange, onBack, onDataResto
 
 
       <View style={styles.sectionMenu}>
-        {[['reading','阅读偏好'],['voice','朗读与音色'],['ai','AI 服务'],['sources','书源管理'],['data','数据与备份']].map(([k,label]) => (
+        {[['reading','阅读偏好'],['voice','朗读与音色'],['ai','AI 服务'],['sources','书源管理'],['reminder','提醒与通知'],['experimental','实验性功能'],['data','数据与备份']].map(([k,label]) => (
           <TouchableOpacity key={k} onPress={() => setSection(k)}
             style={[styles.sectionChip, section === k && styles.sectionChipOn]}>
             <Text style={[styles.sectionChipText, section === k && styles.sectionChipTextOn]}>{label}</Text>
@@ -232,6 +234,21 @@ export default function SettingsScreen({ settings, onChange, onBack, onDataResto
           </View>
         </Row>
       </Card>
+      <Card title="选区与阅读功能">
+        <Row label="划词词典"><Toggle value={!!settings.featDict} onChange={v => set({ featDict: v })} /></Row>
+        <Row label="生词本"><Toggle value={!!settings.featVocab} onChange={v => set({ featVocab: v })} /></Row>
+        <Row label="对照翻译"><Toggle value={!!settings.featTranslation} onChange={v => set({ featTranslation: v })} /></Row>
+        <Row label="金句卡片"><Toggle value={!!settings.featQuoteCard} onChange={v => set({ featQuoteCard: v })} /></Row>
+        <Row label="横屏双页"><Toggle value={!!settings.featDualPage} onChange={v => set({ featDualPage: v })} /></Row>
+        <Row label="护眼提醒">
+          <Chips value={!settings.featEyeCare ? 0 : (settings.eyeCareMin || 30)}
+            onChange={v => set({ featEyeCare: v !== 0, eyeCareMin: v || settings.eyeCareMin || 30 })}
+            options={[{ value: 0, label: '关闭' }, { value: 20, label: '20分' },
+              { value: 30, label: '30分' }, { value: 45, label: '45分' }]} />
+        </Row>
+        <Row label="AI 思维导图" last><Toggle value={!!settings.featMindmap} onChange={v => set({ featMindmap: v })} /></Row>
+      </Card>
+      <Text style={styles.hint}>划词词典、对照翻译、金句卡片在阅读页选中文字后直接可用；横屏双页与护眼提醒也可在阅读页 Aa 面板调整。</Text>
 
       </>)}
       {section === 'voice' && (<>
@@ -270,10 +287,15 @@ export default function SettingsScreen({ settings, onChange, onBack, onDataResto
           <Toggle value={!!migrated.ttsDialogueVoice}
             onChange={v => set({ ttsDialogueVoice: v })} />
         </Row>
-        <Row label="语速自适应" last>
+        <Row label="语速自适应">
           <Toggle value={!!migrated.ttsAdaptiveSpeed}
             onChange={v => set({ ttsAdaptiveSpeed: v })} />
         </Row>
+        <Row label="整本导出有声书"><Toggle value={!!settings.featAudiobook} onChange={v => set({ featAudiobook: v })} /></Row>
+        <Row label="睡前模式"><Toggle value={!!settings.featSleep} onChange={v => set({ featSleep: v })} /></Row>
+        <Row label="章节摘要片头"><Toggle value={!!settings.featSummaryHead} onChange={v => set({ featSummaryHead: v })} /></Row>
+        <Row label="角色配音"><Toggle value={!!settings.featRoleVoicing} onChange={v => set({ featRoleVoicing: v })} /></Row>
+        <Row label="语音陪读" last><Toggle value={!!settings.featVoiceCompanion} onChange={v => set({ featVoiceCompanion: v })} /></Row>
         <View style={styles.configList}>
           <TouchableOpacity style={[styles.configItem, !activeConfig && styles.configItemOn]}
             onPress={() => applySettings(setActiveConfig(migrated, 'system'), '已切换为系统语音')}>
@@ -544,6 +566,47 @@ export default function SettingsScreen({ settings, onChange, onBack, onDataResto
         （OPDS / REST API / 网页导入），增删改无需重新编译。
       </Text>
 
+      </>)}
+      {section === 'reminder' && (<>
+      <Card title="提醒与通知">
+        <Row label="每日阅读提醒">
+          <Toggle value={!!settings.featDailyReminder} onChange={async on => {
+            try {
+              if (on) {
+                await scheduleDailyReminder(settings.reminderHour ?? 21, settings.reminderMinute ?? 0);
+                set({ featDailyReminder: true });
+              } else {
+                await cancelDailyReminder();
+                set({ featDailyReminder: false });
+              }
+            } catch (e) { Alert.alert('提醒设置失败', e.message); }
+          }} />
+        </Row>
+        <Row label="提醒时间" last>
+          <Chips value={settings.reminderHour ?? 21}
+            onChange={async h => {
+              set({ reminderHour: h, reminderMinute: 0 });
+              if (settings.featDailyReminder) {
+                try { await scheduleDailyReminder(h, 0); } catch (e) {}
+              }
+            }}
+            options={[7, 12, 20, 21, 22].map(h => ({ value: h, label: h + ':00' }))} />
+        </Row>
+      </Card>
+      <Text style={styles.hint}>本地通知，每天在所选时间提醒阅读；护眼提醒在「阅读偏好」里设置。</Text>
+      </>)}
+      {section === 'experimental' && (<>
+      <Card title="实验性功能（纯开关）">
+        <Row label="阅读小测"><Toggle value={!!settings.featQuiz} onChange={v => set({ featQuiz: v })} /></Row>
+        <Row label="书源自动搜集"><Toggle value={!!settings.featSourceAuto} onChange={v => set({ featSourceAuto: v })} /></Row>
+        {featureOn(remoteConfig, 'brainChat') && <Row label="脑洞版 · 人物聊天"><Toggle value={!!settings.featBrainChat} onChange={v => set({ featBrainChat: v })} /></Row>}
+        {featureOn(remoteConfig, 'brainScene') && <Row label="脑洞版 · 场景氛围"><Toggle value={!!settings.featBrainScene} onChange={v => set({ featBrainScene: v })} /></Row>}
+        {featureOn(remoteConfig, 'brainGraph') && <Row label="脑洞版 · 关系图谱"><Toggle value={!!settings.featBrainGraph} onChange={v => set({ featBrainGraph: v })} /></Row>}
+        {featureOn(remoteConfig, 'brainRewrite') && <Row label="脑洞版 · 结局改写"><Toggle value={!!settings.featBrainRewrite} onChange={v => set({ featBrainRewrite: v })} /></Row>}
+        {featureOn(remoteConfig, 'brainDebate') && <Row label="脑洞版 · 辩论模式"><Toggle value={!!settings.featBrainDebate} onChange={v => set({ featBrainDebate: v })} /></Row>}
+        {featureOn(remoteConfig, 'brainReport') && <Row label="脑洞版 · 年度报告" last><Toggle value={!!settings.featBrainReport} onChange={v => set({ featBrainReport: v })} /></Row>}
+      </Card>
+      <Text style={styles.hint}>这里只留开关：阅读小测在阅读页 AI 助手里用，脑洞版从 AI 助手快捷区进入，书源自动搜集在书源管理里用。后台关掉的模块不在此显示。</Text>
       </>)}
       {section === 'data' && (<>
       <Card title="数据与备份">

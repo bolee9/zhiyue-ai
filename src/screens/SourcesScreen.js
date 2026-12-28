@@ -12,6 +12,7 @@ import {
   restSearchUrl,
 } from '../core/sources';
 import { COLORS } from '../theme';
+import { BUILTIN_SOURCE_UPDATES, SOURCE_UPDATE_URL, mergeSourceUpdates } from '../core/advanced';
 
 const KIND_OPTIONS = [
   { key: 'opds', label: 'OPDS' },
@@ -29,6 +30,8 @@ export default function SourcesScreen({ settings, onSettingsChange, onBack }) {
   const formTouched = !editingId && Object.values(form).some(v => v && v !== 'opds');
   const [testing, setTesting] = useState(null);
   const [autoTesting, setAutoTesting] = useState(false);
+  const [autoBusy, setAutoBusy] = useState('');
+  const [autoMsg, setAutoMsg] = useState('');
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
   const sources = buildSourceList(settings);
@@ -131,6 +134,38 @@ export default function SourcesScreen({ settings, onSettingsChange, onBack }) {
     } else onBack && onBack();
   };
 
+  // v0.5.3 拆工具箱：书源自动搜集/检测失效归位到书源管理
+  const doSourceUpdate = async () => {
+    setAutoBusy('update');
+    try {
+      let updates = BUILTIN_SOURCE_UPDATES;
+      try {
+        const res = await fetch(SOURCE_UPDATE_URL);
+        if (res.ok) {
+          const data = await res.json();
+          if (Array.isArray(data.sources) && data.sources.length) updates = data.sources;
+        }
+      } catch (e) { /* 离线用内置合法源清单 */ }
+      const { sources: next, added } = mergeSourceUpdates(settingsRef.current.customSources, updates);
+      apply({ ...settingsRef.current, customSources: next });
+      setAutoMsg(added ? '已导入 ' + added + ' 个合法书源，去发现页搜索吧' : '合法书源已是最新，无新增');
+    } catch (e) { Alert.alert('书源更新失败', e.message); }
+    finally { setAutoBusy(''); }
+  };
+  const doSourceCheckAll = async () => {
+    setAutoBusy('check');
+    let cur = settingsRef.current;
+    const lines = [];
+    for (const src of buildSourceList(cur)) {
+      cur = await testOne(src, cur);
+      const st = cur.sourceStatus?.[src.key];
+      lines.push(src.name + '：' + (st?.ok ? '正常' : '异常/可能已失效') + (st?.msg ? ' · ' + st.msg : ''));
+    }
+    apply(cur);
+    setAutoMsg(lines.length ? lines.join('\n') : '还没有书源，先添加或一键导入');
+    setAutoBusy('');
+  };
+
   const exportConfig = async () => {
     try {
       const uri = FileSystem.cacheDirectory + 'zhiyue-sources.json';
@@ -230,6 +265,23 @@ export default function SourcesScreen({ settings, onSettingsChange, onBack }) {
         {autoTesting ? '正在逐个检测书源可用性…' :
           '这里全部是你自己添加的书源（无内置书源）。启用的书源参与发现页统一搜索，结果按下方优先级排序；失效源标红。'}
       </Text>
+      {!!settings.featSourceAuto && (
+        <View style={styles.autoCard}>
+          <Text style={styles.autoTitle}>书源自动搜集（合法源）</Text>
+          <Text style={styles.autoHint}>仅导入公版/开放授权书源（中文优先），不收录盗版源。</Text>
+          <View style={styles.topActions}>
+            <TouchableOpacity style={styles.actionBtn} disabled={!!autoBusy} onPress={doSourceUpdate}>
+              {autoBusy === 'update' ? <ActivityIndicator size="small" color={COLORS.accent} />
+                : <Text style={styles.actionText}>一键导入合法书源</Text>}
+            </TouchableOpacity>
+            <TouchableOpacity style={styles.actionBtn} disabled={!!autoBusy} onPress={doSourceCheckAll}>
+              {autoBusy === 'check' ? <ActivityIndicator size="small" color={COLORS.accent} />
+                : <Text style={styles.actionText}>检测全部书源失效</Text>}
+            </TouchableOpacity>
+          </View>
+          {!!autoMsg && <Text style={styles.autoMsg}>{autoMsg}</Text>}
+        </View>
+      )}
       <View style={styles.topActions}>
         <TouchableOpacity style={styles.actionBtn} onPress={exportConfig}>
           <Text style={styles.actionText}>导出配置</Text>
@@ -325,6 +377,10 @@ const styles = StyleSheet.create({
   title: { fontSize: 22, lineHeight: 31, fontWeight: '700', color: COLORS.ink },
   hint: { fontSize: 12, lineHeight: 18, color: COLORS.faint, paddingHorizontal: 22, marginTop: 10 },
   topActions: { flexDirection: 'row', gap: 10, paddingHorizontal: 20, marginTop: 14, flexWrap: 'wrap' },
+  autoCard: { marginHorizontal: 20, marginTop: 16, backgroundColor: '#FFFDF7', borderRadius: 16, borderWidth: 0.5, borderColor: COLORS.line, padding: 16 },
+  autoTitle: { fontSize: 16, fontWeight: '700', color: COLORS.ink },
+  autoHint: { fontSize: 12, lineHeight: 17, color: COLORS.faint, marginTop: 4 },
+  autoMsg: { fontSize: 13, lineHeight: 19, color: COLORS.ink, marginTop: 12 },
   list: { paddingHorizontal: 20, paddingTop: 16, paddingBottom: 120 },
   card: { backgroundColor: '#FFFDF7', borderRadius: 14, borderWidth: 0.5,
           borderColor: COLORS.line, padding: 16, marginBottom: 12 },

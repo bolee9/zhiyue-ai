@@ -261,13 +261,14 @@ export const DEFAULT_SETTINGS = {
   miniPlayerAlwaysShow: false, // 迷你播放器常驻显示（默认关：×真关闭不重现；开=常驻）
   ttsSkipTitle: true, // 跳过章节标题朗读（默认跳过=旧行为，关掉则先读标题）
   ttsParaPauseMs: 0, // 段落间停顿毫秒（0/300/600/1000）
-  // v0.4 高级功能可选模块（默认关，用户在设置/工具箱逐个开启）
-  featDict: false, featVocab: false, featAudiobook: false, featSleep: false,
-  featEyeCare: false, eyeCareMin: 30, featDualPage: false, featMindmap: false,
-  featSummaryHead: false, featQuiz: false, featRoleVoicing: false,
-  featVoiceCompanion: false, featQuoteCard: false, featTranslation: false,
+  // v0.5.3 拆工具箱按场景归位：场景功能默认开、直接可用，开关收进对应设置分区；
+  // 护眼提醒/每日提醒涉及打扰，仍默认关；脑洞实验模块仍默认关。
+  featDict: true, featVocab: true, featAudiobook: true, featSleep: true,
+  featEyeCare: false, eyeCareMin: 30, featDualPage: true, featMindmap: true,
+  featSummaryHead: true, featQuiz: true, featRoleVoicing: true,
+  featVoiceCompanion: true, featQuoteCard: true, featTranslation: true,
   featDailyReminder: false, reminderHour: 21, reminderMinute: 0,
-  featIntel: false, featSourceAuto: false,
+  featSourceAuto: true,
   // v0.5 脑洞版可选模块（默认关，用户在脑洞版页内逐个开启；AI 按次手动触发）
   featBrainChat: false, featBrainScene: false, featBrainGraph: false,
   featBrainRewrite: false, featBrainDebate: false, featBrainReport: false,
@@ -294,7 +295,20 @@ export async function loadSettings() {
   // v0.3.3 迁移：清除旧内置源记录，保留用户手动源（幂等）
   // v0.3.4 迁移：旧单语音代理 -> 多平台语音配置（幂等）
   // v0.3.5 迁移：旧默认版式 -> 微信读书式行距/边距/段距（幂等，用户改过的不动）
-  return migrateReaderLayout(migrateTtsSettings(migrateSettings({ ...DEFAULT_SETTINGS, ...mergedSaved })));
+  const merged = { ...DEFAULT_SETTINGS, ...mergedSaved };
+  // v0.5.3 一次性迁移：旧版工具箱功能默认关导致场景入口不可见，首次升级统一开启
+  // 场景功能（之后用户在各设置分区关掉会保留，不再被迁移覆盖）。
+  if (saved.sceneFeaturesV053 !== true) {
+    Object.assign(merged, {
+      sceneFeaturesV053: true,
+      featDict: true, featVocab: true, featAudiobook: true, featSleep: true,
+      featDualPage: true, featMindmap: true, featSummaryHead: true,
+      featQuiz: true, featRoleVoicing: true, featVoiceCompanion: true,
+      featQuoteCard: true, featTranslation: true, featSourceAuto: true,
+    });
+    delete merged.featIntel; // 简报中心已删除，播客只在听书→播客
+  }
+  return migrateReaderLayout(migrateTtsSettings(migrateSettings(merged)));
 }
 
 export async function saveSettings(settings) {

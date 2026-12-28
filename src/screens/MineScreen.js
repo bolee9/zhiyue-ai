@@ -66,7 +66,7 @@ export default function MineScreen({ settings, onOpenStats, onOpenNotes, onOpenW
       <Accordion title="账号与设置" icon="timer" count={3}>
         <Entry label="账号与同步" value="多设备" onPress={onOpenAccount} />
         <Entry label="设置" value="" onPress={onOpenSettings} />
-        <Entry label="知阅 AI" value="v0.4.8" onPress={onOpenSettings} last />
+        <Entry label="知阅 AI" value="v0.4.9" onPress={onOpenSettings} last />
       </Accordion>
 
       <Text style={styles.hint}>

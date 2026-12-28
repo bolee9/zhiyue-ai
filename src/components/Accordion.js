@@ -14,18 +14,21 @@ if (Platform.OS === 'android' && UIManager.setLayoutAnimationEnabledExperimental
  * - 标题行：左图标 / 中名称 / 右功能数量 + 箭头，整行可点
  * - 展开/收起流畅动画，箭头方向与展开状态一致
  * - 多个分类可同时展开互不重叠（各自独立状态）
- * props: title, icon(PlayerIcon name), count, children, defaultOpen, dark
+ * props: title, icon(PlayerIcon name), count, children, defaultOpen, dark,
+ *        open/onToggle（可选受控模式，如听书中心「全部」联动展开书架）
  */
-export default function Accordion({ title, icon, count, children, defaultOpen, dark, flat }) {
-  const [open, setOpen] = useState(!!defaultOpen);
+export default function Accordion({ title, icon, count, children, defaultOpen, dark, flat,
+  open: openProp, onToggle, style }) {
+  const [openState, setOpenState] = useState(!!defaultOpen);
+  const open = openProp != null ? openProp : openState;
   const toggle = () => {
     LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
-    setOpen(v => !v);
+    if (onToggle) onToggle(!open); else setOpenState(v => !v);
   };
   const fg = dark ? '#FFFFFF' : '#232A27';
   const sub = dark ? 'rgba(255,255,255,0.6)' : '#8A938E';
   return (
-    <View style={[styles.wrap, dark && styles.wrapDark, flat && styles.wrapFlat]}>
+    <View style={[styles.wrap, dark && styles.wrapDark, flat && styles.wrapFlat, style]}>
       <TouchableOpacity style={styles.header} onPress={toggle} activeOpacity={0.75}>
         {!!icon && (
           <View style={styles.iconBox}>

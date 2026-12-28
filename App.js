@@ -413,6 +413,9 @@ export default function App() {
           onOpenPlayer={() => { setMiniHidden(false); setShowPlayer(true); }}
           onTogglePlay={togglePlay}
           onOpenPodcastPlayer={() => { setMiniHidden(false); setShowPodcastPlayer(true); }}
+          onTogglePodcast={() => podcastNow &&
+            playPodcastEpisode({ name: podcastNow.subName }, podcastNow.ep, podcastNow.episodes)}
+          miniPlayerVisible={miniVisible}
           onGoShelf={() => goTab('shelf')} />
       );
     }
@@ -481,6 +484,13 @@ export default function App() {
     );
   };
 
+  // 迷你播放器显隐（与播放状态分离）：×只隐藏不停音频，切页不自动重现
+  const miniVisible = shouldShowMiniPlayer({
+    hasSession: !!(podcastNow || listenSession), hidden: miniHidden,
+    alwaysShow: !!settings.miniPlayerAlwaysShow,
+    fullscreenOpen: showPlayer || showPodcastPlayer,
+  });
+
   return (
     <View style={styles.root}>
       <StatusBar style="dark" />
@@ -531,11 +541,7 @@ export default function App() {
         ) : renderTab()}
       </View>
 
-      {shouldShowMiniPlayer({
-        hasSession: !!(podcastNow || listenSession), hidden: miniHidden,
-        alwaysShow: !!settings.miniPlayerAlwaysShow,
-        fullscreenOpen: showPlayer || showPodcastPlayer,
-      }) && (
+      {miniVisible && (
         podcastNow ? (
           <MiniPlayer
             title={podcastNow.ep.title}

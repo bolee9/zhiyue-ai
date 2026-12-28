@@ -11,7 +11,8 @@ export default function BookCover({ book, size = 'grid', showProgress = true, di
   const [dark, light] = coverPalette(book);
   const ratio = bookProgressRatio(book);
   const dims = customDims ? { w: customDims.width, h: customDims.height,
-      title: Math.max(16, Math.round(customDims.width * 0.14)), author: 13, radius: customDims.radius }
+      title: Math.min(24, Math.max(10, Math.round(customDims.width * 0.15))),
+      author: customDims.width >= 120 ? 13 : 0, radius: customDims.radius }
     : size === 'large' ? { w: 168, h: 238, title: 24, author: 13 }
     : size === 'small' ? { w: 54, h: 76, title: 11, author: 0 }
     : size === 'mini' ? { w: 36, h: 50, title: 9, author: 0 }

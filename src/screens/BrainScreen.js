@@ -286,12 +286,13 @@ export default function BrainScreen({ settings, onSettingsChange, onBack, sessio
   const maxMonthSec = report ? Math.max(1, ...report.months.map(m => m.seconds)) : 1;
 
   return (
-    <ScrollView style={styles.root} contentContainerStyle={{ paddingBottom: 120 }}>
+    <View style={styles.root}>
       <View style={styles.header}>
         <TouchableOpacity onPress={onBack} hitSlop={10}><Text style={styles.back}>‹ 返回</Text></TouchableOpacity>
         <Text style={styles.title}>脑洞版</Text>
         <View style={{ width: 64 }} />
       </View>
+      <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: 120 }}>
       <Text style={styles.intro}>
         可选模块默认关闭，在下方直接开启即可用（「设置 → 实验性功能」里也能开关）。AI 类功能用你自填的 AI 配置、每次手动触发（云端按次调用）；
         未配置会明确提示，不生成假内容。{book ? `当前书：《${book.title}》` : '当前未打开书：年度报告与辩论可用，其余先打开一本书。'}
@@ -523,13 +524,13 @@ export default function BrainScreen({ settings, onSettingsChange, onBack, sessio
       )}
 
     </ScrollView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: COLORS.paper },
-  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
-            paddingTop: 56, paddingHorizontal: 22, paddingBottom: 6 },
+  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 22, paddingTop: 54, paddingBottom: 10, backgroundColor: COLORS.paper, borderBottomWidth: 0.5, borderBottomColor: COLORS.line, zIndex: 10 },
   back: { fontSize: 16, color: COLORS.accent, width: 64 },
   title: { fontSize: 20, fontWeight: '700', color: COLORS.ink },
   intro: { fontSize: 13, lineHeight: 19, color: COLORS.sub, paddingHorizontal: 22, marginBottom: 6 },

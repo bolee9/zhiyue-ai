@@ -18,12 +18,13 @@ export default function VocabScreen({ onBack }) {
     await saveVocab(next);
   };
   return (
-    <ScrollView style={styles.root} contentContainerStyle={{ paddingBottom: 120 }}>
+    <View style={styles.root}>
       <View style={styles.header}>
         <TouchableOpacity onPress={onBack} hitSlop={10}><Text style={styles.back}>‹ 我的</Text></TouchableOpacity>
         <Text style={styles.title}>生词本</Text>
         <View style={{ width: 52 }} />
       </View>
+      <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: 120 }}>
       {vocab === null ? <ActivityIndicator color={COLORS.accent} style={{ marginTop: 60 }} /> : (
         <>
           <Text style={styles.intro}>共 {vocab.length} 词 · 待复习 {due.length} 词。阅读时选中文字，点「加入生词本」收藏。</Text>
@@ -65,11 +66,12 @@ export default function VocabScreen({ onBack }) {
         </>
       )}
     </ScrollView>
+    </View>
   );
 }
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: COLORS.paper },
-  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingTop: 56, paddingHorizontal: 22, paddingBottom: 6 },
+  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 22, paddingTop: 54, paddingBottom: 10, backgroundColor: COLORS.paper, borderBottomWidth: 0.5, borderBottomColor: COLORS.line, zIndex: 10 },
   back: { fontSize: 16, color: COLORS.accent, width: 52 },
   title: { fontSize: 20, fontWeight: '700', color: COLORS.ink },
   intro: { fontSize: 13, lineHeight: 19, color: COLORS.sub, paddingHorizontal: 22, marginTop: 8 },

@@ -442,7 +442,7 @@ export default function SourcesScreen({ settings, onSettingsChange, onBack }) {
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: COLORS.paper, paddingTop: 50 },
-  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 20 },
+  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 20, paddingBottom: 10, backgroundColor: COLORS.paper, borderBottomWidth: 0.5, borderBottomColor: COLORS.line, zIndex: 10 },
   back: { fontSize: 16, lineHeight: 22, color: COLORS.accent, width: 52 },
   title: { fontSize: 22, lineHeight: 31, fontWeight: '700', color: COLORS.ink },
   hint: { fontSize: 12, lineHeight: 18, color: COLORS.faint, paddingHorizontal: 22, marginTop: 10 },

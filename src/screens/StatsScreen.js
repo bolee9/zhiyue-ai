@@ -59,7 +59,7 @@ export default function StatsScreen({ settings, onSettingsChange, onBack, refres
   );
 
   return (
-    <ScrollView style={styles.root} contentContainerStyle={{ paddingBottom: 240 }}>
+    <View style={styles.root}>
       <View style={styles.header}>
         <TouchableOpacity onPress={onBack} hitSlop={10}>
           <Text style={styles.back}>‹ 我的</Text>
@@ -67,6 +67,7 @@ export default function StatsScreen({ settings, onSettingsChange, onBack, refres
         <Text style={styles.title}>阅读数据</Text>
         <View style={{ width: 52 }} />
       </View>
+      <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: 240 }}>
 
       <View style={styles.card}>
         <View style={styles.statRow}>
@@ -185,13 +186,13 @@ export default function StatsScreen({ settings, onSettingsChange, onBack, refres
         <Text style={styles.cardHint}>深绿=达成目标，浅绿=读过</Text>
       </View>
     </ScrollView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: COLORS.paper, paddingTop: 50 },
-  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
-            paddingHorizontal: 22 },
+  root: { flex: 1, backgroundColor: COLORS.paper },
+  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 22, paddingTop: 54, paddingBottom: 10, backgroundColor: COLORS.paper, borderBottomWidth: 0.5, borderBottomColor: COLORS.line, zIndex: 10 },
   back: { fontSize: 16, lineHeight: 22, color: COLORS.accent, width: 52 },
   title: { fontSize: 22, lineHeight: 31, fontWeight: '700', color: COLORS.ink },
   card: { marginHorizontal: 20, marginTop: 20, backgroundColor: '#FFFDF7', borderRadius: 18,

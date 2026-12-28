@@ -135,12 +135,13 @@ export default function AccountScreen({ onBack, onSynced }) {
   const fmtTime = ts => ts ? new Date(ts).toLocaleString('zh-CN', { hour12: false }) : '从未';
 
   return (
-    <ScrollView style={styles.root} contentContainerStyle={{ paddingBottom: 240 }}>
+    <View style={styles.root}>
       <View style={styles.header}>
         <TouchableOpacity onPress={onBack}><Text style={styles.back}>‹ 返回</Text></TouchableOpacity>
         <Text style={styles.title}>账号与同步</Text>
         <View style={{ width: 52 }} />
       </View>
+      <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: 240 }}>
       {!!notice && <Text style={styles.notice}>{notice}</Text>}
 
       <View style={styles.card}>
@@ -275,12 +276,13 @@ export default function AccountScreen({ onBack, onSynced }) {
         </TouchableOpacity>
       )}
     </ScrollView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: COLORS.paper, paddingTop: 50 },
-  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 20 },
+  root: { flex: 1, backgroundColor: COLORS.paper },
+  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 20, paddingTop: 54, paddingBottom: 10, backgroundColor: COLORS.paper, borderBottomWidth: 0.5, borderBottomColor: COLORS.line, zIndex: 10 },
   back: { fontSize: 16, lineHeight: 22, color: COLORS.accent, width: 52 },
   title: { fontSize: 20, lineHeight: 28, fontWeight: '700', color: COLORS.ink },
   notice: { textAlign: 'center', color: COLORS.accent, fontSize: 13, lineHeight: 19, marginTop: 10 },

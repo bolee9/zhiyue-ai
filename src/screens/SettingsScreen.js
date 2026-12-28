@@ -240,8 +240,7 @@ export default function SettingsScreen({ settings, onChange, onBack, onDataResto
 
   return (
     <View style={{ flex: 1 }}>
-    <ScrollView style={styles.root} contentContainerStyle={{ paddingBottom: 240 }}>
-      <View style={styles.header}>
+          <View style={styles.header}>
         {onBack || section ? (
           <TouchableOpacity onPress={handleBack} hitSlop={10}>
             <Text style={styles.back}>‹ {section ? '设置' : '我的'}</Text>
@@ -250,6 +249,8 @@ export default function SettingsScreen({ settings, onChange, onBack, onDataResto
         <Text style={styles.title}>{section ? SECTION_TITLES[section] : '设置'}</Text>
         <View style={{ width: 52 }} />
       </View>
+      <ScrollView style={styles.root} contentContainerStyle={{ paddingBottom: 240 }}>
+
       {!!feedback && (
         <View style={styles.feedback}><Text style={styles.feedbackText}>✓ {feedback}</Text></View>
       )}
@@ -724,9 +725,8 @@ export default function SettingsScreen({ settings, onChange, onBack, onDataResto
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: COLORS.paper, paddingTop: 50 },
-  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
-            paddingHorizontal: 22 },
+  root: { flex: 1, backgroundColor: COLORS.paper },
+  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 22, paddingTop: 54, paddingBottom: 10, backgroundColor: COLORS.paper, borderBottomWidth: 0.5, borderBottomColor: COLORS.line, zIndex: 10 },
   back: { fontSize: 16, lineHeight: 22, color: COLORS.accent, width: 52 },
   title: { fontSize: 22, lineHeight: 31, fontWeight: '700', color: COLORS.ink },
   cardWrap: { marginTop: 26, paddingHorizontal: 20 },

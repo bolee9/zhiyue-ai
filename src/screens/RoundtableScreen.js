@@ -138,12 +138,13 @@ export default function RoundtableScreen({ settings, onBack, onOpenSettings, onP
   const bookIndex = id => Math.max(0, selected.indexOf(id));
 
   return (
-    <ScrollView style={styles.root} contentContainerStyle={{ paddingBottom: 240 }}>
+    <View style={styles.root}>
       <View style={styles.header}>
         <TouchableOpacity onPress={onBack} hitSlop={10}><Text style={styles.back}>‹ 返回</Text></TouchableOpacity>
         <Text style={styles.title}>书架圆桌会</Text>
         <View style={{ width: 52 }} />
       </View>
+      <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: 240 }}>
       <Text style={styles.hint}>勾选 2~4 本书，每本书派代表基于书中观点辩论。</Text>
 
       <View style={styles.card}>
@@ -199,12 +200,13 @@ export default function RoundtableScreen({ settings, onBack, onOpenSettings, onP
         </View>
       ))}
     </ScrollView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: COLORS.paper, paddingTop: 50 },
-  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 20 },
+  root: { flex: 1, backgroundColor: COLORS.paper },
+  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 20, paddingTop: 54, paddingBottom: 10, backgroundColor: COLORS.paper, borderBottomWidth: 0.5, borderBottomColor: COLORS.line, zIndex: 10 },
   back: { fontSize: 16, lineHeight: 22, color: COLORS.accent, width: 52 },
   title: { fontSize: 20, lineHeight: 28, fontWeight: '700', color: COLORS.ink },
   hint: { fontSize: 12, lineHeight: 18, color: COLORS.sub, marginTop: 8, paddingHorizontal: 20 },

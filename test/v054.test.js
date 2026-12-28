@@ -222,4 +222,13 @@ const settingsSrc = fs.readFileSync(path.join(__dirname, '..', 'src/screens/Sett
 ok(settingsSrc.includes('voiceDrafts') && settingsSrc.includes('switchVoicePlatform'), '切类型独立草稿不串数据');
 ok(settingsSrc.includes('textContentType="none"') && settingsSrc.includes('autoComplete="off"'), 'Key输入防保存密码弹窗');
 ok(settingsSrc.includes('validateVoiceUrl') && settingsSrc.includes('zhiyue-sync'), 'URL校验拦截同步地址误填');
+// 阅读数据页
+const statsCore = require('../src/core/stats');
+let stx = statsCore.addSeconds({ days: {} }, 600, Date.now(), 'read');
+stx = statsCore.addSeconds(stx, 300, Date.now(), 'listen');
+ok(statsCore.splitTotals(stx).read === 600 && statsCore.splitTotals(stx).listen === 300, '阅读听书时长分开');
+ok(statsCore.last7Days(stx).length === 7 && statsCore.last7Days(stx)[6].seconds === 900, '近7天数据');
+const statsSrc = fs.readFileSync(path.join(__dirname, '..', 'src/screens/StatsScreen.js'), 'utf8');
+ok(statsSrc.includes('paddingBottom: 240') && statsSrc.includes('本月/今年/累计') &&
+   statsSrc.includes('showCustomGoal') && statsSrc.includes('chartBar'), '数据页遮挡/合并/自定义收起/柱状图');
 console.log('v054 ok -', n, 'assertions');

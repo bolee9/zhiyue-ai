@@ -1,7 +1,7 @@
 import React, { useEffect, useState, useCallback } from 'react';
 import { View, Text, TouchableOpacity, StyleSheet, ScrollView, TextInput, Alert } from 'react-native';
 import { listBooks, loadStats } from '../core/store';
-import { summarize, monthCalendar, formatDuration } from '../core/stats';
+import { summarize, monthCalendar, formatDuration, last7Days, splitTotals } from '../core/stats';
 import { bookStatus } from '../core/library';
 import { COLORS } from '../theme';
 
@@ -16,13 +16,18 @@ export default function StatsScreen({ settings, onSettingsChange, onBack, refres
   const [calMonth, setCalMonth] = useState(now.getMonth());
   const [goalDraft, setGoalDraft] = useState(String(settings.dailyGoalMin || 30));
   const [goalFeedback, setGoalFeedback] = useState('');
+  const [showCustomGoal, setShowCustomGoal] = useState(false);
+  const toastGoal = m => {
+    setGoalFeedback('✓ 每日目标已保存：' + m + ' 分钟');
+    setTimeout(() => setGoalFeedback(''), 2000);
+  };
   const goalDirty = goalDraft.trim() !== String(settings.dailyGoalMin || 30);
   const saveGoal = () => {
     const m = parseInt(goalDraft, 10);
     if (!m || m < 1 || m > 1440) { Alert.alert('目标不正确', '请输入 1~1440 之间的分钟数'); return; }
     onSettingsChange({ ...settings, dailyGoalMin: m });
     setGoalDraft(String(m));
-    setGoalFeedback('✓ 每日目标已保存：' + m + ' 分钟');
+    toastGoal(m); setShowCustomGoal(false);
   };
 
   const refresh = useCallback(async () => {
@@ -37,6 +42,9 @@ export default function StatsScreen({ settings, onSettingsChange, onBack, refres
   const bookmarksCount = books.reduce((n, b) => n + (b.bookmarks || []).length, 0);
   const cells = monthCalendar(stats, calYear, calMonth);
   const goalSec = (settings.dailyGoalMin || 30) * 60;
+  const split = splitTotals(stats);
+  const week7 = last7Days(stats);
+  const week7Max = Math.max(60, ...week7.map(d => d.seconds));
 
   const moveMonth = delta => {
     const d = new Date(calYear, calMonth + delta, 1);
@@ -51,7 +59,7 @@ export default function StatsScreen({ settings, onSettingsChange, onBack, refres
   );
 
   return (
-    <ScrollView style={styles.root} contentContainerStyle={{ paddingBottom: 120 }}>
+    <ScrollView style={styles.root} contentContainerStyle={{ paddingBottom: 240 }}>
       <View style={styles.header}>
         <TouchableOpacity onPress={onBack} hitSlop={10}>
           <Text style={styles.back}>‹ 我的</Text>
@@ -64,21 +72,44 @@ export default function StatsScreen({ settings, onSettingsChange, onBack, refres
         <View style={styles.statRow}>
           <Stat label="今日" value={formatDuration(sum.today)} />
           <Stat label="本周" value={formatDuration(sum.week)} />
-          <Stat label="本月" value={formatDuration(sum.month)} />
+          {sum.month === sum.year && sum.year === sum.total
+            ? <Stat label="本月/今年/累计" value={formatDuration(sum.total)} />
+            : <Stat label="本月" value={formatDuration(sum.month)} />}
         </View>
+        {!(sum.month === sum.year && sum.year === sum.total) && (
+          <View style={[styles.statRow, { marginTop: 22 }]}>
+            <Stat label="今年" value={formatDuration(sum.year)} />
+            <Stat label="累计" value={formatDuration(sum.total)} />
+            <Stat label="阅读天数" value={sum.activeDays + ' 天'} />
+          </View>
+        )}
         <View style={[styles.statRow, { marginTop: 22 }]}>
-          <Stat label="今年" value={formatDuration(sum.year)} />
-          <Stat label="累计" value={formatDuration(sum.total)} />
-          <Stat label="阅读天数" value={sum.activeDays + ' 天'} />
-        </View>
-        <View style={[styles.statRow, { marginTop: 22 }]}>
+          <Stat label="阅读时长" value={formatDuration(split.read)} />
+          <Stat label="听书时长" value={formatDuration(split.listen)} />
           <Stat label="连续阅读" value={sum.streak + ' 天'} />
+        </View>
+        <View style={[styles.statRow, { marginTop: 22 }]}>
           <Stat label="已读完" value={finishedCount + ' 本'} />
           <Stat label="笔记/划线" value={notesCount + ' 条'} />
+          <Stat label="书签" value={bookmarksCount + ' 个'} />
         </View>
-        <Text style={styles.cardHint}>
-          书架共 {books.length} 本 · 书签 {bookmarksCount} 个 · 时长按阅读页与听书前台时间统计
-        </Text>
+        <Text style={styles.cardHint}>书架共 {books.length} 本</Text>
+      </View>
+
+      <View style={styles.card}>
+        <Text style={styles.cardTitle}>近 7 天</Text>
+        <View style={styles.chartRow}>
+          {week7.map(d => (
+            <View key={d.key} style={styles.chartCol}>
+              <Text style={styles.chartVal}>{d.seconds ? Math.round(d.seconds / 60) + '分' : ''}</Text>
+              <View style={styles.chartTrack}>
+                <View style={[styles.chartBar,
+                  { height: Math.max(3, Math.round(72 * d.seconds / week7Max)) }]} />
+              </View>
+              <Text style={styles.chartLabel}>{d.label}</Text>
+            </View>
+          ))}
+        </View>
       </View>
 
       <View style={styles.card}>
@@ -87,21 +118,27 @@ export default function StatsScreen({ settings, onSettingsChange, onBack, refres
           {[15, 30, 45, 60, 90].map(m => (
             <TouchableOpacity key={m}
               onPress={() => { onSettingsChange({ ...settings, dailyGoalMin: m });
-                setGoalDraft(String(m)); setGoalFeedback('✓ 每日目标已保存：' + m + ' 分钟'); }}
+                setGoalDraft(String(m)); toastGoal(m); }}
               style={[styles.goalChip, settings.dailyGoalMin === m && styles.goalChipOn]}>
               <Text style={[styles.goalText, settings.dailyGoalMin === m && styles.goalTextOn]}>{m} 分钟</Text>
             </TouchableOpacity>
           ))}
         </View>
-        <View style={styles.goalInputRow}>
-          <TextInput style={styles.goalInput} value={goalDraft} onChangeText={setGoalDraft}
-            keyboardType="number-pad" placeholder="自定义分钟" placeholderTextColor={COLORS.faint} />
-          <TouchableOpacity style={[styles.goalSaveBtn, !goalDirty && { opacity: 0.55 }]}
-            onPress={saveGoal}>
-            <Text style={styles.goalSaveText}>{goalDirty ? '保存（未保存）' : '保存'}</Text>
+        {!showCustomGoal ? (
+          <TouchableOpacity onPress={() => setShowCustomGoal(true)} hitSlop={6}>
+            <Text style={[styles.cardHint, { color: COLORS.accent, fontWeight: '600' }]}>自定义目标 ›</Text>
           </TouchableOpacity>
-          {goalDirty && <Text style={styles.unsavedMark}>未保存</Text>}
-        </View>
+        ) : (
+          <View style={styles.goalInputRow}>
+            <TextInput style={styles.goalInput} value={goalDraft} onChangeText={setGoalDraft}
+              keyboardType="number-pad" placeholder="自定义分钟" placeholderTextColor={COLORS.faint} />
+            {goalDirty && (
+              <TouchableOpacity style={styles.goalSaveBtn} onPress={saveGoal}>
+                <Text style={styles.goalSaveText}>保存</Text>
+              </TouchableOpacity>
+            )}
+          </View>
+        )}
         {!!goalFeedback && !goalDirty && (
           <Text style={[styles.cardHint, { color: COLORS.accent, fontWeight: '600' }]}>{goalFeedback}</Text>
         )}
@@ -145,7 +182,7 @@ export default function StatsScreen({ settings, onSettingsChange, onBack, refres
             </View>
           ))}
         </View>
-        <Text style={styles.cardHint}>深绿表示达成每日目标，浅绿表示当天读过</Text>
+        <Text style={styles.cardHint}>深绿=达成目标，浅绿=读过</Text>
       </View>
     </ScrollView>
   );
@@ -191,4 +228,10 @@ const styles = StyleSheet.create({
   calDayDim: { color: COLORS.faint },
   calDayTextRead: { fontWeight: '700', color: COLORS.accent },
   calMin: { fontSize: 11, lineHeight: 15, color: COLORS.sub, marginTop: 2 },
+  chartRow: { flexDirection: 'row', marginTop: 18 },
+  chartCol: { flex: 1, alignItems: 'center' },
+  chartVal: { fontSize: 11, lineHeight: 15, color: COLORS.sub, height: 16 },
+  chartTrack: { height: 72, justifyContent: 'flex-end', marginTop: 4 },
+  chartBar: { width: 18, borderRadius: 5, backgroundColor: COLORS.accent },
+  chartLabel: { fontSize: 12, lineHeight: 17, color: COLORS.faint, marginTop: 6 },
 });

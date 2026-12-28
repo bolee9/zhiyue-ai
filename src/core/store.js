@@ -239,8 +239,8 @@ export const loadVocab = () => getJson(VOCAB_KEY, []);
 export const saveVocab = list => setJson(VOCAB_KEY, list);
 export const saveStats = stats => setJson(STATS_KEY, stats);
 
-export async function recordReadingSeconds(seconds) {
-  const stats = addSeconds(await loadStats(), seconds, Date.now());
+export async function recordReadingSeconds(seconds, mode) {
+  const stats = addSeconds(await loadStats(), seconds, Date.now(), mode);
   await saveStats(stats);
   return stats;
 }

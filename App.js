@@ -216,7 +216,7 @@ export default function App() {
     if (!inReader && !playing) { eyeCareStartRef.current = Date.now(); return; }
     const timer = setInterval(() => {
       if (AppState.currentState === 'active') {
-        recordReadingSeconds(10).catch(() => {});
+        recordReadingSeconds(10, playing ? 'listen' : 'read').catch(() => {});
         const s = settingsRef.current;
         if (s.featEyeCare && Date.now() - eyeCareStartRef.current >= (s.eyeCareMin || 30) * 60000) {
           eyeCareStartRef.current = Date.now();

@@ -10,11 +10,36 @@ function dayKey(date) {
     String(d.getDate()).padStart(2, '0');
 }
 
-function addSeconds(stats, seconds, when) {
+function addSeconds(stats, seconds, when, mode) {
   const days = { ...((stats && stats.days) || {}) };
+  const readDays = { ...((stats && stats.readDays) || {}) };
+  const listenDays = { ...((stats && stats.listenDays) || {}) };
   const k = dayKey(when || Date.now());
-  days[k] = (days[k] || 0) + Math.max(0, Math.round(seconds));
-  return { days };
+  const sec = Math.max(0, Math.round(seconds));
+  days[k] = (days[k] || 0) + sec;
+  if (mode === 'listen') listenDays[k] = (listenDays[k] || 0) + sec;
+  else if (mode === 'read') readDays[k] = (readDays[k] || 0) + sec;
+  return { days, readDays, listenDays };
+}
+
+/** 近 7 天（含今天）：[{key,label,seconds,readSeconds,listenSeconds}] */
+function last7Days(stats, now) {
+  const n = now ? new Date(now) : new Date();
+  const out = [];
+  for (let i = 6; i >= 0; i--) {
+    const d = new Date(n.getFullYear(), n.getMonth(), n.getDate() - i);
+    const k = dayKey(d);
+    out.push({ key: k, label: i === 0 ? '今天' : '周' + '日一二三四五六'[d.getDay()],
+      seconds: ((stats && stats.days) || {})[k] || 0,
+      readSeconds: ((stats && stats.readDays) || {})[k] || 0,
+      listenSeconds: ((stats && stats.listenDays) || {})[k] || 0 });
+  }
+  return out;
+}
+
+function splitTotals(stats) {
+  const sum = obj => Object.values(obj || {}).reduce((a, b) => a + b, 0);
+  return { read: sum(stats && stats.readDays), listen: sum(stats && stats.listenDays) };
 }
 
 function secondsOn(stats, date) {
@@ -88,4 +113,4 @@ function formatDuration(seconds) {
   return h + ' 小时' + (m % 60 ? ' ' + (m % 60) + ' 分' : '');
 }
 
-module.exports = { dayKey, addSeconds, secondsOn, sumRange, summarize, monthCalendar, formatDuration };
+module.exports = { dayKey, addSeconds, secondsOn, sumRange, summarize, monthCalendar, formatDuration, last7Days, splitTotals };

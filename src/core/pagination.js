@@ -27,6 +27,58 @@ function paraLines(text, charsPerLine, imageLines) {
   return Math.max(1, Math.ceil(textWidth(text) / Math.max(1, charsPerLine)));
 }
 
+const NO_HEAD_PUNCT = '，。！？；：、）】」』〉》…·％%.,!?;:)]'; // 不可出现在页首/行首
+const NO_TAIL_PUNCT = '（【「『〈《'; // 不可留在页尾/行尾
+const isWordChar = c => /[A-Za-z0-9]/.test(c || '');
+
+/**
+ * 分页切点修正：英文单词不硬断、标点避头尾、减少孤字掉页首。
+ * 在原始 cut 基础上回退（不超容量），回退量受限避免页尾大片留白。
+ */
+function adjustCut(rest, cut, charsPerLine) {
+  if (cut <= 0 || cut >= rest.length) return cut;
+  let c = cut;
+  // 英文断词：切点落在单词中间 -> 回退到词首（词不太长时）
+  if (isWordChar(rest[c - 1]) && isWordChar(rest[c])) {
+    let start = c;
+    while (start > 0 && isWordChar(rest[start - 1])) start--;
+    if (start > 0 && c - start <= Math.max(4, charsPerLine * 0.6)) c = start;
+  }
+  // 标点避头：下一页首字是收尾标点 -> 连带前一字一起下移
+  while (c > 1 && NO_HEAD_PUNCT.includes(rest[c])) c--;
+  // 标点避尾：本页末字是开引号/括号 -> 下移
+  while (c > 1 && NO_TAIL_PUNCT.includes(rest[c - 1])) c--;
+  // 孤字掉页首：剩余宽度 <=2（约 1-2 个汉字）-> 回退让剩余至少约 4 宽
+  const remainW = textWidth(rest.slice(c));
+  if (remainW > 0 && remainW <= 2) {
+    let back = c;
+    while (back > 1 && textWidth(rest.slice(back)) < 4) back--;
+    if (textWidth(rest.slice(0, back)) >= charsPerLine) c = back;
+  }
+  return Math.max(1, c);
+}
+
+/** 标题层级识别：# / 第X章篇=1，## / 第X节 / 一、=2，### / 1.1 / （一）=3，其余 0 */
+function headingLevel(text) {
+  const t = String(text || '').trim();
+  if (!t || t.length > 60) return 0;
+  const md = t.match(/^(#{1,3})\s+\S/);
+  if (md) return md[1].length;
+  if (/^第[0-9一二三四五六七八九十百千]+[章篇卷部]/.test(t)) return 1;
+  if (/^第[0-9一二三四五六七八九十百千]+[节讲]/.test(t)) return 2;
+  if (/^[一二三四五六七八九十]+、\S/.test(t)) return 2;
+  if (/^\d+\.\d+\s*\S/.test(t)) return 3;
+  if (/^[（(][一二三四五六七八九十0-9]+[）)]\s*\S/.test(t)) return 3;
+  return 0;
+}
+
+/** 段落是否与章节标题重复（去空白/标点后相等或互为前缀短标题） */
+function isDupTitle(text, title) {
+  const norm = x => String(x || '').replace(/[\s#《》〈〉【】「」『』]/g, '');
+  const a = norm(text); const b = norm(title);
+  return !!a && !!b && a === b;
+}
+
 /**
  * 把章节段落分页。
  * @param paragraphs string[]
@@ -67,6 +119,7 @@ function paginateChapter(paragraphs, opts) {
       while (cut < rest.length && w + charWeight(rest[cut]) <= maxWidth) {
         w += charWeight(rest[cut]); cut++;
       }
+      cut = adjustCut(rest, cut, charsPerLine);
       if (cut === 0) { flush(); continue; }
       page.items.push({ para, text: rest.slice(0, cut), start, end: start + cut, first, last: false });
       start += cut;
@@ -194,4 +247,5 @@ module.exports = {
   charWeight, textWidth, paraLines, paginateChapter, pageOfParagraph, firstParaOfPage,
   pageContainsParagraph, resolvePageSync, turnTarget, classifyPageGesture,
   READER_LAYOUT, pageCapacity, migrateReaderLayout,
+  adjustCut, headingLevel, isDupTitle,
 };

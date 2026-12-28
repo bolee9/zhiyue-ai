@@ -5,7 +5,7 @@ import {
 } from 'react-native';
 import {
   paginateChapter, firstParaOfPage, resolvePageSync, turnTarget,
-  classifyPageGesture, READER_LAYOUT, pageCapacity,
+  classifyPageGesture, READER_LAYOUT, pageCapacity, headingLevel, isDupTitle,
 } from '../core/pagination';
 import { normalizeHex, contrastRatio } from '../core/colors';
 import { isImagePara, imageParaName } from '../core/parsers';
@@ -688,12 +688,14 @@ export default function ReaderScreen({
 
   // 当前段落不做块状高亮（用户明确不要「选中状态」）；仅朗读中以文字颜色轻量提示，
   // 自动翻页/滚动跟随保留。用户主动划线仍保留金色底纹，与当前段落提示区分。
+  const headingScale = [1, 1.35, 1.2, 1.1];
   const paraTextStyle = index => [styles.para, {
     color: index === listenPara ? theme.accent : theme.text,
-    fontSize: settings.fontSize,
+    fontSize: settings.fontSize * headingScale[headingLevel(ch.paragraphs[index])],
     lineHeight: settings.fontSize * settings.lineHeight,
     fontFamily: fontFamilyOf(settings),
-    fontWeight: settings.fontWeight || '400',
+    fontWeight: headingLevel(ch.paragraphs[index]) ? '700' : (settings.fontWeight || '400'),
+    textAlign: 'justify',
     marginBottom: settings.paraSpacing ?? READER_LAYOUT.defaultParaSpacing,
     backgroundColor: readMode === 'scroll' && highlightedParas.has(index) ? 'rgba(196,154,76,0.35)' : 'transparent',
   }];
@@ -730,13 +732,17 @@ export default function ReaderScreen({
   };
 
   // 字形片段行：逐簇渲染并记录真实帧（选区命中/高亮的唯一几何来源）
-  const segStyle = index => ({
-    color: index === listenPara ? theme.accent : theme.text,
-    fontSize: settings.fontSize,
-    lineHeight: settings.fontSize * settings.lineHeight,
-    fontFamily: fontFamilyOf(settings),
-    fontWeight: settings.fontWeight || '400',
-  });
+  const segStyle = index => {
+    const hl = headingLevel(ch.paragraphs[index]);
+    return {
+      color: index === listenPara ? theme.accent : theme.text,
+      fontSize: settings.fontSize * [1, 1.35, 1.2, 1.1][hl],
+      lineHeight: settings.fontSize * settings.lineHeight * (hl ? 1.25 : 1),
+      fontFamily: fontFamilyOf(settings),
+      fontWeight: hl ? '700' : (settings.fontWeight || '400'),
+      textAlign: 'justify',
+    };
+  };
   const renderSegments = (rowKey, para, text, baseOffset) => (
     <View key={rowKey} style={styles.segRow}>
       {segmentText(text).map(seg => (
@@ -766,7 +772,8 @@ export default function ReaderScreen({
               <Text style={[styles.chapterTitle, { color: theme.text, marginBottom: 16 }]}
                 numberOfLines={2}>{ch.title}</Text>
             )}
-            {pageItems.map((it, i) => isImagePara(it.text) ? (
+            {pageItems.map((it, i) => (it.para === 0 && it.first && isDupTitle(it.text, ch.title)) ? null
+              : isImagePara(it.text) ? (
               <TouchableOpacity key={page + '-' + i + '-img'}
                 onPress={() => setZoomImage(imageParaName(it.text))}
                 style={{ marginBottom: settings.paraSpacing ?? READER_LAYOUT.defaultParaSpacing }}>
@@ -777,7 +784,8 @@ export default function ReaderScreen({
             ) : (
               <View key={page + '-' + i + '-' + it.para + '-' + it.start}
                 onLayout={e => registerRowFrame('p' + page + ':' + i, e.nativeEvent.layout)}
-                style={{ marginBottom: it.last
+                style={{ marginTop: it.first && headingLevel(it.text) ? 18 : 0,
+                  marginBottom: it.last
                   ? (settings.paraSpacing ?? READER_LAYOUT.defaultParaSpacing) : 0 }}>
                 {renderSegments('p' + page + ':' + i, it.para, it.text, it.start)}
               </View>
@@ -860,7 +868,8 @@ export default function ReaderScreen({
               </TouchableOpacity>
             </View>
           }
-          renderItem={({ item, index }) => isImagePara(item) ? (
+          renderItem={({ item, index }) => (index === 0 && isDupTitle(item, ch.title)) ? null
+            : isImagePara(item) ? (
             <TouchableOpacity onPress={() => setZoomImage(imageParaName(item))}
               style={{ marginBottom: settings.paraSpacing ?? READER_LAYOUT.defaultParaSpacing }}>
               <Image source={{ uri: imageUri(imageParaName(item)) }}
@@ -868,7 +877,8 @@ export default function ReaderScreen({
             </TouchableOpacity>
           ) : (
             <View onLayout={e => registerRowFrame('s' + index, e.nativeEvent.layout)}
-              style={{ marginBottom: settings.paraSpacing ?? READER_LAYOUT.defaultParaSpacing,
+              style={{ marginTop: headingLevel(item) ? 18 : 0,
+              marginBottom: settings.paraSpacing ?? READER_LAYOUT.defaultParaSpacing,
               backgroundColor: highlightedParas.has(index) ? 'rgba(196,154,76,0.18)' : 'transparent' }}>
               {renderSegments('s' + index, index, item, 0)}
             </View>
@@ -952,9 +962,10 @@ export default function ReaderScreen({
             );
           })()}
 
-      {/* AI 悬浮入口：右下角小圆钮，不遮挡正文翻页/选区，选区菜单打开时隐藏 */}
-      {!selMenu && !selection && (
-        <TouchableOpacity style={styles.aiFab} activeOpacity={0.85}
+      {/* AI 入口：默认不常驻，呼出工具栏时显示；设置开启常驻则半透明贴边 */}
+      {!selMenu && !selection && (showBars || settings.aiFabAlways) && (
+        <TouchableOpacity style={[styles.aiFab,
+          !showBars && { opacity: 0.45, right: 6 }]} activeOpacity={0.85}
           onPress={() => onOpenAi && onOpenAi()}>
           <Text style={styles.aiFabText}>AI</Text>
         </TouchableOpacity>
@@ -1313,12 +1324,25 @@ export default function ReaderScreen({
         <View style={styles.settingRow}>
           <Text style={[styles.settingLabel, { color: theme.text }]}>页面边距</Text>
           <View style={styles.chips}>
-            {[{ v: 18, l: '窄' }, { v: 22, l: '标准' }, { v: 30, l: '宽' }].map(o => (
+            {[{ v: 18, l: '窄18' }, { v: 20, l: '20' }, { v: 22, l: '标准22' }, { v: 24, l: '24' }, { v: 30, l: '宽30' }].map(o => (
               <TouchableOpacity key={o.l}
                 onPress={() => onSettingsChange({ ...settings, marginH: o.v })}
                 style={[styles.chip, { borderColor: theme.line },
                   settings.marginH === o.v && { backgroundColor: theme.accent, borderColor: theme.accent }]}>
                 <Text style={{ color: settings.marginH === o.v ? '#fff' : theme.text, fontSize: 14 }}>{o.l}</Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+        </View>
+        <View style={styles.settingRow}>
+          <Text style={[styles.settingLabel, { color: theme.text }]}>AI 按钮常驻</Text>
+          <View style={styles.chips}>
+            {[{ v: false, l: '随工具栏' }, { v: true, l: '半透明贴边' }].map(o => (
+              <TouchableOpacity key={o.l}
+                onPress={() => onSettingsChange({ ...settings, aiFabAlways: o.v })}
+                style={[styles.chip, { borderColor: theme.line },
+                  !!settings.aiFabAlways === o.v && { backgroundColor: theme.accent, borderColor: theme.accent }]}>
+                <Text style={{ color: !!settings.aiFabAlways === o.v ? '#fff' : theme.text, fontSize: 14 }}>{o.l}</Text>
               </TouchableOpacity>
             ))}
           </View>

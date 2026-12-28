@@ -99,4 +99,24 @@ ok(srcScreen.includes('ListHeaderComponent') && srcScreen.includes('autoOpen'), 
 ok(srcScreen.includes("k !== 'kind'"), '未保存仅实际修改显示');
 ok(srcScreen.includes('我的网页导入') && srcScreen.includes('高级选项（授权 Header）'), '占位按类型动态/Header 折叠');
 ok(srcScreen.includes('⋯') && srcScreen.includes("text: '上移'"), '上移下移复制删除收菜单');
+// 阅读正文优化
+const { adjustCut, headingLevel, isDupTitle, paginateChapter } = require('../src/core/pagination');
+ok(headingLevel('第一章 开始') === 1 && headingLevel('第二节 方法') === 2 &&
+   headingLevel('一、背景') === 2 && headingLevel('1.1 细节') === 3 &&
+   headingLevel('这是普通正文段落，比较长的一句话。') === 0, '标题层级识别');
+ok(isDupTitle('第一章 开始', '第一章 开始') && !isDupTitle('正文', '第一章'), '标题重复判定');
+const en = 'hello world this is internationalization test';
+const cutEn = adjustCut(en, 30, 18);
+ok(!/[A-Za-z]/.test(en[cutEn - 1]) || !/[A-Za-z]/.test(en[cutEn]), '英文不硬断词');
+const punct = '一二三四五六七八九十。后续内容继续';
+const cutP = adjustCut(punct, 10, 18);
+ok(punct[cutP] !== '。', '标点不落页首');
+const widow = '一二三四五六七八九十甲乙丙丁戊己庚辛壬癸子';
+const pagesW = paginateChapter([widow], { charsPerLine: 10, linesPerPage: 2, firstPageLines: 2 });
+const lastFrag = pagesW[pagesW.length - 1].items.map(i => i.text).join('');
+ok(pagesW.length === 1 || lastFrag.length >= 3, '减少孤字掉页首: ' + lastFrag);
+const reader = fs.readFileSync(path.join(__dirname, '..', 'src/screens/ReaderScreen.js'), 'utf8');
+ok(reader.includes('showBars || settings.aiFabAlways'), 'AI 按钮默认随工具栏');
+ok(reader.includes("textAlign: 'justify'"), '中文两端对齐');
+ok(reader.includes('isDupTitle(it.text, ch.title)'), '分页标题去重');
 console.log('v054 ok -', n, 'assertions');

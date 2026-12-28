@@ -1,8 +1,12 @@
 import { speakParagraph, pauseCloud, resumeCloud, initAudioMode, prefetchParagraph } from './tts';
-import { playbackFingerprint, isSystemVoice } from './ttsConfig';
+import { playbackFingerprint, isSystemVoice, resolveActiveConfig } from './ttsConfig';
 import { saveListenProgress } from './store';
 import { resolveListenStart } from './listen';
 import { splitLongParagraph } from './textChunks';
+import { planChunk } from './smartSpeech';
+
+/** 预取深度：提前合成下 5 个片段（跨段跨章），段间/章间不再等合成 */
+export const PREFETCH_DEPTH = 5;
 
 export { splitLongParagraph };
 
@@ -14,12 +18,14 @@ export { splitLongParagraph };
  */
 
 export class Player {
-  constructor({ book, content, settings, onPosition, onState, startPosition }) {
+  constructor({ book, content, settings, onPosition, onState, onFallback, startPosition }) {
     this.book = book;
     this.content = content;
     this.settings = settings;
     this.onPosition = onPosition || (() => {});
     this.onState = onState || (() => {});
+    this.onFallback = onFallback || null; // 云端超时降级系统语音时回调（可选）
+    this._prevChunkText = ''; // 上一片段文本（对话性别线索/对白延续判断）
     const start = startPosition ||
       resolveListenStart(book, !!(settings && settings.syncReadListenProgress));
     this.chapter = start.chapter;
@@ -37,6 +43,17 @@ export class Player {
     if (this.pauseTimer) { clearTimeout(this.pauseTimer); this.pauseTimer = null; }
   }
 
+  /** 停顿后推进（标题/段间）：暂停时保留待推进动作，恢复时执行，不卡队 */
+  scheduleAdvance(fn, ms) {
+    this.clearPauseTimer();
+    this._pendingAdvance = fn;
+    this.pauseTimer = setTimeout(() => {
+      this.pauseTimer = null;
+      this._pendingAdvance = null;
+      if (this.playing) fn();
+    }, ms);
+  }
+
   position() { return { chapter: this.chapter, paragraph: this.paragraph }; }
 
   /**
@@ -45,7 +62,9 @@ export class Player {
    * 避免「切换声音不生效」（旧实现只更新 settings 引用，当前段与暂停音频仍是旧音色）。
    */
   async updateSettings(next) {
-    const changed = playbackFingerprint(this.settings) !== playbackFingerprint(next);
+    const changed = playbackFingerprint(this.settings) !== playbackFingerprint(next) ||
+      !!this.settings.ttsDialogueVoice !== !!next.ttsDialogueVoice ||
+      !!this.settings.ttsAdaptiveSpeed !== !!next.ttsAdaptiveSpeed;
     this.settings = next;
     if (!changed) return;
     if (this.playing) {
@@ -103,51 +122,84 @@ export class Player {
     this.speakChunk(chunks[0]);
   }
 
-  /** 预取下两段音频（本段剩余片段 + 后续段落），消除段间合成等待停顿 */
-  prefetchAhead() {
-    const upcoming = [...this.chunkQueue];
-    const ch = this.content.chapters[this.chapter];
-    if (ch) {
-      for (let p = this.paragraph + 1; p < ch.paragraphs.length && upcoming.length < 4; p++) {
+  /** 一片段的智能计划（对话音色/自适应语速/标题风格，开关默认关） */
+  planFor(text, prevText, isTitle = false) {
+    const config = resolveActiveConfig(this.settings);
+    return planChunk(text, {
+      baseSpeed: this.settings.ttsSpeed,
+      currentVoice: config ? config.voice : null,
+      dialogueVoice: !!this.settings.ttsDialogueVoice,
+      adaptiveSpeed: !!this.settings.ttsAdaptiveSpeed,
+      prevText,
+      isTitle,
+    });
+  }
+
+  /**
+   * 预取下 PREFETCH_DEPTH 个片段：本段剩余片段 -> 后续段落 -> 下一章（含标题），
+   * 跨段跨章不断链。计划（音色/语速）与正式播放一致，预取的正是要播的那一份；
+   * 合成去重与限并发在 tts 层，预取不会与当前段重复合成或抢带宽。
+   */
+  prefetchAhead(currentText) {
+    const upcoming = this.chunkQueue.map(t => ({ text: t, isTitle: false }));
+    const collectChapter = (ch, fromPara) => {
+      for (let p = fromPara; p < ch.paragraphs.length && upcoming.length < PREFETCH_DEPTH; p++) {
         const t = ch.paragraphs[p];
         if (typeof t === 'string' && t.startsWith('\u0001IMG:')) continue;
-        upcoming.push(...splitLongParagraph(t));
-      }
-      // 章末预取下一章开头
-      if (upcoming.length < 2) {
-        const next = this.content.chapters[this.chapter + 1];
-        if (next) {
-          for (const t of next.paragraphs) {
-            if (typeof t === 'string' && t.startsWith('\u0001IMG:')) continue;
-            upcoming.push(...splitLongParagraph(t));
-            break;
-          }
+        for (const c of splitLongParagraph(t)) {
+          if (c.trim()) upcoming.push({ text: c, isTitle: false });
+          if (upcoming.length >= PREFETCH_DEPTH) break;
         }
       }
+    };
+    const ch = this.content.chapters[this.chapter];
+    if (ch) collectChapter(ch, this.paragraph + 1);
+    for (let ci = this.chapter + 1;
+         ci < this.content.chapters.length && upcoming.length < PREFETCH_DEPTH; ci++) {
+      const next = this.content.chapters[ci];
+      if (!this.settings.ttsSkipTitle && next.title && next.title !== '正文') {
+        upcoming.push({ text: next.title, isTitle: true });
+      }
+      collectChapter(next, 0);
     }
-    upcoming.slice(0, 3).forEach(t => prefetchParagraph(t, this.settings));
+    let prev = currentText || this._prevChunkText;
+    for (const item of upcoming.slice(0, PREFETCH_DEPTH)) {
+      const plan = this.planFor(item.text, prev, item.isTitle);
+      prev = item.text;
+      prefetchParagraph(item.text, this.settings, plan);
+    }
   }
 
   speakChunk(text, isTitle = false) {
-    this.prefetchAhead();
+    const plan = this.planFor(text, this._prevChunkText, isTitle);
+    this._prevChunkText = text;
+    // 先启动当前段合成/播放，再预取后续：首声优先，不被预取抢带宽
     this.stopCurrent = speakParagraph(text, this.settings, {
+      voiceId: plan.voiceId,
+      speed: plan.speed,
+      onFallback: e => { if (this.onFallback) this.onFallback(e); },
       onDone: () => {
         if (!this.playing) return;
+        if (isTitle) {
+          // 标题播报风格：播后停顿再进正文（语速自适应开时 600ms）
+          const go = () => {
+            if (this.chunkQueue.length) this.speakChunk(this.chunkQueue.shift());
+            else this.speakCurrent();
+          };
+          if (plan.pauseAfterMs > 0) this.scheduleAdvance(go, plan.pauseAfterMs);
+          else go();
+          return;
+        }
         if (this.chunkQueue.length) { this.speakChunk(this.chunkQueue.shift()); return; }
-        if (isTitle) { this.speakCurrent(); return; }
         // 段落间停顿（可调，默认 0）
         const pauseMs = Number(this.settings.ttsParaPauseMs) || 0;
         const advance = () => { this.paragraph++; this.speakCurrent(); };
-        if (pauseMs > 0) {
-          this.clearPauseTimer();
-          this.pauseTimer = setTimeout(() => {
-            this.pauseTimer = null;
-            if (this.playing) advance();
-          }, pauseMs);
-        } else advance();
+        if (pauseMs > 0) this.scheduleAdvance(advance, pauseMs);
+        else advance();
       },
       onError: e => { this.playing = false; this.onState('error', e); },
     });
+    this.prefetchAhead(text);
   }
 
   async pause() {
@@ -163,7 +215,11 @@ export class Player {
   async resume() {
     this.playing = true;
     this.onState('playing');
-    if (!isSystemVoice(this.settings) && this.pausedOnce) await resumeCloud();
+    if (this._pendingAdvance) {
+      const fn = this._pendingAdvance;
+      this._pendingAdvance = null;
+      fn();
+    } else if (!isSystemVoice(this.settings) && this.pausedOnce) await resumeCloud();
     else this.speakCurrent();
   }
 
@@ -172,7 +228,9 @@ export class Player {
 
   async jump(chapter, paragraph) {
     this.clearPauseTimer();
+    this._pendingAdvance = null;
     if (paragraph === 0) this.titleSpokenChapter = -1;
+    this._prevChunkText = '';
     this.pausedOnce = false;
     if (this.stopCurrent) await this.stopCurrent();
     this.chapter = chapter; this.paragraph = paragraph;
@@ -183,6 +241,7 @@ export class Player {
 
   async stop() {
     this.clearPauseTimer();
+    this._pendingAdvance = null;
     this.playing = false;
     if (this.stopCurrent) await this.stopCurrent();
     this.persist();

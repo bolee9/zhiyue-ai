@@ -241,10 +241,18 @@ export default function SettingsScreen({ settings, onChange, onBack, onDataResto
             onChange={v => set({ miniPlayerAlwaysShow: v === 'on' })}
             options={[{ value: 'off', label: '点×真关闭' }, { value: 'on', label: '常驻显示' }]} />
         </Row>
-        <Row label="段落间停顿" last>
+        <Row label="段落间停顿">
           <Chips value={migrated.ttsParaPauseMs || 0} onChange={v => set({ ttsParaPauseMs: v })}
             options={[{ value: 0, label: '无' }, { value: 300, label: '0.3秒' },
               { value: 600, label: '0.6秒' }, { value: 1000, label: '1秒' }]} />
+        </Row>
+        <Row label="对话自动切换音色">
+          <Toggle value={!!migrated.ttsDialogueVoice}
+            onChange={v => set({ ttsDialogueVoice: v })} />
+        </Row>
+        <Row label="语速自适应" last>
+          <Toggle value={!!migrated.ttsAdaptiveSpeed}
+            onChange={v => set({ ttsAdaptiveSpeed: v })} />
         </Row>
         <View style={styles.configList}>
           <TouchableOpacity style={[styles.configItem, !activeConfig && styles.configItemOn]}

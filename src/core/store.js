@@ -266,6 +266,11 @@ export const DEFAULT_SETTINGS = {
   featVoiceCompanion: false, featQuoteCard: false, featTranslation: false,
   featDailyReminder: false, reminderHour: 21, reminderMinute: 0,
   featIntel: false, featSourceAuto: false,
+  // v0.5 脑洞版可选模块（默认关，用户在脑洞版页内逐个开启；AI 按次手动触发）
+  featBrainChat: false, featBrainScene: false, featBrainGraph: false,
+  featBrainRewrite: false, featBrainDebate: false, featBrainReport: false,
+  // 智能语音开关默认值（默认关，播放器侧接入时读取）
+  ttsDialogueVoice: false, ttsAdaptiveSpeed: false,
   aiBaseUrl: '', aiApiKey: '', aiModel: '',
   readMode: 'page', // page 滑动翻页 | scroll 上下滚动
   sourcesEnabled: {}, // 无内置书源：全部由用户在书源中心手动添加

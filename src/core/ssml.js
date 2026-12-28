@@ -1,7 +1,13 @@
 'use strict';
 /**
- * Azure SSML 自然度生成（纯逻辑单测；tts-proxy/worker.js 内嵌同一逻辑部署）。
- * 标点差异化停顿、对话引号语气区分、express-as 风格（按音色可用性）、prosody。
+ * Azure SSML 自然度生成（纯逻辑单测；tts-proxy/worker.js 内嵌同一逻辑部署，
+ * 改动请两处同步，test/v050tts.test.js 有同步校验）。
+ * - 标点差异化停顿；长句无标点时在虚词后加呼吸停顿
+ * - 语气区分：对话升调稍快、疑问再升、感叹提速（旁白疑问/感叹亦区分）
+ * - 关键词重音：prosody 升调放慢（不用 <emphasis> 标签，避免个别中文音色
+ *   不支持该元素时整段 SSML 被 Azure 拒绝；prosody 全音色支持）
+ * - 章节标题：慢速 + 前后停顿（buildSsml isTitle / worker body.title）
+ * - express-as 风格（按音色可用性下发）
  */
 const VOICE_STYLES = {
   'zh-CN-XiaoxiaoNeural': ['narration-relaxed', 'cheerful', 'gentle', 'lyrical'],
@@ -17,53 +23,116 @@ const STYLE_OPTIONS = [
   { key: 'cheerful', label: '愉快' },
   { key: 'lyrical', label: '抒情' },
 ];
+/** 重音关键词（叙事转折/强调词，命中时升调放慢读出） */
+const EMPHASIS_KEYWORDS = [
+  '突然', '竟然', '终于', '必须', '千万', '绝对', '从未', '永远', '立刻',
+  '马上', '居然', '偏偏', '万万', '无论如何', '意想不到', '出乎意料',
+];
 
 function escXml(s) {
   return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;')
     .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
-/** 一段纯文本 -> 带标点停顿的 SSML 片段 */
+/** 一段纯文本 -> 带标点停顿/呼吸停顿/关键词重音的 SSML 片段 */
 function punctuatedSsml(text) {
-  let out = '';
   const s = String(text || '');
-  for (let i = 0; i < s.length; i++) {
-    const c = s[i];
-    out += escXml(c);
-    const next = s[i + 1];
-    if (next && '”’」』）)'.includes(next)) continue; // 停顿加在引号后
-    if ('。！？!?'.includes(c)) out += '<break time="420ms"/>';
-    else if ('；;'.includes(c)) out += '<break time="300ms"/>';
-    else if ('，,、'.includes(c)) out += '<break time="160ms"/>';
-    else if (c === '：' || c === ':') out += '<break time="220ms"/>';
-    else if (c === '…' && s[i - 1] !== '…') out += '<break time="380ms"/>';
-    else if (c === '—' && s[i - 1] !== '—') out += '<break time="240ms"/>';
-  }
-  return out;
-}
-
-/** 对话引号内语气区分：引号内略升调+稍快，旁白正常 */
-function dialogueSsml(text) {
-  const parts = String(text || '').split(/(“[^”]*”|「[^」]*」|『[^』]*』)/g).filter(Boolean);
-  return parts.map(part => {
-    if (/^[“「『]/.test(part)) {
-      return '<prosody pitch="+4%" rate="+2%">' + punctuatedSsml(part) + '</prosody>';
+  // 先切出重音关键词，逐段处理标点，避免标签内被插入 break
+  const kwRe = new RegExp('(' + EMPHASIS_KEYWORDS.join('|') + ')', 'g');
+  return s.split(kwRe).filter(Boolean).map(part => {
+    if (EMPHASIS_KEYWORDS.includes(part)) {
+      return '<prosody pitch="+6%" rate="-4%">' + escXml(part) + '</prosody>';
     }
-    return punctuatedSsml(part);
+    let out = '';
+    let sinceBreak = 0;
+    for (let i = 0; i < part.length; i++) {
+      const c = part[i];
+      out += escXml(c);
+      sinceBreak++;
+      const next = part[i + 1];
+      if (next && '”’」』）)'.includes(next)) continue; // 停顿加在引号后
+      if ('”’」』'.includes(c) && '。！？!?'.includes(part[i - 1] || '')) {
+        out += '<break time="420ms"/>'; sinceBreak = 0;
+      }
+      else if ('。！？!?'.includes(c)) { out += '<break time="420ms"/>'; sinceBreak = 0; }
+      else if ('；;'.includes(c)) { out += '<break time="300ms"/>'; sinceBreak = 0; }
+      else if ('，,、'.includes(c)) { out += '<break time="160ms"/>'; sinceBreak = 0; }
+      else if (c === '：' || c === ':') { out += '<break time="220ms"/>'; sinceBreak = 0; }
+      else if (c === '…' && part[i - 1] !== '…') { out += '<break time="380ms"/>'; sinceBreak = 0; }
+      else if (c === '—' && part[i - 1] !== '—') { out += '<break time="240ms"/>'; sinceBreak = 0; }
+      // 长句呼吸停顿：连续 48 字无停顿时，在虚词后轻停一口气
+      else if (sinceBreak >= 48 && '的了是在和与而但却就都也还把被让给对从到'.includes(c) &&
+               next && !'，。！？；：、”’」』'.includes(next)) {
+        out += '<break time="180ms"/>';
+        sinceBreak = 0;
+      }
+    }
+    return out;
   }).join('');
 }
 
-function buildSsml({ text, voice, speed, style }) {
+/** 句末语气 -> prosody 参数（对话/旁白 × 陈述/疑问/感叹） */
+function moodProsody(isDialogue, sentence) {
+  const tail = String(sentence).replace(/[”’」』）)\s]+$/, '');
+  const last = tail[tail.length - 1];
+  if (last === '？' || last === '?') {
+    return isDialogue ? 'pitch="+9%" rate="+1%"' : 'pitch="+5%" rate="+0%"';
+  }
+  if (last === '！' || last === '!') {
+    return isDialogue ? 'pitch="+7%" rate="+5%"' : 'pitch="+4%" rate="+3%"';
+  }
+  return isDialogue ? 'pitch="+4%" rate="+2%"' : null; // 旁白陈述不包裹
+}
+
+/** 按句末标点拆句（连续标点/闭引号归前句，拼接不丢字） */
+function splitSentences(text) {
+  const t = String(text || '');
+  const out = [];
+  let start = 0;
+  for (let i = 0; i < t.length; i++) {
+    if (!'。！？!?'.includes(t[i])) continue;
+    let j = i + 1;
+    while (j < t.length && '。！？!?…”’」』）)'.includes(t[j])) j++;
+    out.push(t.slice(start, j));
+    start = j;
+    i = j - 1;
+  }
+  if (start < t.length) out.push(t.slice(start));
+  return out.length ? out : [t];
+}
+
+/** 一段文本按句拆分并按语气包裹 prosody（单层包裹，不嵌套） */
+function moodSsml(text, isDialogue) {
+  const sentences = splitSentences(text);
+  return sentences.map(sen => {
+    const prosody = moodProsody(isDialogue, sen);
+    const inner = punctuatedSsml(sen);
+    return prosody ? `<prosody ${prosody}>${inner}</prosody>` : inner;
+  }).join('');
+}
+
+/** 对话引号内语气区分：引号内升调稍快，旁白按句末语气微调 */
+function dialogueSsml(text) {
+  const parts = String(text || '').split(/(“[^”]*”|「[^」]*」|『[^』]*』)/g).filter(Boolean);
+  return parts.map(part => moodSsml(part, /^[“「『]/.test(part))).join('');
+}
+
+function buildSsml({ text, voice, speed, style, isTitle }) {
   const v = VOICE_STYLES[voice] ? voice : 'zh-CN-XiaoxiaoNeural';
-  const rate = Math.round(((Number(speed) || 1) - 1) * 100);
+  let rate = Math.round(((Number(speed) || 1) - 1) * 100);
+  if (isTitle) rate -= 12; // 标题慢速播报
   const rateStr = (rate >= 0 ? '+' : '') + rate + '%';
   const useStyle = style && VOICE_STYLES[v].includes(style) ? style : '';
-  const inner = dialogueSsml(text);
+  let inner = dialogueSsml(text);
+  if (isTitle) inner = '<break time="300ms"/>' + inner + '<break time="600ms"/>';
   const styled = useStyle
     ? `<mstts:express-as style="${useStyle}">${inner}</mstts:express-as>` : inner;
   return '<speak version="1.0" xmlns="http://www.w3.org/2001/10/synthesis" ' +
     'xmlns:mstts="https://www.w3.org/2001/mstts" xml:lang="zh-CN">' +
-    `<voice name="${v}"><prosody rate="${rateStr}" pitch="+0%">${styled}</prosody></voice></speak>`;
+    `<voice name="${v}"><prosody rate="${rateStr}" pitch="${isTitle ? '-2%' : '+0%'}">${styled}</prosody></voice></speak>`;
 }
 
-module.exports = { VOICE_STYLES, STYLE_OPTIONS, escXml, punctuatedSsml, dialogueSsml, buildSsml };
+module.exports = {
+  VOICE_STYLES, STYLE_OPTIONS, EMPHASIS_KEYWORDS, escXml,
+  punctuatedSsml, moodSsml, dialogueSsml, buildSsml,
+};

@@ -6,6 +6,7 @@ import {
 } from './ttsConfig';
 import { chapterChunks } from './textChunks';
 import { normalizeSpeechText } from './speechText';
+import { planChunk } from './smartSpeech';
 
 /**
  * TTS 多平台：
@@ -28,34 +29,128 @@ export async function initAudioMode() {
   });
 }
 
-/** 按指定配置合成一段语音并缓存到本地，返回文件 uri */
-export async function synthesizeWithConfig(text, config, speed) {
-  if (!config) throw new Error('未选择语音配置，请在设置「语音配置」中添加并保存');
+/** 云端合成超时：超时降级系统语音读该段，不卡队列（见 speakParagraph） */
+export const TTS_TIMEOUT_MS = 12000;
+const PREFETCH_CONCURRENCY = 2; // 预取限并发，避免与当前段抢带宽拖慢首声
+
+/**
+ * 在途合成去重：同一缓存键（配置+音色+语速+文本）只发一次请求，
+ * 预取与正式播放共享同一 Promise——旧实现两者各合成一遍，是迟钝主因之一。
+ */
+const inflightSynth = new Map();
+
+/** arrayBuffer -> base64（分块 fromCharCode，比 blob+FileReader 快且少一次拷贝） */
+function arrayBufferToBase64(buf) {
+  const bytes = new Uint8Array(buf);
+  let binary = '';
+  const STEP = 0x8000;
+  for (let i = 0; i < bytes.length; i += STEP) {
+    binary += String.fromCharCode.apply(null, bytes.subarray(i, i + STEP));
+  }
+  return btoa(binary);
+}
+
+async function doSynthesize(text, config, speed, timeoutMs) {
   const uri = FileSystem.cacheDirectory + ttsCacheKey(config, text, speed);
   const cached = await FileSystem.getInfoAsync(uri);
-  if (cached.exists && cached.size > 0) return uri;
+  if (cached.exists && cached.size > 0) return uri; // 缓存命中即播
   const req = buildTtsRequest(config, text, speed);
-  let res;
+  let controller = null;
+  let timedOut = false;
+  let timer = null;
+  if (typeof AbortController !== 'undefined') {
+    controller = new AbortController();
+    timer = setTimeout(() => { timedOut = true; controller.abort(); }, timeoutMs);
+  }
   try {
-    res = await fetch(req.url, { method: 'POST', headers: req.headers, body: req.body });
+    let res;
+    try {
+      res = await fetch(req.url, {
+        method: 'POST', headers: req.headers, body: req.body,
+        ...(controller ? { signal: controller.signal } : {}),
+      });
+    } catch (e) {
+      if (timedOut) {
+        const err = new Error('语音合成超时（' + Math.round(timeoutMs / 1000) + '秒）');
+        err.code = 'TTS_TIMEOUT';
+        throw err;
+      }
+      throw new Error('无法连接语音服务（' + req.url + '）：' + e.message);
+    }
+    if (!res.ok) {
+      let detail = '';
+      try { detail = (await res.text()).slice(0, 160); } catch (e) {}
+      throw new Error('语音服务返回错误 ' + res.status + (detail ? '：' + detail : ''));
+    }
+    let base64;
+    if (typeof res.arrayBuffer === 'function') {
+      const buf = await res.arrayBuffer();
+      if (!buf || buf.byteLength === 0) throw new Error('语音服务返回了空音频');
+      base64 = arrayBufferToBase64(buf);
+    } else { // 极少数环境无 arrayBuffer 时的兜底
+      const blob = await res.blob();
+      if (!blob || blob.size === 0) throw new Error('语音服务返回了空音频');
+      base64 = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result).split(',')[1]);
+        reader.onerror = reject;
+        reader.readAsDataURL(blob);
+      });
+    }
+    await FileSystem.writeAsStringAsync(uri, base64, { encoding: FileSystem.EncodingType.Base64 });
+    return uri;
   } catch (e) {
-    throw new Error('无法连接语音服务（' + req.url + '）：' + e.message);
+    if (timedOut && e.code !== 'TTS_TIMEOUT') {
+      const err = new Error('语音合成超时（' + Math.round(timeoutMs / 1000) + '秒）');
+      err.code = 'TTS_TIMEOUT';
+      throw err;
+    }
+    throw e;
+  } finally {
+    if (timer) clearTimeout(timer);
   }
-  if (!res.ok) {
-    let detail = '';
-    try { detail = (await res.text()).slice(0, 160); } catch (e) {}
-    throw new Error('语音服务返回错误 ' + res.status + (detail ? '：' + detail : ''));
+}
+
+/** 按指定配置合成一段语音并缓存到本地，返回文件 uri（同键在途请求共享） */
+export function synthesizeWithConfig(text, config, speed, opts) {
+  if (!config) {
+    return Promise.reject(new Error('未选择语音配置，请在设置「语音配置」中添加并保存'));
   }
-  const blob = await res.blob();
-  if (!blob || blob.size === 0) throw new Error('语音服务返回了空音频');
-  const reader = new FileReader();
-  const base64 = await new Promise((resolve, reject) => {
-    reader.onload = () => resolve(String(reader.result).split(',')[1]);
-    reader.onerror = reject;
-    reader.readAsDataURL(blob);
+  const key = ttsCacheKey(config, text, speed);
+  const pending = inflightSynth.get(key);
+  if (pending) return pending;
+  const timeoutMs = (opts && opts.timeoutMs) || TTS_TIMEOUT_MS;
+  const promise = doSynthesize(text, config, speed, timeoutMs)
+    .finally(() => { if (inflightSynth.get(key) === promise) inflightSynth.delete(key); });
+  inflightSynth.set(key, promise);
+  return promise;
+}
+
+/** 按智能计划（对话音色/自适应语速）派生生效 settings；无覆盖时原样返回 */
+function effectiveSettings(settings, opts) {
+  const o = opts || {};
+  if (!o.voiceId && !o.speed) return settings;
+  const config = resolveActiveConfig(settings);
+  return {
+    ...settings,
+    ...(o.speed ? { ttsSpeed: o.speed } : {}),
+    ...(o.voiceId && config ? {
+      ttsConfigs: (settings.ttsConfigs || []).map(c =>
+        c.id === config.id ? { ...c, voice: o.voiceId } : c),
+    } : {}),
+  };
+}
+
+/** 一片段的智能计划（与 player 同一 planChunk，保证缓存键一致） */
+function planForChunk(text, settings, prevText) {
+  const config = resolveActiveConfig(settings);
+  return planChunk(text, {
+    baseSpeed: settings.ttsSpeed,
+    currentVoice: config ? config.voice : null,
+    dialogueVoice: !!settings.ttsDialogueVoice, // 默认关
+    adaptiveSpeed: !!settings.ttsAdaptiveSpeed, // 默认关
+    prevText,
   });
-  await FileSystem.writeAsStringAsync(uri, base64, { encoding: FileSystem.EncodingType.Base64 });
-  return uri;
 }
 
 /** 兼容旧调用：按当前生效配置合成 */
@@ -76,8 +171,13 @@ export async function testVoiceConfig(config, speed) {
   return uri;
 }
 
-/** 播放一段文本，结束/出错时回调。返回 stop 函数 */
-export function speakParagraph(text, settings, { onDone, onError }) {
+/**
+ * 播放一段文本，结束/出错时回调。返回 stop 函数。
+ * opts: {voiceId, speed} 智能计划覆盖；onFallback(err) 云端超时降级系统语音时回调。
+ * 云端合成超时（约 12 秒）不报错停队：降级系统语音读完该段后照常 onDone 继续队列；
+ * 配置类错误（地址错/服务返回错误）仍走 onError，避免静默掩盖配置问题。
+ */
+export function speakParagraph(text, settings, { onDone, onError, onFallback, voiceId, speed }) {
   const token = ++playToken;
   let stopped = false;
   const stop = async () => {
@@ -86,12 +186,32 @@ export function speakParagraph(text, settings, { onDone, onError }) {
     Speech.stop();
     if (sound) { try { await sound.stopAsync(); await sound.unloadAsync(); } catch (e) {} sound = null; }
   };
+  const eff = effectiveSettings(settings, { voiceId, speed });
+  const speakSystem = () => {
+    Speech.speak(normalizeSpeechText(text), {
+      language: 'zh-CN',
+      rate: Math.min(2.5, Math.max(0.8, eff.ttsSpeed || 1)) * 0.95,
+      onDone: () => { if (!stopped && token === playToken) onDone && onDone(); },
+      onError: e => { if (!stopped && token === playToken) onError && onError(e); },
+    });
+  };
 
   (async () => {
     try {
-      const config = resolveActiveConfig(settings);
+      const config = resolveActiveConfig(eff);
       if (config) {
-        const uri = await synthesizeWithConfig(text, config, settings.ttsSpeed);
+        let uri;
+        try {
+          uri = await synthesizeWithConfig(text, config, eff.ttsSpeed);
+        } catch (e) {
+          if (e && e.code === 'TTS_TIMEOUT' && !stopped && token === playToken) {
+            console.warn('[tts] 云端合成超时，降级系统语音读该段：', String(text).slice(0, 30));
+            if (onFallback) onFallback(e);
+            speakSystem();
+            return;
+          }
+          throw e;
+        }
         if (stopped || token !== playToken) return;
         const { sound: s } = await Audio.Sound.createAsync(
           { uri }, { shouldPlay: true, rate: 1.0, shouldCorrectPitch: true });
@@ -100,12 +220,7 @@ export function speakParagraph(text, settings, { onDone, onError }) {
           if (st.didJustFinish && !stopped && token === playToken) onDone && onDone();
         });
       } else {
-        Speech.speak(normalizeSpeechText(text), {
-          language: 'zh-CN',
-          rate: Math.min(2.5, Math.max(0.8, settings.ttsSpeed)) * 0.95,
-          onDone: () => { if (!stopped && token === playToken) onDone && onDone(); },
-          onError: e => { if (!stopped && token === playToken) onError && onError(e); },
-        });
+        speakSystem();
       }
     } catch (e) {
       if (!stopped && token === playToken) onError && onError(e);
@@ -115,11 +230,33 @@ export function speakParagraph(text, settings, { onDone, onError }) {
   return stop;
 }
 
-/** 预取合成（只缓存不播放）：段间无缝衔接，失败静默（正式播放时会再试并报错） */
-export function prefetchParagraph(text, settings) {
-  const config = resolveActiveConfig(settings);
+/**
+ * 预取合成（只缓存不播放）：限并发队列 + 同键去重，失败静默
+ * （正式播放时会共享在途请求或命中缓存，不再重复合成）。
+ * opts: {voiceId, speed} 须与正式播放的智能计划一致，否则缓存键对不上。
+ */
+const prefetchQueue = [];
+let prefetchRunning = 0;
+function pumpPrefetch() {
+  while (prefetchRunning < PREFETCH_CONCURRENCY && prefetchQueue.length) {
+    const job = prefetchQueue.shift();
+    prefetchRunning++;
+    synthesizeWithConfig(job.text, job.config, job.speed)
+      .catch(() => {})
+      .finally(() => { prefetchRunning--; pumpPrefetch(); });
+  }
+}
+export function prefetchParagraph(text, settings, opts) {
+  const eff = effectiveSettings(settings, opts);
+  const config = resolveActiveConfig(eff);
   if (!config || !text || !String(text).trim()) return;
-  synthesizeWithConfig(text, config, settings.ttsSpeed).catch(() => {});
+  const key = ttsCacheKey(config, text, eff.ttsSpeed);
+  if (inflightSynth.has(key)) return; // 已在合成（含正式播放），共享即可
+  if (prefetchQueue.some(j => j.key === key)) return;
+  // 跳转/换音色后旧预取作废：队列封顶，丢最旧的未启动任务
+  while (prefetchQueue.length >= 10) prefetchQueue.shift();
+  prefetchQueue.push({ key, text, config, speed: eff.ttsSpeed });
+  pumpPrefetch();
 }
 
 export async function pauseCloud() { if (sound) await sound.pauseAsync(); }
@@ -127,11 +264,14 @@ export async function resumeCloud() { if (sound) await sound.playAsync(); }
 
 /* ---------------- 听书离线缓存（整章） ---------------- */
 
-/** 某片段是否已缓存（按当前配置+语速） */
+/** 某片段是否已缓存（按当前配置+智能计划；无上文时性别线索仅看本段） */
 export async function isChunkCached(text, settings) {
   const config = resolveActiveConfig(settings);
   if (!config) return false;
-  const uri = FileSystem.cacheDirectory + ttsCacheKey(config, text, settings.ttsSpeed);
+  const plan = planForChunk(text, settings, '');
+  const eff = effectiveSettings(settings, plan);
+  const uri = FileSystem.cacheDirectory +
+    ttsCacheKey(resolveActiveConfig(eff), text, eff.ttsSpeed);
   const info = await FileSystem.getInfoAsync(uri);
   return !!(info.exists && info.size > 0);
 }
@@ -142,8 +282,13 @@ export async function chapterCacheStatus(chapter, settings) {
   const chunks = chapterChunks(chapter);
   if (!config) return { system: true, total: chunks.length, cached: chunks.length };
   let cached = 0;
+  let prev = '';
   for (const c of chunks) {
-    const uri = FileSystem.cacheDirectory + ttsCacheKey(config, c, settings.ttsSpeed);
+    const plan = planForChunk(c, settings, prev);
+    prev = c;
+    const eff = effectiveSettings(settings, plan);
+    const uri = FileSystem.cacheDirectory +
+      ttsCacheKey(resolveActiveConfig(eff), c, eff.ttsSpeed);
     const info = await FileSystem.getInfoAsync(uri);
     if (info.exists && info.size > 0) cached++;
   }
@@ -153,15 +298,20 @@ export async function chapterCacheStatus(chapter, settings) {
 /**
  * 一键缓存整章：逐片段合成（已缓存跳过），onProgress(done,total) 回报进度，
  * cancelRef.current=true 可取消。断网后播放直接命中缓存。
+ * 片段切分与智能计划与播放完全一致，缓存的正是播放要用的那一份。
  */
 export async function cacheChapterAudio(chapter, settings, onProgress, cancelRef) {
   const config = resolveActiveConfig(settings);
   if (!config) throw new Error('系统语音本身离线可用，无需缓存；云端语音请先选择语音配置');
   const chunks = chapterChunks(chapter);
   let done = 0;
+  let prev = '';
   for (const c of chunks) {
     if (cancelRef && cancelRef.current) return { cancelled: true, done, total: chunks.length };
-    await synthesizeWithConfig(c, config, settings.ttsSpeed);
+    const plan = planForChunk(c, settings, prev);
+    prev = c;
+    const eff = effectiveSettings(settings, plan);
+    await synthesizeWithConfig(c, resolveActiveConfig(eff), eff.ttsSpeed);
     done++;
     if (onProgress) onProgress(done, chunks.length);
   }
@@ -202,17 +352,8 @@ export async function setTtsVolume(v) {
 }
 
 /** 按指定音色播放一段（角色配音用），返回 stop 函数 */
-export function speakWithVoice(text, settings, voiceId, { onDone, onError }) {
-  const config = resolveActiveConfig(settings);
-  if (!config || !voiceId || voiceId === config.voice) {
-    return speakParagraph(text, settings, { onDone, onError });
-  }
-  const altSettings = {
-    ...settings,
-    ttsConfigs: (settings.ttsConfigs || []).map(c =>
-      c.id === config.id ? { ...c, voice: voiceId } : c),
-  };
-  return speakParagraph(text, altSettings, { onDone, onError });
+export function speakWithVoice(text, settings, voiceId, { onDone, onError, onFallback }) {
+  return speakParagraph(text, settings, { onDone, onError, onFallback, voiceId });
 }
 
 /**

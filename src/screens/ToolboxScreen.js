@@ -14,6 +14,7 @@ import {
 } from '../core/advanced';
 import { scheduleDailyReminder, cancelDailyReminder } from '../core/reminder';
 import PodcastCenter from './PodcastCenter';
+import BrainScreen from './BrainScreen';
 
 
 function Card({ title, children }) {
@@ -55,6 +56,7 @@ export default function ToolboxScreen({ settings, onSettingsChange, onBack, sess
   const [translations, setTranslations] = useState(null);
   const [quote, setQuote] = useState('');
   const [sourceMsg, setSourceMsg] = useState('');
+  const [showBrain, setShowBrain] = useState(false); // v0.5 脑洞版子页
 
   useEffect(() => { loadVocab().then(setVocab); }, []);
   const due = dueVocab(vocab);
@@ -177,6 +179,13 @@ export default function ToolboxScreen({ settings, onSettingsChange, onBack, sess
     } catch (e) { Alert.alert('提醒设置失败', e.message); }
   };
 
+  if (showBrain) {
+    return (
+      <BrainScreen settings={settings} onSettingsChange={onSettingsChange}
+        onBack={() => setShowBrain(false)} session={session} position={position} />
+    );
+  }
+
   return (
     <ScrollView style={styles.root} contentContainerStyle={{ paddingBottom: 120 }}>
       <View style={styles.header}>
@@ -185,6 +194,16 @@ export default function ToolboxScreen({ settings, onSettingsChange, onBack, sess
         <View style={{ width: 52 }} />
       </View>
       <Text style={styles.intro}>高级功能默认关闭，逐个开启；AI 类功能用你自填的 AI 配置，未配置会明确提示。</Text>
+
+      <Card title="v0.5 脑洞版">
+        <TouchableOpacity style={styles.row} onPress={() => setShowBrain(true)}>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.rowLabel}>进入脑洞版</Text>
+            <Text style={styles.rowHint}>和书中人物聊天 / 场景氛围 / 人物关系图谱 / 结局改写 / 辩论模式 / 年度阅读报告，全部默认关、逐个开启</Text>
+          </View>
+          <Text style={styles.toggle}>›</Text>
+        </TouchableOpacity>
+      </Card>
 
       <Card title="功能开关">
         <Toggle label="划词词典" hint="阅读选区菜单加「查词」，离线词典优先" value={!!settings.featDict} onChange={v => set({ featDict: v })} />

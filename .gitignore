@@ -5,3 +5,4 @@ ios/
 *.log
 .github.json
 dist/
+.books_token

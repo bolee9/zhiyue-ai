@@ -43,7 +43,7 @@ function ActionBtn({ label, onPress, busy }) {
   );
 }
 
-export default function ToolboxScreen({ settings, onSettingsChange, onBack, session, position }) {
+export default function ToolboxScreen({ settings, onSettingsChange, onBack, session, position, podcastNow, podcastProgress, onPlayEpisode }) {
   const set = patch => onSettingsChange({ ...settings, ...patch });
   const [vocab, setVocab] = useState([]);
   const [reviewIdx, setReviewIdx] = useState(0);
@@ -295,7 +295,7 @@ export default function ToolboxScreen({ settings, onSettingsChange, onBack, sess
 
       {!!settings.featIntel && (
         <Card title="简报中心（播客订阅）">
-          <PodcastCenter />
+          <PodcastCenter podcastNow={podcastNow} podcastProgress={podcastProgress} onPlayEpisode={onPlayEpisode} />
         </Card>
       )}
 

@@ -3,14 +3,16 @@ import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
 import BookCover from './BookCover';
 import { COLORS } from '../theme';
 
-export default function MiniPlayer({ book, chapterTitle, playing, onOpen, onToggle, onClose }) {
+export default function MiniPlayer({ book, title, subtitle, chapterTitle, playing, onOpen, onToggle, onClose }) {
   return (
     <TouchableOpacity style={styles.bar} activeOpacity={0.9} onPress={onOpen}>
-      <BookCover book={book} size="mini" showProgress={false} />
+      {book
+        ? <BookCover book={book} size="mini" showProgress={false} />
+        : <View style={styles.podCover}><Text style={styles.podCoverText}>播客</Text></View>}
       <View style={styles.meta}>
-        <Text style={styles.title} numberOfLines={1}>{book.title}</Text>
+        <Text style={styles.title} numberOfLines={1}>{title || book?.title}</Text>
         <Text style={styles.chapter} numberOfLines={1}>
-          {playing ? '正在朗读 · ' : '已暂停 · '}{chapterTitle}
+          {subtitle || ((playing ? '正在朗读 · ' : '已暂停 · ') + chapterTitle)}
         </Text>
       </View>
       <TouchableOpacity style={styles.playBtn} onPress={onToggle} hitSlop={8}>
@@ -32,6 +34,9 @@ const styles = StyleSheet.create({
     shadowColor: '#3A3226', shadowOpacity: 0.12, shadowRadius: 10,
     shadowOffset: { width: 0, height: 4 }, elevation: 4,
   },
+  podCover: { width: 42, height: 42, borderRadius: 9, backgroundColor: COLORS.accent,
+              alignItems: 'center', justifyContent: 'center' },
+  podCoverText: { color: '#fff', fontSize: 12, fontWeight: '700' },
   meta: { flex: 1, marginLeft: 12 },
   title: { fontSize: 15, lineHeight: 21, fontWeight: '600', color: COLORS.ink },
   chapter: { fontSize: 12, lineHeight: 17, color: COLORS.sub, marginTop: 3 },

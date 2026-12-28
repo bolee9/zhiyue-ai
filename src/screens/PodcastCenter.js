@@ -1,26 +1,21 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   View, Text, TouchableOpacity, StyleSheet, Alert, TextInput, ActivityIndicator,
 } from 'react-native';
-import { Audio } from 'expo-av';
 import { COLORS } from '../theme';
+import { loadPodcastSubs, savePodcastSubs } from '../core/store';
 import {
-  loadPodcastSubs, savePodcastSubs, loadPodcastProgress, savePodcastProgress,
-} from '../core/store';
-import {
-  DEFAULT_PODCAST_SUBS, parsePodcastFeed, addSubscription, removeSubscription,
-  saveProgress, resumePosition, formatTime,
+  DEFAULT_PODCAST_SUBS, parsePodcastFeed, addSubscription, removeSubscription, formatTime,
 } from '../core/podcast';
-import { initAudioMode } from '../core/tts';
 
 /**
  * 简报中心（播客订阅模式，像苹果播客）：
  * 自己添加 RSS URL、订阅列表管理、节目 App 内播放不跳转外部、
  * 进度记忆、后台播放。预置情报中心 feed 为默认订阅，可删。
  */
-export default function PodcastCenter() {
+export default function PodcastCenter({ podcastNow, podcastProgress, onPlayEpisode }) {
   const [subs, setSubs] = useState(null);
-  const [progress, setProgress] = useState({});
+  const progress = podcastProgress || {};
   const [urlDraft, setUrlDraft] = useState('');
   const [nameDraft, setNameDraft] = useState('');
   const [dirty, setDirty] = useState(false);
@@ -28,27 +23,17 @@ export default function PodcastCenter() {
   const [busyId, setBusyId] = useState('');
   const [openId, setOpenId] = useState(null);
   const [episodes, setEpisodes] = useState({}); // subId -> episodes
-  const [now, setNow] = useState(null); // {ep, subName, posSec, durSec, playing}
-  const soundRef = useRef(null);
-  const progressRef = useRef({});
-  const lastSaveRef = useRef(0);
+  const now = podcastNow;
 
   useEffect(() => {
     (async () => {
       const saved = await loadPodcastSubs();
       setSubs(saved === null ? DEFAULT_PODCAST_SUBS : saved);
-      const p = await loadPodcastProgress();
-      progressRef.current = p; setProgress(p);
     })();
-    return () => { if (soundRef.current) soundRef.current.unloadAsync().catch(() => {}); };
+    // 播放状态在 App 全局，页面卸载不停止（切 Tab/切页面继续播）
   }, []);
 
   const persistSubs = async next => { setSubs(next); await savePodcastSubs(next); };
-  const persistProgress = async next => {
-    progressRef.current = next; setProgress(next);
-    await savePodcastProgress(next).catch(() => {});
-  };
-
   const doAdd = async () => {
     const r = addSubscription(subs || [], urlDraft, nameDraft);
     if (!r.added) { Alert.alert('添加失败', r.error); return; }
@@ -83,48 +68,8 @@ export default function PodcastCenter() {
     } finally { setBusyId(''); }
   };
 
-  const stopSound = async () => {
-    if (soundRef.current) {
-      try { await soundRef.current.stopAsync(); await soundRef.current.unloadAsync(); } catch (e) {}
-      soundRef.current = null;
-    }
-  };
-
-  const playEpisode = async (sub, ep) => {
-    try {
-      if (now && now.ep.id === ep.id && soundRef.current) {
-        if (now.playing) { await soundRef.current.pauseAsync(); }
-        else { await soundRef.current.playAsync(); }
-        return;
-      }
-      await stopSound();
-      await initAudioMode(); // staysActiveInBackground：后台/锁屏播放
-      const resume = resumePosition(progressRef.current, ep.id);
-      const { sound } = await Audio.Sound.createAsync(
-        { uri: ep.url },
-        { shouldPlay: true, positionMillis: resume * 1000 },
-      );
-      soundRef.current = sound;
-      setNow({ ep, subName: sub.name, posSec: resume, durSec: ep.durationSec || 0, playing: true });
-      sound.setOnPlaybackStatusUpdate(st => {
-        if (!st.isLoaded) return;
-        const posSec = (st.positionMillis || 0) / 1000;
-        const durSec = (st.durationMillis || 0) / 1000;
-        setNow(prev => prev && prev.ep.id === ep.id
-          ? { ...prev, posSec, durSec: durSec || prev.durSec, playing: st.isPlaying } : prev);
-        if (Date.now() - lastSaveRef.current > 5000 || st.didJustFinish) {
-          lastSaveRef.current = Date.now();
-          persistProgress(saveProgress(progressRef.current, ep.id, posSec, durSec));
-        }
-        if (st.didJustFinish) setNow(prev => prev ? { ...prev, playing: false } : prev);
-      });
-    } catch (e) { Alert.alert('播放失败', e.message); }
-  };
-
-  const seekBy = async sec => {
-    if (!soundRef.current || !now) return;
-    const target = Math.max(0, (now.posSec + sec) * 1000);
-    await soundRef.current.setPositionAsync(target).catch(() => {});
+  const playEpisode = (sub, ep) => {
+    if (onPlayEpisode) onPlayEpisode(sub, ep, episodes[sub.id] || [ep]);
   };
 
   if (subs === null) return <ActivityIndicator color={COLORS.accent} style={{ margin: 16 }} />;
@@ -178,24 +123,6 @@ export default function PodcastCenter() {
         </View>
       ))}
 
-      {!!now && (
-        <View style={styles.nowBar}>
-          <Text style={styles.nowTitle} numberOfLines={1}>{now.ep.title}</Text>
-          <Text style={styles.epMeta}>{now.subName} · {formatTime(now.posSec)} / {formatTime(now.durSec)}</Text>
-          <View style={styles.track}>
-            <View style={[styles.fill, {
-              width: (now.durSec ? Math.min(100, (now.posSec / now.durSec) * 100) : 0) + '%',
-            }]} />
-          </View>
-          <View style={styles.ctrlRow}>
-            <TouchableOpacity hitSlop={10} onPress={() => seekBy(-15)}><Text style={styles.ctrl}>↺15</Text></TouchableOpacity>
-            <TouchableOpacity style={styles.playBtn} onPress={() => playEpisode({ name: now.subName }, now.ep)}>
-              <Text style={styles.playIcon}>{now.playing ? '❚❚' : '▶'}</Text>
-            </TouchableOpacity>
-            <TouchableOpacity hitSlop={10} onPress={() => seekBy(15)}><Text style={styles.ctrl}>15↻</Text></TouchableOpacity>
-          </View>
-        </View>
-      )}
     </View>
   );
 }

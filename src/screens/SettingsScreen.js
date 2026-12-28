@@ -192,8 +192,9 @@ export default function SettingsScreen({ settings, onChange, onBack, onDataResto
     const urlErr = validateVoiceUrl(voiceForm);
     if (urlErr) { Alert.alert('配置不正确', urlErr); return; }
     const isNew = !voiceForm.id;
-    const { settings: next } = upsertConfig(migrated, voiceForm, isNew);
-    applySettings(next, isNew ? '语音配置已保存并设为当前使用' : '语音配置已保存并生效');
+    const { settings: upserted, config } = upsertConfig(migrated, voiceForm, isNew);
+    const next = config ? setActiveConfig(upserted, config.id) : upserted;
+    applySettings(next, '语音配置已保存并设为使用中');
     setVoiceForm(null); setVoiceFormBase(null);
   };
   const testConfig = async cfg => {
@@ -486,119 +487,6 @@ export default function SettingsScreen({ settings, onChange, onBack, onDataResto
               <Text style={styles.addConfigText}>＋ 添加语音配置</Text>
             </TouchableOpacity>
           )}
-          {!!voiceForm && (
-            <View style={styles.voiceForm}>
-              <Text style={styles.formTitle}>
-                {voiceForm.id ? '编辑语音配置' : '添加语音配置'}{voiceDirty ? ' · 未保存' : ''}
-              </Text>
-              <View style={[styles.chips, { justifyContent: 'flex-start', marginBottom: 12 }]}>
-                {PLATFORMS.map(pl => (
-                  <TouchableOpacity key={pl.key}
-                    onPress={() => switchVoicePlatform(pl.key)}
-                    style={[styles.chip, voiceForm.platform === pl.key && styles.chipOn]}>
-                    <Text style={[styles.chipText, voiceForm.platform === pl.key && styles.chipTextOn]}>{pl.label}</Text>
-                  </TouchableOpacity>
-                ))}
-              </View>
-              <Text style={styles.formHint}>{PLATFORMS.find(pl => pl.key === voiceForm.platform)?.desc}</Text>
-              <Text style={styles.inputLabel}>名称</Text>
-              <TextInput style={styles.input} placeholder="如：我的 Azure 代理"
-                placeholderTextColor={COLORS.faint} value={voiceForm.name}
-                onChangeText={v => setVoiceForm(f => ({ ...f, name: v }))} />
-              <Text style={[styles.inputLabel, { marginTop: 14 }]}>
-                {voiceForm.platform === 'siliconflow' ? 'API 地址（已预填，一般不用改）'
-                  : voiceForm.platform === 'openai' ? 'API 地址（如 https://api.openai.com/v1）' : '代理地址'}
-              </Text>
-              <TextInput style={styles.input} autoCapitalize="none"
-                placeholder={voiceForm.platform === 'siliconflow' ? SILICONFLOW_BASE_URL
-                  : voiceForm.platform === 'openai' ? 'https://api.openai.com/v1' : 'https://your-tts-proxy.example.com'}
-                placeholderTextColor={COLORS.faint} value={voiceForm.url}
-                onChangeText={v => setVoiceForm(f => ({ ...f, url: v }))} />
-              <Text style={[styles.inputLabel, { marginTop: 14 }]}>
-                {voiceForm.platform === 'siliconflow' ? '硅基流动 API Key（必填，仅保存在本机）'
-                  : voiceForm.platform === 'openai' ? 'API Key（仅保存在本机）' : '代理令牌（可选，X-Proxy-Token）'}
-              </Text>
-              <TextInput style={styles.input} autoCapitalize="none" autoCorrect={false} autoComplete="off" textContentType="none" secureTextEntry
-                placeholder={voiceForm.platform === 'azure' || voiceForm.platform === 'custom' ? '可选' : 'sk-…'}
-                placeholderTextColor={COLORS.faint} value={voiceForm.token}
-                onChangeText={v => setVoiceForm(f => ({ ...f, token: v }))} />
-              {voiceForm.platform === 'openai' && (
-                <>
-                  <Text style={[styles.inputLabel, { marginTop: 14 }]}>模型名</Text>
-                  <TextInput style={styles.input} autoCapitalize="none" placeholder="tts-1"
-                    placeholderTextColor={COLORS.faint} value={voiceForm.model}
-                    onChangeText={v => setVoiceForm(f => ({ ...f, model: v }))} />
-                </>
-              )}
-              {voiceForm.platform === 'siliconflow' && (
-                <>
-                  <Text style={[styles.inputLabel, { marginTop: 14 }]}>语音模型</Text>
-                  <View style={[styles.chips, { justifyContent: 'flex-start' }]}>
-                    {SILICONFLOW_MODELS.map(m => (
-                      <TouchableOpacity key={m.id}
-                        onPress={() => setVoiceForm(f => ({ ...f, model: m.id }))}
-                        style={[styles.chip, voiceForm.model === m.id && styles.chipOn]}>
-                        <Text style={[styles.chipText, voiceForm.model === m.id && styles.chipTextOn]}>{m.name}</Text>
-                      </TouchableOpacity>
-                    ))}
-                  </View>
-                  <Text style={styles.formHint}>
-                    费用：硅基流动语音按合成字符计费，从你的账户余额扣除，价格以硅基流动官网为准；Key 只保存在本机，不进云同步。
-                  </Text>
-                </>
-              )}
-              <Text style={[styles.inputLabel, { marginTop: 14 }]}>默认音色</Text>
-              <View style={[styles.chips, { justifyContent: 'flex-start' }]}>
-                {voicesForPlatform(voiceForm.platform).map(v => (
-                  <TouchableOpacity key={v.id}
-                    onPress={() => setVoiceForm(f => ({ ...f, voice: v.id }))}
-                    style={[styles.chip, voiceForm.voice === v.id && styles.chipOn]}>
-                    <Text style={[styles.chipText, voiceForm.voice === v.id && styles.chipTextOn]}>{v.name}</Text>
-                  </TouchableOpacity>
-                ))}
-              </View>
-              <View style={styles.formActions}>
-                <TouchableOpacity style={[styles.saveBtn, voiceDirty && styles.saveBtnDirty]}
-                  onPress={saveVoiceForm}>
-                  <Text style={styles.saveBtnText}>{voiceDirty ? '保存（未保存）' : '保存'}</Text>
-                </TouchableOpacity>
-                <TouchableOpacity style={styles.testBtn} disabled={!!testingId}
-                  onPress={() => {
-                    const urlErr = validateVoiceUrl(voiceForm);
-                    if (urlErr) { Alert.alert('配置不正确', urlErr); return; }
-                    testConfig(voiceForm);
-                  }}>
-                  {testingId === 'draft'
-                    ? <ActivityIndicator size="small" color={COLORS.accent} />
-                    : <Text style={styles.testBtnText}>测试</Text>}
-                </TouchableOpacity>
-                <TouchableOpacity style={styles.testBtn}
-                  onPress={() => { setVoiceForm(null); setVoiceFormBase(null); }}>
-                  <Text style={styles.testBtnText}>取消</Text>
-                </TouchableOpacity>
-              </View>
-              {!!voiceForm.id && (
-                <TouchableOpacity
-                  disabled={activeConfig?.id === voiceForm.id}
-                  style={[styles.deleteConfigBtn,
-                    activeConfig?.id === voiceForm.id && { opacity: 0.4 }]}
-                  onPress={() => Alert.alert('删除语音配置',
-                    '确定删除「' + voiceForm.name + '」？', [
-                      { text: '删除', style: 'destructive', onPress: () => {
-                        applySettings(removeConfig(migrated, voiceForm.id), '语音配置已删除');
-                        setVoiceForm(null); setVoiceFormBase(null);
-                      } },
-                      { text: '取消', style: 'cancel' },
-                    ])}>
-                  <Text style={styles.deleteConfigText}>
-                    {activeConfig?.id === voiceForm.id
-                      ? '使用中的配置不能删除，先切换到其他语音'
-                      : '删除此语音配置'}
-                  </Text>
-                </TouchableOpacity>
-              )}
-            </View>
-          )}
         </View>
       </Card>
       <Text style={[styles.hint, { minHeight: 54 }]}>
@@ -757,6 +645,127 @@ export default function SettingsScreen({ settings, onChange, onBack, onDataResto
       <View style={{ height: 120 }} />
       </>)}
     </ScrollView>
+      {!!voiceForm && (
+        <View style={styles.sheetMask}>
+          <View style={styles.sheetCard}>
+            <View style={styles.sheetHandle} />
+            <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 30 }}>
+              <Text style={styles.formTitle}>
+                {voiceForm.id ? '编辑语音配置' : '添加语音配置'}{voiceDirty ? ' · 未保存' : ''}
+              </Text>
+              <View style={[styles.chips, { justifyContent: 'flex-start', marginBottom: 12 }]}>
+                {PLATFORMS.map(pl => (
+                  <TouchableOpacity key={pl.key}
+                    onPress={() => switchVoicePlatform(pl.key)}
+                    style={[styles.chip, voiceForm.platform === pl.key && styles.chipOn]}>
+                    <Text style={[styles.chipText, voiceForm.platform === pl.key && styles.chipTextOn]}>{pl.label}</Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+              <Text style={styles.formHint}>{PLATFORMS.find(pl => pl.key === voiceForm.platform)?.desc}</Text>
+              <Text style={styles.inputLabel}>名称</Text>
+              <TextInput style={styles.input} placeholder="如：我的 Azure 代理"
+                placeholderTextColor={COLORS.faint} value={voiceForm.name}
+                onChangeText={v => setVoiceForm(f => ({ ...f, name: v }))} />
+              <Text style={[styles.inputLabel, { marginTop: 14 }]}>
+                {voiceForm.platform === 'siliconflow' ? 'API 地址（已预填，一般不用改）'
+                  : voiceForm.platform === 'openai' ? 'API 地址（如 https://api.openai.com/v1）' : '代理地址'}
+              </Text>
+              <TextInput style={styles.input} autoCapitalize="none"
+                placeholder={voiceForm.platform === 'siliconflow' ? SILICONFLOW_BASE_URL
+                  : voiceForm.platform === 'openai' ? 'https://api.openai.com/v1' : 'https://your-tts-proxy.example.com'}
+                placeholderTextColor={COLORS.faint} value={voiceForm.url}
+                onChangeText={v => setVoiceForm(f => ({ ...f, url: v }))} />
+              {!!voiceForm.url && !!validateVoiceUrl(voiceForm) && (
+                <Text style={styles.urlError}>{validateVoiceUrl(voiceForm)}</Text>
+              )}
+              <Text style={[styles.inputLabel, { marginTop: 14 }]}>
+                {voiceForm.platform === 'siliconflow' ? '硅基流动 API Key（必填，仅保存在本机）'
+                  : voiceForm.platform === 'openai' ? 'API Key（仅保存在本机）' : '代理令牌（可选，X-Proxy-Token）'}
+              </Text>
+              <TextInput style={styles.input} autoCapitalize="none" autoCorrect={false} autoComplete="off" textContentType="none" secureTextEntry
+                placeholder={voiceForm.platform === 'azure' || voiceForm.platform === 'custom' ? '可选' : 'sk-…'}
+                placeholderTextColor={COLORS.faint} value={voiceForm.token}
+                onChangeText={v => setVoiceForm(f => ({ ...f, token: v }))} />
+              {voiceForm.platform === 'openai' && (
+                <>
+                  <Text style={[styles.inputLabel, { marginTop: 14 }]}>模型名</Text>
+                  <TextInput style={styles.input} autoCapitalize="none" placeholder="tts-1"
+                    placeholderTextColor={COLORS.faint} value={voiceForm.model}
+                    onChangeText={v => setVoiceForm(f => ({ ...f, model: v }))} />
+                </>
+              )}
+              {voiceForm.platform === 'siliconflow' && (
+                <>
+                  <Text style={[styles.inputLabel, { marginTop: 14 }]}>语音模型</Text>
+                  <View style={[styles.chips, { justifyContent: 'flex-start' }]}>
+                    {SILICONFLOW_MODELS.map(m => (
+                      <TouchableOpacity key={m.id}
+                        onPress={() => setVoiceForm(f => ({ ...f, model: m.id }))}
+                        style={[styles.chip, voiceForm.model === m.id && styles.chipOn]}>
+                        <Text style={[styles.chipText, voiceForm.model === m.id && styles.chipTextOn]}>{m.name}</Text>
+                      </TouchableOpacity>
+                    ))}
+                  </View>
+                  <Text style={styles.formHint}>
+                    费用：硅基流动语音按合成字符计费，从你的账户余额扣除，价格以硅基流动官网为准；Key 只保存在本机，不进云同步。
+                  </Text>
+                </>
+              )}
+              <Text style={[styles.inputLabel, { marginTop: 14 }]}>默认音色</Text>
+              <View style={[styles.chips, { justifyContent: 'flex-start' }]}>
+                {voicesForPlatform(voiceForm.platform).map(v => (
+                  <TouchableOpacity key={v.id}
+                    onPress={() => setVoiceForm(f => ({ ...f, voice: v.id }))}
+                    style={[styles.chip, voiceForm.voice === v.id && styles.chipOn]}>
+                    <Text style={[styles.chipText, voiceForm.voice === v.id && styles.chipTextOn]}>{v.name}</Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+              <View style={styles.formActions}>
+                <TouchableOpacity style={[styles.saveBtn, voiceDirty && styles.saveBtnDirty]}
+                  onPress={saveVoiceForm}>
+                  <Text style={styles.saveBtnText}>{voiceDirty ? '保存并设为使用中（未保存）' : '保存并设为使用中'}</Text>
+                </TouchableOpacity>
+                <TouchableOpacity style={styles.testBtn} disabled={!!testingId}
+                  onPress={() => {
+                    const urlErr = validateVoiceUrl(voiceForm);
+                    if (urlErr) { Alert.alert('配置不正确', urlErr); return; }
+                    testConfig(voiceForm);
+                  }}>
+                  {testingId === 'draft'
+                    ? <ActivityIndicator size="small" color={COLORS.accent} />
+                    : <Text style={styles.testBtnText}>测试</Text>}
+                </TouchableOpacity>
+                <TouchableOpacity style={styles.testBtn}
+                  onPress={() => { setVoiceForm(null); setVoiceFormBase(null); }}>
+                  <Text style={styles.testBtnText}>取消</Text>
+                </TouchableOpacity>
+              </View>
+              {!!voiceForm.id && (
+                <TouchableOpacity
+                  disabled={activeConfig?.id === voiceForm.id}
+                  style={[styles.deleteConfigBtn,
+                    activeConfig?.id === voiceForm.id && { opacity: 0.4 }]}
+                  onPress={() => Alert.alert('删除语音配置',
+                    '确定删除「' + voiceForm.name + '」？', [
+                      { text: '删除', style: 'destructive', onPress: () => {
+                        applySettings(removeConfig(migrated, voiceForm.id), '语音配置已删除');
+                        setVoiceForm(null); setVoiceFormBase(null);
+                      } },
+                      { text: '取消', style: 'cancel' },
+                    ])}>
+                  <Text style={styles.deleteConfigText}>
+                    {activeConfig?.id === voiceForm.id
+                      ? '使用中的配置不能删除，先切换到其他语音'
+                      : '删除此语音配置'}
+                  </Text>
+                </TouchableOpacity>
+              )}
+                      </ScrollView>
+          </View>
+        </View>
+      )}
     {!!feedback && (
       <View pointerEvents="none" style={styles.feedback}>
         <Text style={styles.feedbackText}>✓ {feedback}</Text>
@@ -828,7 +837,13 @@ const styles = StyleSheet.create({
   addConfigBtn: { borderWidth: 1, borderColor: COLORS.accent, borderRadius: 12,
                   alignItems: 'center', paddingVertical: 12, marginTop: 4 },
   addConfigText: { color: COLORS.accent, fontSize: 15, lineHeight: 21, fontWeight: '700' },
-  voiceForm: { borderTopWidth: 0.5, borderTopColor: COLORS.line, marginTop: 12, paddingTop: 14 },
+  sheetMask: { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, zIndex: 40,
+               backgroundColor: 'rgba(30,35,30,0.45)', justifyContent: 'flex-end' },
+  sheetCard: { backgroundColor: COLORS.paper, borderTopLeftRadius: 22, borderTopRightRadius: 22,
+               maxHeight: '88%', paddingHorizontal: 20, paddingTop: 10 },
+  sheetHandle: { alignSelf: 'center', width: 40, height: 5, borderRadius: 3,
+                 backgroundColor: COLORS.line, marginBottom: 14 },
+  urlError: { fontSize: 12, lineHeight: 17, color: COLORS.danger, marginTop: 6 },
   formTitle: { fontSize: 16, lineHeight: 22, fontWeight: '700', color: COLORS.ink, marginBottom: 12 },
   formHint: { fontSize: 12, lineHeight: 18, color: COLORS.faint, marginBottom: 12 },
   formActions: { flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 18 },

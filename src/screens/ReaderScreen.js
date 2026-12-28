@@ -68,6 +68,8 @@ export default function ReaderScreen({
   // 颜色自定义草稿：选色/输入即时预览，点保存才生效（与全局保存模式一致）
   const [colorDraft, setColorDraft] = useState({ bg: '', text: '', bgHex: '', textHex: '' });
   const [colorMsg, setColorMsg] = useState('');
+  const [aaMore, setAaMore] = useState(false); // Aa 更多排版二级
+  const tocRef = useRef(null);
   const [clock, setClock] = useState(() => formatClock());
   useEffect(() => {
     const timer = setInterval(() => setClock(formatClock()), 30000);
@@ -733,8 +735,16 @@ export default function ReaderScreen({
     (normalizeHex(colorDraft.text) || '') !== (settings.textCustom || '');
   const previewContrast = contrastRatio(previewBg, previewText);
   const pickColor = (kind, key) => {
+    // 色块点击实时生效并自动保存，不再有未保存/保存按钮
     setColorMsg('');
     setColorDraft(d => ({ ...d, [kind]: key, [kind + 'Hex']: key }));
+    onSettingsChange({ ...settings, [kind === 'bg' ? 'bgCustom' : 'textCustom']: key });
+  };
+  const confirmHex = kind => {
+    const v = normalizeHex(colorDraft[kind + 'Hex']);
+    if (v === null) { setColorMsg('颜色格式不对：请输入 #RRGGBB（如 #F7F3EA），或留空跟随主题'); return; }
+    pickColor(kind, v);
+    setColorMsg('✓ 已生效');
   };
   const typeColorHex = (kind, value) => {
     setColorMsg('');
@@ -743,17 +753,6 @@ export default function ReaderScreen({
       ...d, [kind + 'Hex']: value,
       [kind]: norm === null ? d[kind] : norm, // 输入合法才更新预览，非法保留上次预览
     }));
-  };
-  const saveColors = () => {
-    const bg = normalizeHex(colorDraft.bgHex);
-    const text = normalizeHex(colorDraft.textHex);
-    if (bg === null || text === null) {
-      setColorMsg('颜色格式不对：请输入 #RRGGBB（如 #F7F3EA），或留空跟随主题');
-      return;
-    }
-    onSettingsChange({ ...settings, bgCustom: bg, textCustom: text });
-    setColorDraft({ bg, text, bgHex: bg, textHex: text });
-    setColorMsg('✓ 颜色已保存并生效');
   };
 
   // 字形片段行：逐簇渲染并记录真实帧（选区命中/高亮的唯一几何来源）
@@ -1123,7 +1122,12 @@ export default function ReaderScreen({
       {/* 目录 */}
       <Sheet visible={panel === 'toc'} theme={theme} title={`目录 · 共 ${content.chapters.length} 章`}
         onClose={() => setPanel(null)}>
+        <TouchableOpacity hitSlop={8} style={{ alignSelf: 'flex-end', paddingHorizontal: 22, paddingBottom: 8 }}
+          onPress={() => tocRef.current?.scrollToIndex({ index: chapter, viewPosition: 0.3, animated: true })}>
+          <Text style={{ color: theme.accent, fontSize: 14, fontWeight: '600' }}>◎ 定位当前章</Text>
+        </TouchableOpacity>
         <FlatList
+          ref={tocRef}
           data={content.chapters}
           keyExtractor={(_, i) => String(i)}
           initialScrollIndex={Math.max(0, chapter - 2)}
@@ -1267,7 +1271,7 @@ export default function ReaderScreen({
       </Sheet>
 
       {/* 阅读设置面板 */}
-      <Sheet visible={panel === 'settings'} theme={theme} title="阅读设置" onClose={() => setPanel(null)} compact>
+      <Sheet visible={panel === 'settings'} theme={theme} title={aaMore ? '更多排版' : '阅读设置'} onClose={() => setPanel(null)} compact={!aaMore}>
         <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 8 }}>
         <View style={styles.settingRow}>
           <Text style={[styles.settingLabel, { color: theme.text }]}>翻页方式</Text>
@@ -1277,7 +1281,7 @@ export default function ReaderScreen({
                 onPress={() => onSettingsChange({ ...settings, readMode: o.v })}
                 style={[styles.chip, { borderColor: theme.line },
                   readMode === o.v && { backgroundColor: theme.accent, borderColor: theme.accent }]}>
-                <Text style={{ color: readMode === o.v ? '#fff' : theme.text, fontSize: 14, lineHeight: 20 }}>{o.l}</Text>
+                <Text style={{ color: readMode === o.v ? (theme.onAccent || '#fff') : theme.text, fontSize: 14, lineHeight: 20 }}>{o.l}</Text>
               </TouchableOpacity>
             ))}
           </View>
@@ -1304,7 +1308,7 @@ export default function ReaderScreen({
                 onPress={() => onSettingsChange({ ...settings, lineHeight: o.v })}
                 style={[styles.chip, { borderColor: theme.line },
                   settings.lineHeight === o.v && { backgroundColor: theme.accent, borderColor: theme.accent }]}>
-                <Text style={{ color: settings.lineHeight === o.v ? '#fff' : theme.text, fontSize: 14 }}>{o.l}</Text>
+                <Text style={{ color: settings.lineHeight === o.v ? (theme.onAccent || '#fff') : theme.text, fontSize: 14 }}>{o.l}</Text>
               </TouchableOpacity>
             ))}
           </View>
@@ -1322,6 +1326,11 @@ export default function ReaderScreen({
             ))}
           </View>
         </View>
+        <TouchableOpacity style={styles.settingRow} onPress={() => setAaMore(v => !v)}>
+          <Text style={[styles.settingLabel, { color: theme.text }]}>更多排版</Text>
+          <Text style={{ color: theme.accent, fontSize: 15 }}>{aaMore ? '收起 ▾' : '字体/字重/段距/边距/颜色 ›'}</Text>
+        </TouchableOpacity>
+        {aaMore && (<>
         <View style={styles.settingRow}>
           <Text style={[styles.settingLabel, { color: theme.text }]}>字体</Text>
           <View style={styles.chips}>
@@ -1330,7 +1339,7 @@ export default function ReaderScreen({
                 onPress={() => onSettingsChange({ ...settings, fontFamily: o.key })}
                 style={[styles.chip, { borderColor: theme.line },
                   settings.fontFamily === o.key && { backgroundColor: theme.accent, borderColor: theme.accent }]}>
-                <Text style={{ color: settings.fontFamily === o.key ? '#fff' : theme.text, fontSize: 14 }}>{o.label}</Text>
+                <Text style={{ color: settings.fontFamily === o.key ? (theme.onAccent || '#fff') : theme.text, fontSize: 14 }}>{o.label}</Text>
               </TouchableOpacity>
             ))}
           </View>
@@ -1343,7 +1352,7 @@ export default function ReaderScreen({
                 onPress={() => onSettingsChange({ ...settings, fontWeight: o.v })}
                 style={[styles.chip, { borderColor: theme.line },
                   settings.fontWeight === o.v && { backgroundColor: theme.accent, borderColor: theme.accent }]}>
-                <Text style={{ color: settings.fontWeight === o.v ? '#fff' : theme.text, fontSize: 14 }}>{o.l}</Text>
+                <Text style={{ color: settings.fontWeight === o.v ? (theme.onAccent || '#fff') : theme.text, fontSize: 14 }}>{o.l}</Text>
               </TouchableOpacity>
             ))}
           </View>
@@ -1356,7 +1365,7 @@ export default function ReaderScreen({
                 onPress={() => onSettingsChange({ ...settings, paraSpacing: o.v })}
                 style={[styles.chip, { borderColor: theme.line },
                   settings.paraSpacing === o.v && { backgroundColor: theme.accent, borderColor: theme.accent }]}>
-                <Text style={{ color: settings.paraSpacing === o.v ? '#fff' : theme.text, fontSize: 14 }}>{o.l}</Text>
+                <Text style={{ color: settings.paraSpacing === o.v ? (theme.onAccent || '#fff') : theme.text, fontSize: 14 }}>{o.l}</Text>
               </TouchableOpacity>
             ))}
           </View>
@@ -1369,7 +1378,7 @@ export default function ReaderScreen({
                 onPress={() => onSettingsChange({ ...settings, marginH: o.v })}
                 style={[styles.chip, { borderColor: theme.line },
                   settings.marginH === o.v && { backgroundColor: theme.accent, borderColor: theme.accent }]}>
-                <Text style={{ color: settings.marginH === o.v ? '#fff' : theme.text, fontSize: 14 }}>{o.l}</Text>
+                <Text style={{ color: settings.marginH === o.v ? (theme.onAccent || '#fff') : theme.text, fontSize: 14 }}>{o.l}</Text>
               </TouchableOpacity>
             ))}
           </View>
@@ -1382,7 +1391,7 @@ export default function ReaderScreen({
                 onPress={() => onSettingsChange({ ...settings, aiFabAlways: o.v })}
                 style={[styles.chip, { borderColor: theme.line },
                   !!settings.aiFabAlways === o.v && { backgroundColor: theme.accent, borderColor: theme.accent }]}>
-                <Text style={{ color: !!settings.aiFabAlways === o.v ? '#fff' : theme.text, fontSize: 14 }}>{o.l}</Text>
+                <Text style={{ color: !!settings.aiFabAlways === o.v ? (theme.onAccent || '#fff') : theme.text, fontSize: 14 }}>{o.l}</Text>
               </TouchableOpacity>
             ))}
           </View>
@@ -1395,7 +1404,7 @@ export default function ReaderScreen({
                 onPress={() => onSettingsChange({ ...settings, featDualPage: o.v })}
                 style={[styles.chip, { borderColor: theme.line },
                   !!settings.featDualPage === o.v && { backgroundColor: theme.accent, borderColor: theme.accent }]}>
-                <Text style={{ color: !!settings.featDualPage === o.v ? '#fff' : theme.text, fontSize: 14 }}>{o.l}</Text>
+                <Text style={{ color: !!settings.featDualPage === o.v ? (theme.onAccent || '#fff') : theme.text, fontSize: 14 }}>{o.l}</Text>
               </TouchableOpacity>
             ))}
           </View>
@@ -1412,7 +1421,7 @@ export default function ReaderScreen({
                     featEyeCare: o.v !== false, eyeCareMin: o.v || settings.eyeCareMin || 30 })}
                   style={[styles.chip, { borderColor: theme.line },
                     on && { backgroundColor: theme.accent, borderColor: theme.accent }]}>
-                  <Text style={{ color: on ? '#fff' : theme.text, fontSize: 14 }}>{o.l}</Text>
+                  <Text style={{ color: on ? (theme.onAccent || '#fff') : theme.text, fontSize: 14 }}>{o.l}</Text>
                 </TouchableOpacity>
               );
             })}
@@ -1421,7 +1430,6 @@ export default function ReaderScreen({
         <View style={styles.colorSection}>
           <View style={styles.colorHeader}>
             <Text style={[styles.settingLabel, { color: theme.text }]}>背景色</Text>
-            {colorDirty && <Text style={styles.unsavedMark}>未保存</Text>}
           </View>
           <View style={styles.colorSwatches}>
             {BG_PRESETS.map(o => (
@@ -1443,6 +1451,9 @@ export default function ReaderScreen({
               value={colorDraft.bgHex} onChangeText={v => typeColorHex('bg', v)}
               placeholder="#F7F3EA（留空跟随主题）" placeholderTextColor={theme.sub}
               autoCapitalize="characters" autoCorrect={false} maxLength={7} />
+            <TouchableOpacity onPress={() => confirmHex('bg')} hitSlop={8}>
+              <Text style={{ color: theme.accent, fontSize: 14, fontWeight: '700' }}>确认</Text>
+            </TouchableOpacity>
           </View>
 
           <View style={[styles.colorHeader, { marginTop: 18 }]}>
@@ -1471,6 +1482,9 @@ export default function ReaderScreen({
               value={colorDraft.textHex} onChangeText={v => typeColorHex('text', v)}
               placeholder="#26221C（留空跟随主题）" placeholderTextColor={theme.sub}
               autoCapitalize="characters" autoCorrect={false} maxLength={7} />
+            <TouchableOpacity onPress={() => confirmHex('text')} hitSlop={8}>
+              <Text style={{ color: theme.accent, fontSize: 14, fontWeight: '700' }}>确认</Text>
+            </TouchableOpacity>
           </View>
 
           <View style={[styles.colorPreview, { backgroundColor: previewBg, borderColor: theme.line }]}>
@@ -1482,20 +1496,14 @@ export default function ReaderScreen({
             </Text>
           </View>
           {previewContrast != null && previewContrast < 3 && (
-            <Text style={styles.colorWarn}>提醒：背景与文字对比度较低，可能看不清，保存前请确认预览效果。</Text>
+            <Text style={styles.colorWarn}>提醒：背景与文字对比度较低，可能看不清，请确认预览效果。</Text>
           )}
           {!!colorMsg && (
             <Text style={[styles.colorMsg,
               { color: colorMsg.startsWith('✓') ? theme.accent : '#B3402E' }]}>{colorMsg}</Text>
           )}
-          <TouchableOpacity onPress={saveColors}
-            style={[styles.colorSaveBtn, { backgroundColor: theme.accent },
-              colorDirty && styles.colorSaveBtnDirty]}>
-            <Text style={styles.colorSaveText}>
-              {colorDirty ? '保存颜色（未保存）' : '保存颜色'}
-            </Text>
-          </TouchableOpacity>
         </View>
+        </>)}
         </ScrollView>
       </Sheet>
     </View>
@@ -1589,6 +1597,7 @@ function Sheet({ visible, theme, title, onClose, compact, children }) {
     <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
       <TouchableOpacity style={styles.sheetMask} activeOpacity={1} onPress={onClose} />
       <View style={[styles.sheet, { backgroundColor: theme.bar }, compact && styles.sheetCompact]}>
+        <View style={[styles.dragHandle, { backgroundColor: theme.line }]} />
         <View style={styles.sheetHeader}>
           <Text style={[styles.sheetTitle, { color: theme.text }]}>{title}</Text>
           <TouchableOpacity onPress={onClose} hitSlop={10}>
@@ -1647,9 +1656,10 @@ const styles = StyleSheet.create({
   barAction: { alignItems: 'center', minWidth: 64, paddingVertical: 4 },
   listenBtn: { borderRadius: 22, paddingHorizontal: 30, paddingVertical: 11 },
   listenText: { color: '#fff', fontSize: 15, lineHeight: 21, fontWeight: '700' },
+  dragHandle: { width: 40, height: 4, borderRadius: 2, alignSelf: 'center', marginTop: 8 },
   sheetMask: { flex: 1, backgroundColor: 'rgba(30,26,20,0.35)' },
   sheet: { height: '78%', borderTopLeftRadius: 20, borderTopRightRadius: 20, paddingBottom: 26 },
-  sheetCompact: { height: 'auto', maxHeight: '86%', paddingBottom: 30 },
+  sheetCompact: { height: '44%', maxHeight: '44%', paddingBottom: 18 },
   sheetHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',
                  paddingHorizontal: 22, paddingVertical: 18 },
   sheetTitle: { fontSize: 18, lineHeight: 25, fontWeight: '700' },

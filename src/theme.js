@@ -18,11 +18,12 @@ export const COLORS = {
 
 export const THEMES = {
   paper: { key: 'paper', name: '米白', bg: '#F7F3EA', text: '#2B2620', sub: '#8A8378',
-           bar: '#FFFDF7', accent: '#1A3C34', highlight: 'rgba(196,154,76,0.22)', line: '#E9E2D2' },
+           bar: '#FFFDF7', accent: '#1A3C34', onAccent: '#FFFFFF', highlight: 'rgba(196,154,76,0.22)', line: '#E9E2D2' },
   eye: { key: 'eye', name: '护眼', bg: '#DCE8D4', text: '#2E3B2E', sub: '#71806E',
-         bar: '#EDF3E6', accent: '#2F5D3A', highlight: 'rgba(47,93,58,0.16)', line: '#C4D6BC' },
-  night: { key: 'night', name: '夜间', bg: '#14181A', text: '#C9CFD1', sub: '#6B7478',
-           bar: '#1E2427', accent: '#7FB69E', highlight: 'rgba(127,182,158,0.20)', line: '#2A3134' },
+         bar: '#EDF3E6', accent: '#2F5D3A', onAccent: '#FFFFFF', highlight: 'rgba(47,93,58,0.16)', line: '#C4D6BC' },
+  night: { key: 'night', name: '夜间', bg: '#14181A', text: '#D7DEE0', sub: '#9AA5A8',
+           bar: '#232A2E', accent: '#8FD0B4', onAccent: '#10201A',
+           highlight: 'rgba(143,208,180,0.22)', line: '#3A4347' },
 };
 
 // 封面配色：[深色, 浅色]，用分层色块模拟渐变（不引入新原生依赖）

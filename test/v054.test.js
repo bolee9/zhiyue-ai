@@ -145,4 +145,11 @@ ok(appSrc.includes('aiVisible') && appSrc.includes('closeAiPanel'), '关AI弹窗
 ok(reader.includes("captureRef") && reader.includes("format: 'png'") && reader.includes('width: 1080'), '金句卡片 PNG 1080 导出');
 ok(reader.includes('选区太长') && reader.includes('showSelMore'), '词典超长提示/菜单更多折叠');
 ok(!reader.includes('dragPoint && selection'), '去重复黑气泡');
+// Aa 面板优化
+ok(reader.includes('aaMore') && reader.includes('更多排版'), 'Aa 更多排版二级');
+ok(reader.includes("height: '44%'"), 'Aa 主面板 44% 屏高');
+ok(!reader.includes('saveColors') && reader.includes('confirmHex'), '色块实时保存/Hex确认');
+ok(reader.includes('dragHandle') && reader.includes('定位当前章'), 'drag handle/目录定位');
+const themeSrc = fs.readFileSync(path.join(__dirname, '..', 'src/theme.js'), 'utf8');
+ok(themeSrc.includes("onAccent: '#10201A'") && themeSrc.includes("sub: '#9AA5A8'"), '夜间对比度修复');
 console.log('v054 ok -', n, 'assertions');

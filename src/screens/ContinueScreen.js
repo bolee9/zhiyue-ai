@@ -2,7 +2,7 @@ import React, { useEffect, useState, useCallback } from 'react';
 import { View, Text, FlatList, TouchableOpacity, StyleSheet, ScrollView } from 'react-native';
 import { listBooks, loadStats } from '../core/store';
 import { sortBooks, bookStatus, STATUS_LABEL, relativeTime, lastReadTime } from '../core/library';
-import { summarize, formatDuration } from '../core/stats';
+import { summarize } from '../core/stats';
 import BookCover from '../components/BookCover';
 import { COLORS, bookProgressRatio } from '../theme';
 
@@ -19,18 +19,27 @@ export default function ContinueScreen({ settings, onOpen, onListen, onGoShelf, 
 
   const byRecent = sortBooks(books.filter(b => bookStatus(b) !== 'todo'), 'recentRead');
   const current = byRecent.find(b => bookStatus(b) === 'reading') || byRecent[0];
-  const history = byRecent.slice(0, 20);
-  const goalSec = (settings.dailyGoalMin || 30) * 60;
-  const goalRatio = goalSec ? Math.min(1, todaySec / goalSec) : 0;
+  const history = byRecent.filter(b => !current || b.id !== current.id).slice(0, 20); // 历史不重复主卡那本
+  const goalMin = settings.dailyGoalMin || 30;
+  const todayMin = Math.floor(todaySec / 60);
+  const ProgressBar = ({ ratio }) => (
+    <View style={styles.progressTrack}>
+      <View style={[styles.progressFill,
+        { width: Math.max(0, Math.min(100, ratio * 100)) + '%' }]} />
+    </View>
+  );
 
   return (
     <ScrollView style={styles.root} contentContainerStyle={{ paddingBottom: 120 }}>
       <Text style={styles.title}>阅读</Text>
+      <Text style={styles.todayLine}>
+        今日已读 {todaySec > 0 && todayMin === 0 ? '不足 1' : todayMin} / {goalMin} 分钟
+      </Text>
 
 
       {current ? (
         <View style={styles.currentCard}>
-          <Text style={styles.sectionLabel}>继续阅读</Text>
+          <Text style={styles.sectionLabel}>上次读到</Text>
           <View style={styles.currentRow}>
             <View style={styles.currentCover}><BookCover book={current} /></View>
             <View style={{ flex: 1, marginLeft: 16 }}>
@@ -42,6 +51,7 @@ export default function ContinueScreen({ settings, onOpen, onListen, onGoShelf, 
                 已读 {Math.round(bookProgressRatio(current) * 100)}%
                 {lastReadTime(current) ? ' · ' + relativeTime(lastReadTime(current)) + '读过' : ''}
               </Text>
+              <ProgressBar ratio={bookProgressRatio(current)} />
               <View style={styles.currentActions}>
                 <TouchableOpacity style={styles.readBtn} onPress={() => onOpen(current)}>
                   <Text style={styles.readBtnText}>继续阅读</Text>
@@ -79,12 +89,13 @@ export default function ContinueScreen({ settings, onOpen, onListen, onGoShelf, 
             renderItem={({ item }) => (
               <TouchableOpacity style={styles.historyItem} onPress={() => onOpen(item)}>
                 <View style={{ width: 36 }}><BookCover book={item} size="mini" showProgress={false} /></View>
-                <View style={{ flex: 1, marginLeft: 14 }}>
+                <View style={{ flex: 1, marginLeft: 14, marginRight: 10 }}>
                   <Text style={styles.historyTitle} numberOfLines={1}>{item.title}</Text>
                   <Text style={styles.currentMeta}>
                     {STATUS_LABEL[bookStatus(item)]} · 已读 {Math.round(bookProgressRatio(item) * 100)}%
                     {lastReadTime(item) ? ' · ' + relativeTime(lastReadTime(item)) : ''}
                   </Text>
+                  <ProgressBar ratio={bookProgressRatio(item)} />
                 </View>
                 <Text style={styles.chevron}>›</Text>
               </TouchableOpacity>
@@ -126,6 +137,11 @@ const styles = StyleSheet.create({
   historyItem: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#FFFDF7',
                  borderRadius: 14, borderWidth: 0.5, borderColor: COLORS.line,
                  padding: 14, marginBottom: 12 },
-  historyTitle: { fontSize: 16, lineHeight: 22, fontWeight: '600', color: COLORS.ink },
+  historyTitle: { fontSize: 16, lineHeight: 22, fontWeight: '600', color: COLORS.ink, marginRight: 6 },
+  todayLine: { fontSize: 13, lineHeight: 19, color: COLORS.sub,
+               paddingHorizontal: 22, marginTop: 8 },
+  progressTrack: { height: 3, borderRadius: 2, backgroundColor: COLORS.accentSoft,
+                   marginTop: 10, overflow: 'hidden' },
+  progressFill: { height: 3, borderRadius: 2, backgroundColor: COLORS.accent },
   chevron: { fontSize: 20, lineHeight: 28, color: COLORS.faint },
 });

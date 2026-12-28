@@ -81,4 +81,11 @@ ok(disc.includes("item.kind !== 'catalog'") && disc.includes('♡ 想读'), '目
 ok(disc.includes('当前目录内筛选') && disc.includes('opdsNoSearch'), '不支持搜索改目录内筛选');
 ok(disc.includes('functionRow') && disc.includes('sourceSegments'), '顶栏功能Tab与书源条分开');
 ok(disc.includes("'书源·' + item.sourceName"), '单字徽章改书源·我');
+
+const cont = readSrc('src/screens/ContinueScreen.js');
+ok(cont.includes('b.id !== current.id'), '阅读历史过滤主卡书');
+ok(cont.includes('上次读到') && cont.includes('>继续阅读<'), '小标题上次读到/按钮保留');
+ok(cont.includes('progressTrack') && cont.includes('height: 3'), '细绿进度条');
+ok(cont.includes('marginRight: 10') && cont.includes('marginRight: 6'), '历史长书名避箭头');
+ok(cont.includes('今日已读') && cont.includes('goalMin'), '今日已读单行');
 console.log('v054 ok -', n, 'assertions');

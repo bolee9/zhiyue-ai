@@ -3,11 +3,14 @@ import {
   View, Text, TouchableOpacity, StyleSheet, Alert, TextInput, ActivityIndicator, Image,
   ScrollView, FlatList, RefreshControl, LayoutAnimation,
 } from 'react-native';
+import * as DocumentPicker from 'expo-document-picker';
+import * as FileSystem from 'expo-file-system';
 import { COLORS } from '../theme';
 import { loadPodcastSubs, savePodcastSubs } from '../core/store';
 import {
-  DEFAULT_PODCAST_SUBS, parsePodcastFeed, addSubscription, removeSubscription,
-  latestEpisodes, filterEpisodes, episodeMetaText,
+  DEFAULT_PODCAST_SUBS, RECOMMENDED_PODCASTS, parsePodcastFeed, addSubscription,
+  removeSubscription, latestEpisodes, filterEpisodes, episodeMetaText,
+  parseOpml, importSubscriptions,
 } from '../core/podcast';
 import { LISTEN_UI, LISTEN_V053, podcastAvatarText } from '../core/listenCenter';
 import PlayerIcon from '../components/PlayerIcon';
@@ -40,6 +43,8 @@ export default function PodcastCenter({
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState('all'); // all | played | unplayed
   const [menuOpen, setMenuOpen] = useState(false);
+  const [opmlDraft, setOpmlDraft] = useState('');
+  const [showOpmlPaste, setShowOpmlPaste] = useState(false);
   const now = podcastNow;
   const autoFetchedRef = useRef(false);
   const toastTimerRef = useRef(null);
@@ -137,6 +142,38 @@ export default function PodcastCenter({
     fetchFeed(r.sub, r.subs).catch(() => {});
   };
 
+  /** 推荐订阅一键订阅（已订阅显示状态；暂不可达的如实标注仍可订） */
+  const subscribeRecommended = async rec => {
+    if ((subs || []).some(s => s.url === rec.url)) { showToast('已订阅：' + rec.name); return; }
+    const r = importSubscriptions(subs || [], [rec]);
+    if (!r.added.length) { showToast('订阅失败，请重试'); return; }
+    await persistSubs(r.subs);
+    showToast('已订阅：' + rec.name);
+    fetchFeed(r.added[0], r.subs).catch(() =>
+      showToast(rec.name + ' 暂不可达，恢复后下拉刷新'));
+  };
+
+  /** OPML 批量导入：解析 xmlUrl 去重订阅，逐个静默拉取封面/节目 */
+  const importOpml = async text => {
+    const items = parseOpml(text);
+    if (!items.length) { Alert.alert('导入失败', '没有解析到订阅地址，请确认是 OPML 文件内容'); return; }
+    const r = importSubscriptions(subs || [], items);
+    await persistSubs(r.subs);
+    setOpmlDraft(''); setShowOpmlPaste(false);
+    showToast('OPML 导入 ' + r.added.length + ' 个' +
+      (r.skipped ? '，跳过重复 ' + r.skipped + ' 个' : ''));
+    r.added.forEach(sub => fetchFeed(sub, r.subs).catch(() => {}));
+  };
+
+  const pickOpmlFile = async () => {
+    try {
+      const res = await DocumentPicker.getDocumentAsync({ type: ['*/*'], copyToCacheDirectory: true });
+      if (res.canceled || !res.assets || !res.assets[0]) return;
+      const text = await FileSystem.readAsStringAsync(res.assets[0].uri);
+      await importOpml(text);
+    } catch (e) { Alert.alert('导入失败', e.message); }
+  };
+
   const doRemove = sub => {
     setMenuOpen(false);
     Alert.alert('取消订阅？', '「' + sub.name + '」将从订阅列表移除（不影响已听进度记录）', [
@@ -193,7 +230,8 @@ export default function PodcastCenter({
     return (
       <TouchableOpacity key={ep.id} style={styles.epRow} activeOpacity={0.7}
         onPress={() => onPlayEpisode && onPlayEpisode(sub, ep, queue)}>
-        {coverBox(sub, LISTEN_V053.epCoverSize, LISTEN_V053.epCoverRadius)}
+        {coverBox(ep.coverUrl ? { ...sub, coverUrl: ep.coverUrl } : sub,
+          LISTEN_V053.epCoverSize, LISTEN_V053.epCoverRadius)}
         <View style={styles.epMeta}>
           <Text style={[styles.epTitle, isNow && styles.epTitleNow]} numberOfLines={2}>
             {ep.title}
@@ -291,6 +329,50 @@ export default function PodcastCenter({
             activeOpacity={0.85}>
             <Text style={styles.saveText}>{dirty ? '保存订阅（未保存）' : '保存订阅'}</Text>
           </TouchableOpacity>
+
+          <Text style={styles.addSectionTitle}>推荐订阅</Text>
+          {RECOMMENDED_PODCASTS.map(rec => {
+            const subscribed = (subs || []).some(s => s.url === rec.url);
+            return (
+              <View key={rec.url} style={styles.recRow}>
+                {coverBox(rec, 44, 10)}
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.recName} numberOfLines={1}>{rec.name}</Text>
+                  {!rec.verified && <Text style={styles.recWarn}>当前不可达，恢复后可刷新</Text>}
+                </View>
+                <TouchableOpacity activeOpacity={0.8} disabled={subscribed}
+                  style={[styles.recBtn, subscribed && styles.recBtnDone]}
+                  onPress={() => subscribeRecommended(rec)}>
+                  <Text style={[styles.recBtnText, subscribed && styles.recBtnTextDone]}>
+                    {subscribed ? '已订阅' : '订阅'}
+                  </Text>
+                </TouchableOpacity>
+              </View>
+            );
+          })}
+
+          <Text style={styles.addSectionTitle}>OPML 批量导入</Text>
+          <View style={styles.opmlBtnRow}>
+            <TouchableOpacity style={styles.opmlBtn} activeOpacity={0.8} onPress={pickOpmlFile}>
+              <Text style={styles.opmlBtnText}>选择 OPML 文件</Text>
+            </TouchableOpacity>
+            <TouchableOpacity style={styles.opmlBtn} activeOpacity={0.8}
+              onPress={() => setShowOpmlPaste(v => !v)}>
+              <Text style={styles.opmlBtnText}>{showOpmlPaste ? '收起粘贴' : '粘贴 OPML 内容'}</Text>
+            </TouchableOpacity>
+          </View>
+          {showOpmlPaste && (
+            <>
+              <TextInput style={[styles.input, styles.opmlInput]} multiline
+                placeholder="粘贴 OPML 文件内容（<opml>…</opml>）"
+                placeholderTextColor={COLORS.faint} value={opmlDraft} autoCapitalize="none"
+                onChangeText={setOpmlDraft} />
+              <TouchableOpacity style={styles.saveBtn} activeOpacity={0.85}
+                onPress={() => importOpml(opmlDraft)}>
+                <Text style={styles.saveText}>导入 OPML 订阅</Text>
+              </TouchableOpacity>
+            </>
+          )}
         </View>
       )}
 
@@ -399,6 +481,27 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: 2 }, elevation: 3,
   },
   saveText: { color: '#fff', fontSize: 15, fontWeight: '700' },
+  addSectionTitle: {
+    fontSize: 14, lineHeight: 20, fontWeight: '800', color: COLORS.ink, marginTop: 10,
+  },
+  recRow: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 56 },
+  recName: { fontSize: 14, lineHeight: 20, fontWeight: '600', color: COLORS.ink },
+  recWarn: { fontSize: 11, lineHeight: 16, color: COLORS.danger, marginTop: 1 },
+  recBtn: {
+    minWidth: 64, minHeight: 36, borderRadius: 18, paddingHorizontal: 14,
+    backgroundColor: COLORS.accent, alignItems: 'center', justifyContent: 'center',
+  },
+  recBtnDone: { backgroundColor: COLORS.accentSoft },
+  recBtnText: { fontSize: 13, lineHeight: 18, fontWeight: '700', color: '#fff' },
+  recBtnTextDone: { color: COLORS.accent },
+  opmlBtnRow: { flexDirection: 'row', gap: 10 },
+  opmlBtn: {
+    flex: 1, minHeight: LISTEN_UI.hitMin, borderRadius: 12, alignItems: 'center',
+    justifyContent: 'center', backgroundColor: COLORS.card,
+    borderWidth: 0.5, borderColor: COLORS.line,
+  },
+  opmlBtnText: { fontSize: 14, lineHeight: 20, fontWeight: '600', color: COLORS.accent },
+  opmlInput: { minHeight: 96, textAlignVertical: 'top' },
   emptyCard: {
     backgroundColor: COLORS.card, borderRadius: 14, borderWidth: 0.5,
     borderColor: COLORS.line, padding: 16, marginTop: LISTEN_UI.titleGap,

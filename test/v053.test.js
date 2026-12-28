@@ -13,6 +13,7 @@ const {
 const {
   latestEpisodes, filterEpisodes, episodePlayed,
   formatEpisodeDate, episodeMetaText,
+  RECOMMENDED_PODCASTS, parsePodcastFeed, parseOpml, importSubscriptions,
 } = require('../src/core/podcast');
 
 // 规范常量
@@ -103,5 +104,57 @@ ok(!podSrc.includes('slice(0, 30)'), '节目不再截断 30 期平铺');
 ok(!podSrc.includes("setMsg('✓ 已刷新"), '刷新提示不再常驻');
 const app = require('../app.json').expo;
 eq(app.version, '0.5.3', 'version');
+
+// 推荐订阅预置与实测标注
+eq(RECOMMENDED_PODCASTS.length, 6, '推荐预置6个');
+eq(RECOMMENDED_PODCASTS.filter(r => r.verified).map(r => r.name),
+  ['硅谷101', '声动早咖啡', '市井雄心', '少数派播客'], '实测可达4个');
+eq(RECOMMENDED_PODCASTS.filter(r => !r.verified).map(r => r.name),
+  ['忽左忽右', 'JustPod制造'], 'JustPod 标注暂不可达不假装');
+
+// 节目级封面：itunes:image 优先，无则频道封面
+const feedXml = '<rss><channel><title>播客</title>' +
+  '<itunes:image href="https://x.com/channel.jpg"/>' +
+  '<item><title>有封面</title><enclosure url="https://x.com/1.mp3"/>' +
+  '<itunes:image href="https://x.com/ep1.jpg"/></item>' +
+  '<item><title>无封面</title><enclosure url="https://x.com/2.mp3"/>' +
+  '<media:thumbnail url="https://x.com/ep2.jpg"/></item>' +
+  '<item><title>回退频道</title><enclosure url="https://x.com/3.mp3"/></item>' +
+  '</channel></rss>';
+const parsed = parsePodcastFeed(feedXml);
+eq(parsed.coverUrl, 'https://x.com/channel.jpg', '频道封面 itunes:image');
+eq(parsed.episodes.map(e => e.coverUrl),
+  ['https://x.com/ep1.jpg', 'https://x.com/ep2.jpg', 'https://x.com/channel.jpg'],
+  '节目封面优先/缩略图/回退频道');
+eq(parsePodcastFeed('<rss><channel><title>x</title><image><url>https://x.com/i.png</url></image>' +
+  '<item><title>e</title><enclosure url="https://x.com/a.mp3"/></item></channel></rss>').coverUrl,
+  'https://x.com/i.png', '频道封面 image.url 回退');
+
+// OPML 解析：属性顺序/引号/嵌套/去重/无效剔除
+const opml = '<?xml version="1.0"?><opml><body>' +
+  '<outline text="文件夹"><outline type="rss" text="硅谷101" xmlUrl="https://feeds.fireside.fm/sv101/rss"/></outline>' +
+  "<outline xmlUrl='https://sspai.typlog.io/episodes/feed.xml' title='少数派'/>" +
+  '<outline text="重复" xmlUrl="https://feeds.fireside.fm/sv101/rss"/>' +
+  '<outline text="无地址"/>' +
+  '<outline text="坏地址" xmlUrl="not-a-url"/>' +
+  '</body></opml>';
+eq(parseOpml(opml), [
+  { name: '硅谷101', url: 'https://feeds.fireside.fm/sv101/rss' },
+  { name: '少数派', url: 'https://sspai.typlog.io/episodes/feed.xml' },
+], 'OPML 解析去重剔无效');
+eq(parseOpml(''), [], 'OPML 空内容');
+eq(parseOpml('纯文本无 outline'), [], 'OPML 非文件内容');
+
+// 批量导入去重（含与已有订阅重复、封面带入）
+const existing = [{ id: 'intel', name: '情报中心', url: 'https://bolee9.github.io/intel-podcast/feed.xml' }];
+const imp = importSubscriptions(existing, [
+  { name: '硅谷101', url: 'https://feeds.fireside.fm/sv101/rss', coverUrl: 'https://x.com/c.jpg' },
+  { name: '情报中心副本', url: 'https://bolee9.github.io/intel-podcast/feed.xml' },
+  { name: '坏', url: 'nope' },
+]);
+eq([imp.added.length, imp.skipped, imp.subs.length], [1, 2, 2], '批量导入去重计数');
+eq(imp.added[0].coverUrl, 'https://x.com/c.jpg', '导入带封面');
+ok(podSrc.includes('推荐订阅') && podSrc.includes('OPML 批量导入'), '添加页推荐+OPML入口');
+ok(podSrc.includes('当前不可达'), '失效源界面标注');
 
 console.log('v053 ok -', n, 'assertions');

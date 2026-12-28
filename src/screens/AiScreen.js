@@ -28,6 +28,7 @@ export default function AiScreen({ settings, book: propBook, content: propConten
   const [messages, setMessages] = useState([]);
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(false);
+  const [aiFuncOpen, setAiFuncOpen] = useState(true);
   const listRef = useRef(null);
   const genRef = useRef(0); // 清空代次：清空后在途的 persist/回复不得复活旧消息
   const bookId = book ? book.id : 'general';
@@ -65,6 +66,8 @@ export default function AiScreen({ settings, book: propBook, content: propConten
   useEffect(() => {
     loadAiChats().then(chats => setMessages(chats[bookId] || []));
   }, [bookId]);
+  // 有对话自动折叠 AI 功能区，给正文让位
+  useEffect(() => { if (messages.length > 0) setAiFuncOpen(false); }, [messages.length > 0]);
 
   const sentActionRef = useRef(0);
   const sentExplainRef = useRef(0);
@@ -198,7 +201,8 @@ export default function AiScreen({ settings, book: propBook, content: propConten
         </TouchableOpacity>
       )}
 
-      <Accordion title="AI 功能" icon="voice" count={quickActions.length + (showBrainEntry ? 1 : 0)}>
+      <Accordion title="AI 功能" icon="voice" count={quickActions.length + (showBrainEntry ? 1 : 0)}
+        open={aiFuncOpen} onToggle={setAiFuncOpen}>
         <View style={styles.quickGrid}>
           {quickActions.map(a => (
             <TouchableOpacity key={a.key} disabled={busy}
@@ -330,7 +334,7 @@ const styles = StyleSheet.create({
   bubble: { maxWidth: '86%', borderRadius: 16, paddingHorizontal: 16, paddingVertical: 12 },
   bubbleAi: { backgroundColor: '#FFFDF7', borderWidth: 0.5, borderColor: COLORS.line },
   bubbleUser: { backgroundColor: COLORS.accent },
-  bubbleText: { fontSize: 15, lineHeight: 24, color: COLORS.ink },
+  bubbleText: { fontSize: 16, lineHeight: 26, color: COLORS.ink },
   bubbleTextUser: { color: '#fff' },
   saveNoteBtn: { fontSize: 12, lineHeight: 17, color: COLORS.accent, marginTop: 6, marginLeft: 4 },
   busyRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 24, paddingBottom: 8 },

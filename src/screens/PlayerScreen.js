@@ -209,31 +209,42 @@ export default function PlayerScreen({
       roleStopRef.current = speakParagraph(answer, settings, {
         onDone: () => {}, onError: () => {},
       });
-    } catch (e) { Alert.alert('陪读失败', e.message); }
+    } catch (e) { setAdvMsg('陪读失败：' + e.message); }
     finally { setAdvBusy(''); }
   };
+  const withTimeout = (promise, ms, label) => Promise.race([
+    promise,
+    new Promise((_, reject) => setTimeout(() => reject(new Error(label + '超时，请重试或用文字提问')), ms)),
+  ]);
   const toggleRecording = async () => {
     try {
       if (recording) {
         setRecording(false);
-        await recordingRef.current.stopAndUnloadAsync();
+        await withTimeout(recordingRef.current.stopAndUnloadAsync(), 10000, '停止录音');
         const uri = recordingRef.current.getURI();
         recordingRef.current = null;
         setAdvMsg('识别中…');
-        const text = await transcribeAudio(settings, uri);
+        const text = await withTimeout(transcribeAudio(settings, uri), 60000, '语音识别');
         setCompanionText(text);
         await askCompanion(text);
       } else {
-        const perm = await Audio.requestPermissionsAsync();
-        if (!perm.granted) { Alert.alert('未获得麦克风权限', '请在系统设置中允许，或用下方文字提问'); return; }
+        const perm = await withTimeout(Audio.requestPermissionsAsync(), 15000, '麦克风权限请求');
+        if (!perm.granted) {
+          setAdvMsg('未获得麦克风权限：请在系统设置里允许知阅 AI 使用麦克风，或用下方文字提问');
+          return;
+        }
         await Audio.setAudioModeAsync({ allowsRecordingIOS: true, playsInSilentModeIOS: true });
-        const { recording: rec } = await Audio.Recording.createAsync(
-          Audio.RecordingOptionsPresets.HIGH_QUALITY);
+        const { recording: rec } = await withTimeout(Audio.Recording.createAsync(
+          Audio.RecordingOptionsPresets.HIGH_QUALITY), 10000, '启动录音');
         recordingRef.current = rec;
         setRecording(true);
         setAdvMsg('录音中，再点一次结束并提问');
       }
-    } catch (e) { setRecording(false); Alert.alert('语音陪读失败', e.message); }
+    } catch (e) {
+      setRecording(false);
+      recordingRef.current = null;
+      setAdvMsg('语音陪读失败：' + e.message + '（可改用下方文字提问）');
+    }
   };
 
   useEffect(() => {
@@ -389,11 +400,10 @@ export default function PlayerScreen({
         ]}
       />
 
-      {/* 统一弹出面板：倍速/定时/播放列表/睡眠/更多同一容器 */}
-      <Modal visible={!!panel} animationType="slide" transparent
-        onRequestClose={() => setPanel(null)}>
-        <TouchableOpacity style={styles.sheetMask} activeOpacity={1}
-          onPress={() => setPanel(null)}>
+      {/* 统一弹出面板：页内绝对定位浮层（非 Modal，避免 Modal 叠 Modal 卡死） */}
+      {!!panel && (
+        <TouchableOpacity style={[styles.sheetMask, { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 40 }]}
+          activeOpacity={1} onPress={() => setPanel(null)}>
           <View style={styles.moreSheet} onStartShouldSetResponder={() => true}>
             <View style={styles.sheetHandle} />
             <Text style={styles.panelTitle}>{sheetTitle}</Text>
@@ -468,6 +478,7 @@ export default function PlayerScreen({
                     onPress={() => companionText.trim() && askCompanion(companionText.trim())}>
                     <Text style={styles.companionBtnText}>{advBusy === 'companion' ? '思考中…' : '文字提问'}</Text>
                   </TouchableOpacity>
+                  {!!advMsg && <Text style={styles.sheetHint}>{advMsg}</Text>}
                   {!!companionAnswer && <Text style={styles.companionAnswer}>{companionAnswer}</Text>}
                 </View>
                   ) : (
@@ -569,7 +580,7 @@ export default function PlayerScreen({
             </ScrollView>
           </View>
         </TouchableOpacity>
-      </Modal>
+      )}
 
       {sleepDim > 0 && (
         <View pointerEvents="none" style={{ position: 'absolute', top: 0, left: 0, right: 0,

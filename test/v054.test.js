@@ -201,4 +201,12 @@ const srcScreen2 = fs.readFileSync(path.join(__dirname, '..', 'src/screens/Sourc
 ok(!srcScreen2.includes("{ key: 'web', label: '网页导入' }"), '手动添加移出网页导入Tab');
 ok(srcScreen2.includes('REST API（进阶）') && srcScreen2.includes('不懂 JSON 就用 OPDS'), 'REST通俗说明');
 ok(srcScreen2.includes('ListHeaderComponent') && !srcScreen2.includes('marginHorizontal: 20, marginTop: 16'), '自动搜集进滚动防裁切');
+// AI助手修复
+const playerSrc = fs.readFileSync(path.join(__dirname, '..', 'src/screens/PlayerScreen.js'), 'utf8');
+ok(!playerSrc.includes('<Modal visible={!!panel}'), '播放面板去Modal叠Modal');
+ok(playerSrc.includes('withTimeout') && playerSrc.includes('未获得麦克风权限'), '录音超时/权限友好提示');
+const appJson = fs.readFileSync(path.join(__dirname, '..', 'app.json'), 'utf8');
+ok(appJson.includes('NSMicrophoneUsageDescription'), '麦克风权限描述已配置');
+ok(aiScreen.includes('aiFuncOpen') && aiScreen.includes('messages.length > 0'), '有对话自动折叠AI功能');
+ok(aiScreen.includes('fontSize: 16, lineHeight: 26'), 'AI正文16px行高1.6');
 console.log('v054 ok -', n, 'assertions');

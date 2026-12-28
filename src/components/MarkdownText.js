@@ -39,7 +39,7 @@ export default function MarkdownText({ text, color }) {
   );
 }
 const styles = StyleSheet.create({
-  body: { fontSize: 15, lineHeight: 23 },
+  body: { fontSize: 16, lineHeight: 26 },
   para: { marginBottom: 8 },
   heading: { fontWeight: '700', color: COLORS.accent, marginTop: 10, marginBottom: 6 },
   hBig: { fontSize: 17, lineHeight: 24 },
@@ -51,7 +51,7 @@ const styles = StyleSheet.create({
   hr: { height: 0.5, backgroundColor: COLORS.line, marginVertical: 10 },
   codeBlock: { backgroundColor: '#EFE9DA', borderRadius: 10, padding: 12, marginVertical: 8 },
   codeBlockText: { fontFamily: 'Courier', fontSize: 13, lineHeight: 19, color: COLORS.ink },
-  listRow: { flexDirection: 'row', marginBottom: 5, paddingLeft: 2 },
-  marker: { width: 24, fontSize: 15, lineHeight: 23, fontWeight: '700' },
+  listRow: { flexDirection: 'row', marginBottom: 5, paddingLeft: 0 },
+  marker: { width: 18, fontSize: 16, lineHeight: 26, fontWeight: '700' },
   quote: { borderLeftWidth: 3, borderLeftColor: COLORS.accent, paddingLeft: 12, marginVertical: 8 },
 });

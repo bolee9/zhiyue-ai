@@ -405,7 +405,7 @@ export default function SourcesScreen({ settings, onSettingsChange, onBack }) {
               {field('授权 Header 名（可选）', 'headerName', '授权 Header 名（可选，如 Authorization）',
                 { autoCapitalize: 'none' })}
               {field('授权 Header 值（可选，存本地）', 'headerValue', '授权 Header 值（可选，仅存手机本地）',
-                { autoCapitalize: 'none', secureTextEntry: true })}
+                { autoCapitalize: 'none', autoCorrect: false, autoComplete: 'off', textContentType: 'none', secureTextEntry: true })}
             </>)}
             {form.kind === 'rest' && (
               <>

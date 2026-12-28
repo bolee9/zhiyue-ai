@@ -217,4 +217,9 @@ ok(outline[2].inline[0].text === '孙节点文字', '子节点文字不丢失');
 const mdSrc = fs.readFileSync(path.join(__dirname, '..', 'src/components/MarkdownText.js'), 'utf8');
 ok(mdSrc.includes('outlineCard') && mdSrc.includes('minWidth: 520') && mdSrc.includes('listNested'), '横滑导图卡片+竖线大纲');
 ok(aiScreen.includes('send(a.prompt, a.bookLevel, a.label)'), '快捷按钮气泡只显示动作名');
+// 语音配置修复
+const settingsSrc = fs.readFileSync(path.join(__dirname, '..', 'src/screens/SettingsScreen.js'), 'utf8');
+ok(settingsSrc.includes('voiceDrafts') && settingsSrc.includes('switchVoicePlatform'), '切类型独立草稿不串数据');
+ok(settingsSrc.includes('textContentType="none"') && settingsSrc.includes('autoComplete="off"'), 'Key输入防保存密码弹窗');
+ok(settingsSrc.includes('validateVoiceUrl') && settingsSrc.includes('zhiyue-sync'), 'URL校验拦截同步地址误填');
 console.log('v054 ok -', n, 'assertions');

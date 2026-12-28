@@ -135,17 +135,41 @@ export default function SettingsScreen({ settings, onChange, onBack, onDataResto
     voice: defaultVoiceFor(platform || 'azure') });
   const [voiceForm, setVoiceForm] = useState(null); // null=未打开表单
   const [voiceFormBase, setVoiceFormBase] = useState(null);
+  const [voiceDrafts, setVoiceDrafts] = useState({}); // 各类型独立草稿，切类型不串数据
+  const switchVoicePlatform = key => {
+    setVoiceDrafts(d => ({ ...d, [voiceForm.platform]: voiceForm }));
+    const draft = voiceDrafts[key];
+    if (draft) { setVoiceForm(draft); return; }
+    const blank = blankVoiceForm(key);
+    blank.id = voiceForm.id || '';
+    if (voiceForm.name && key !== 'siliconflow') blank.name = voiceForm.name;
+    setVoiceForm(blank);
+  };
+  const validateVoiceUrl = form => {
+    const url = (form.url || '').trim();
+    if (!/^https?:\/\//i.test(url)) return '请输入以 http:// 或 https:// 开头的地址';
+    let host = '';
+    try { host = new URL(url).hostname; } catch (e) { return '地址格式不正确，请检查'; }
+    if (!host || (host !== 'localhost' && !host.includes('.'))) return '地址域名不正确，请检查';
+    if (form.platform === 'siliconflow' && /zhiyue-sync|workers\.dev/i.test(url)) {
+      return '这是同步/代理地址，不是硅基流动 API 地址。硅基流动默认地址为 ' + SILICONFLOW_BASE_URL;
+    }
+    if ((form.platform === 'siliconflow' || form.platform === 'openai') && !form.token.trim()) {
+      return '请填写 API Key（仅保存在本机）';
+    }
+    return '';
+  };
   const [testingId, setTestingId] = useState(null);
   const voiceDirty = !!voiceForm && JSON.stringify(voiceForm) !== JSON.stringify(voiceFormBase);
   const openVoiceForm = cfg => {
     const form = cfg ? { ...cfg } : blankVoiceForm('azure');
+    setVoiceDrafts(cfg ? { [cfg.platform]: form } : {});
     setVoiceForm(form); setVoiceFormBase(form);
   };
   const saveVoiceForm = () => {
     if (!voiceForm.name.trim()) { Alert.alert('请填名称', '给这个语音配置起个名字'); return; }
-    if (!/^https?:\/\//i.test(voiceForm.url.trim())) {
-      Alert.alert('地址不正确', '请输入以 http:// 或 https:// 开头的代理/API 地址'); return;
-    }
+    const urlErr = validateVoiceUrl(voiceForm);
+    if (urlErr) { Alert.alert('配置不正确', urlErr); return; }
     const isNew = !voiceForm.id;
     const { settings: next } = upsertConfig(migrated, voiceForm, isNew);
     applySettings(next, isNew ? '语音配置已保存并设为当前使用' : '语音配置已保存并生效');
@@ -451,12 +475,7 @@ export default function SettingsScreen({ settings, onChange, onBack, onDataResto
               <View style={[styles.chips, { justifyContent: 'flex-start', marginBottom: 12 }]}>
                 {PLATFORMS.map(pl => (
                   <TouchableOpacity key={pl.key}
-                    onPress={() => setVoiceForm(f => ({ ...f, platform: pl.key,
-                      voice: defaultVoiceFor(pl.key),
-                      name: f.name || (pl.key === 'siliconflow' ? '硅基流动' : f.name),
-                      url: pl.key === 'siliconflow' && !f.url ? SILICONFLOW_BASE_URL : f.url,
-                      model: pl.key === 'openai' ? 'tts-1'
-                        : pl.key === 'siliconflow' ? SILICONFLOW_MODELS[0].id : f.model }))}
+                    onPress={() => switchVoicePlatform(pl.key)}
                     style={[styles.chip, voiceForm.platform === pl.key && styles.chipOn]}>
                     <Text style={[styles.chipText, voiceForm.platform === pl.key && styles.chipTextOn]}>{pl.label}</Text>
                   </TouchableOpacity>
@@ -480,7 +499,7 @@ export default function SettingsScreen({ settings, onChange, onBack, onDataResto
                 {voiceForm.platform === 'siliconflow' ? '硅基流动 API Key（必填，仅保存在本机）'
                   : voiceForm.platform === 'openai' ? 'API Key（仅保存在本机）' : '代理令牌（可选，X-Proxy-Token）'}
               </Text>
-              <TextInput style={styles.input} autoCapitalize="none" secureTextEntry
+              <TextInput style={styles.input} autoCapitalize="none" autoCorrect={false} autoComplete="off" textContentType="none" secureTextEntry
                 placeholder={voiceForm.platform === 'azure' || voiceForm.platform === 'custom' ? '可选' : 'sk-…'}
                 placeholderTextColor={COLORS.faint} value={voiceForm.token}
                 onChangeText={v => setVoiceForm(f => ({ ...f, token: v }))} />
@@ -526,9 +545,8 @@ export default function SettingsScreen({ settings, onChange, onBack, onDataResto
                 </TouchableOpacity>
                 <TouchableOpacity style={styles.testBtn} disabled={testingId === 'draft'}
                   onPress={() => {
-                    if (!/^https?:\/\//i.test(voiceForm.url.trim())) {
-                      Alert.alert('地址不正确', '请先填写以 http:// 或 https:// 开头的地址'); return;
-                    }
+                    const urlErr = validateVoiceUrl(voiceForm);
+                    if (urlErr) { Alert.alert('配置不正确', urlErr); return; }
                     testConfig(voiceForm);
                   }}>
                   <Text style={styles.testBtnText}>{testingId === 'draft' ? '测试中…' : '测试'}</Text>
@@ -591,7 +609,7 @@ export default function SettingsScreen({ settings, onChange, onBack, onDataResto
             onChangeText={v => setAiDraft(d => ({ ...d, aiBaseUrl: v }))} />
           <Text style={[styles.inputLabel, { marginTop: 16 }]}>API Key（仅保存在本机）</Text>
           <TextInput style={styles.input} placeholder="sk-…"
-            placeholderTextColor={COLORS.faint} autoCapitalize="none" secureTextEntry
+            placeholderTextColor={COLORS.faint} autoCapitalize="none" autoCorrect={false} autoComplete="off" textContentType="none" secureTextEntry
             value={aiDraft.aiApiKey}
             onChangeText={v => setAiDraft(d => ({ ...d, aiApiKey: v }))} />
           <Text style={[styles.inputLabel, { marginTop: 16 }]}>模型名（如 deepseek-chat / gpt-4o-mini）</Text>

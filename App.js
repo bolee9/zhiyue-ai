@@ -321,6 +321,8 @@ export default function App() {
           onJumpChapter={i => playerRef.current?.jump(i, 0)}
           onNext={() => playerRef.current?.next()}
           onSettingsChange={changeSettings}
+          onRead={() => { setShowPlayer(false); setReaderBookId(session.book.id); }}
+          onBookChange={book => setSession(prev => (prev ? { ...prev, book } : prev))}
           onSpeedChange={speed => {
             changeSettings({ ...settings, ttsSpeed: speed });
             if (session) {

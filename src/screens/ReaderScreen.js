@@ -11,8 +11,8 @@ import { normalizeHex, contrastRatio } from '../core/colors';
 import { isImagePara, imageParaName } from '../core/parsers';
 import {
   HIGHLIGHT_COLORS, highlightColor, normalizeSelection, rangeStart, rangeEnd,
-  selectionText, expandSelection, pointToOffset, rangeRects, highlightRange, hitTestRects, menuPosition,
-  toLocalPoint, handleDragPoint,
+  selectionText, expandSelection, pointToOffsetLayout, rangeRectsLayout, normalizeLayoutLines,
+  highlightRange, hitTestRects, menuPosition, toLocalPoint, handleDragPoint,
 } from '../core/selection';
 import { Clipboard } from 'react-native';
 import { saveProgress, updateBook, addNote, deleteNote, updateNote, loadVocab, saveVocab } from '../core/store';
@@ -78,6 +78,9 @@ export default function ReaderScreen({
   const barAnim = useRef(new Animated.Value(0)).current; // 工具栏滑入滑出
   const itemFramesRef = useRef([]); // 分页模式各片段布局（与 frames state 同步）
   const [frames, setFrames] = useState([]);
+  // 真实行布局（onTextLayout）：选区落点/高亮按真实换行映射，替代估算字宽（不精准根因）
+  const textLayoutsRef = useRef([]);
+  const [textLayouts, setTextLayouts] = useState([]);
   const pageOriginRef = useRef({ x: 0, y: 0 }); // 阅读容器在屏幕上的原点（坐标校准）
   const pageBoxRef = useRef(null);
   // 文字选区（微信读书式）：长按出现选区+双手柄，松手出菜单；点已划线出改色菜单
@@ -149,16 +152,19 @@ export default function ReaderScreen({
     [book.notes, chapter]);
   const highlightRects = useMemo(() => chapterHighlights.map(note => ({
     note,
-    rects: rangeRects(pageItems, frames, selMetrics, highlightRange(note, ch.paragraphs)),
+    rects: rangeRectsLayout(pageItems, frames, textLayouts, selMetrics, highlightRange(note, ch.paragraphs)),
   })), [chapterHighlights, pageItems, frames, selMetrics, ch]);
   const selectionRects = useMemo(
-    () => (selection ? rangeRects(pageItems, frames, selMetrics, selection) : []),
+    () => (selection ? rangeRectsLayout(pageItems, frames, textLayouts, selMetrics, selection) : []),
     [selection, pageItems, frames, selMetrics]);
   // 手势回调里用的最新值 refs
   const selCtxRef = useRef({});
-  selCtxRef.current = { pageItems, frames, selMetrics, paragraphs: ch.paragraphs, highlightRects };
+  selCtxRef.current = { pageItems, frames, textLayouts, selMetrics, paragraphs: ch.paragraphs, highlightRects };
   useEffect(() => { clearSelection(); }, [chapter]); // 切章清选区
-  useEffect(() => { itemFramesRef.current = []; setFrames([]); }, [page, chapter, layout.w, layout.h]);
+  useEffect(() => {
+    itemFramesRef.current = []; setFrames([]);
+    textLayoutsRef.current = []; setTextLayouts([]);
+  }, [page, chapter, layout.w, layout.h, settings.fontSize, settings.lineHeight, settings.marginH, settings.fontFamily]);
 
   const chapterChars = useMemo(
     () => content.chapters.map(c => c.paragraphs.reduce((n, p) => n + p.length, 0)),
@@ -241,7 +247,7 @@ export default function ReaderScreen({
     const { x, y } = toLocalPoint(px, py, pageOriginRef.current);
     setDragPoint({ x, y });
     const ctx = selCtxRef.current;
-    const pos = pointToOffset(ctx.pageItems, ctx.frames, ctx.selMetrics, x, y);
+    const pos = pointToOffsetLayout(ctx.pageItems, ctx.frames, ctx.textLayouts, ctx.selMetrics, x, y);
     anchorRef.current = pos;
     selectingRef.current = true;
     setActiveNoteId(null);
@@ -252,7 +258,7 @@ export default function ReaderScreen({
     const { x, y } = toLocalPoint(px, py, pageOriginRef.current);
     setDragPoint({ x, y });
     const ctx = selCtxRef.current;
-    const pos = pointToOffset(ctx.pageItems, ctx.frames, ctx.selMetrics, x, y);
+    const pos = pointToOffsetLayout(ctx.pageItems, ctx.frames, ctx.textLayouts, ctx.selMetrics, x, y);
     if (anchorRef.current) setSelection(normalizeSelection(anchorRef.current, pos));
   };
   const selGestureRef = useRef({});
@@ -494,7 +500,7 @@ export default function ReaderScreen({
     const range = selectionRef.current;
     if (!range) return;
     const ctx = selCtxRef.current;
-    const pos = pointToOffset(ctx.pageItems, ctx.frames, ctx.selMetrics, x, y);
+    const pos = pointToOffsetLayout(ctx.pageItems, ctx.frames, ctx.textLayouts, ctx.selMetrics, x, y);
     const other = which === 'start' ? rangeEnd(range) : rangeStart(range);
     setSelection(normalizeSelection(pos, other));
   };
@@ -629,6 +635,18 @@ export default function ReaderScreen({
               </TouchableOpacity>
             ) : (
               <Text key={page + '-' + i + '-' + it.para + '-' + it.start}
+                onTextLayout={e => {
+                  const lines = normalizeLayoutLines(e.nativeEvent.lines, it.text);
+                  const prev = textLayoutsRef.current[i];
+                  const sig = lines.map(l => l.start + ':' + l.end).join('|');
+                  if (!prev || prev._sig !== sig) {
+                    lines._sig = sig;
+                    const next = [...textLayoutsRef.current];
+                    next[i] = lines;
+                    textLayoutsRef.current = next;
+                    setTextLayouts(next);
+                  }
+                }}
                 onLayout={e => {
                   const f = e.nativeEvent.layout;
                   const prev = itemFramesRef.current[i];

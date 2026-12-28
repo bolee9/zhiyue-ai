@@ -10,6 +10,7 @@ import {
   speakParagraph, speakWithVoice, transcribeAudio, initAudioMode,
 } from '../core/tts';
 import { askAi, isAiConfigured, chapterContext } from '../core/ai';
+import { updateBook, addNote } from '../core/store';
 import {
   audiobookPlan, sleepFade, summaryHeadPrompt, roleAnnotatePrompt,
   parseRoleSegments, assignRoleVoices,
@@ -20,6 +21,7 @@ const SPEEDS = [0.8, 1.0, 1.25, 1.5, 2.0, 2.5];
 export default function PlayerScreen({
   visible, book, content, position, playing, settings,
   onClose, onToggle, onPrev, onNext, onJumpChapter, onSettingsChange, onSpeedChange,
+  onRead, onBookChange,
 }) {
   const { chapter, paragraph } = position;
   const ch = content.chapters[chapter];
@@ -247,10 +249,37 @@ export default function PlayerScreen({
       (voicesForPlatform(activeConfig.platform).find(v => v.id === activeConfig.voice)?.name || activeConfig.voice)
     : '系统语音（免费）';
 
-  const IconBtn = ({ icon, label, onPress, active }) => (
+  const shareExcerpt = async () => {
+    setShowMore(false);
+    await Share.share({ title: book.title,
+      message: nowText + '\n——《' + book.title + '》' + (ch?.title || '') });
+  };
+  const addBookmarkHere = async () => {
+    const marks = [...(book.bookmarks || [])];
+    if (marks.some(m => m.chapter === chapter && m.paragraph === paragraph)) {
+      Alert.alert('已收藏', '当前位置已有书签'); return;
+    }
+    marks.push({ chapter, paragraph, at: Date.now(), excerpt: nowText.slice(0, 60) });
+    const u = await updateBook(book.id, { bookmarks: marks });
+    if (u && onBookChange) onBookChange(u);
+    setAdvMsg('已收藏当前位置书签');
+  };
+  const highlightHere = async () => {
+    const text = String(ch?.paragraphs[paragraph] || '');
+    const u = await addNote(book.id, { kind: 'highlight', chapter, paragraph,
+      startOffset: 0, endParagraph: paragraph, endOffset: text.length,
+      color: 'gold', excerpt: text.slice(0, 500), text: '' });
+    if (u && onBookChange) onBookChange(u);
+    setAdvMsg('已划线当前段落');
+  };
+  const IconBtn = ({ icon, label, onPress, active, boxed }) => (
     <TouchableOpacity style={styles.iconBtn} onPress={onPress} hitSlop={8}>
-      <Text style={[styles.iconGlyph, active && styles.iconGlyphOn]}>{icon}</Text>
-      <Text style={[styles.iconLabel, active && styles.iconGlyphOn]}>{label}</Text>
+      {boxed
+        ? <View style={[styles.iconBox, active && styles.iconBoxOn]}>
+            <Text style={[styles.iconBoxText, active && styles.iconGlyphOn]}>{icon}</Text>
+          </View>
+        : <Text style={[styles.iconGlyph, active && styles.iconGlyphOn]}>{icon}</Text>}
+      {!!label && <Text style={[styles.iconLabel, active && styles.iconGlyphOn]}>{label}</Text>}
     </TouchableOpacity>
   );
   const nowText = String(ch?.paragraphs[paragraph] || '').startsWith('\u0001IMG:')
@@ -306,16 +335,17 @@ export default function PlayerScreen({
 
         {!!advMsg && <Text style={styles.hint}>{advMsg}</Text>}
 
-        {/* 一排简洁线性图标：缓存 / 倍速 / 音色 / 更多 */}
+        {/* 喜马拉雅式第一行五图标：下载 / 倍速 / 音色 / 文稿 / 更多 */}
         <View style={styles.iconRow}>
           <IconBtn icon="⤓" label={caching ? Math.round(cacheProgress * 100) + '%'
               : cacheState && cacheState.total > 0 && cacheState.cached >= cacheState.total
-                ? '已缓存' : '缓存本章'}
+                ? '已缓存' : '下载'}
             onPress={doCacheChapter} active={caching} />
-          <IconBtn icon={settings.ttsSpeed + 'x'} label="倍速"
+          <IconBtn boxed icon={settings.ttsSpeed.toFixed(2).replace(/0$/, '') + 'x'} label="倍速"
             onPress={() => { setShowSpeed(v => !v); setShowTimer(false); }} active={showSpeed} />
-          <IconBtn icon="♪" label="音色" onPress={() => setShowVoicePicker(true)} />
-          <IconBtn icon="···" label="更多" onPress={() => setShowMore(v => !v)} active={showMore} />
+          <IconBtn boxed icon="音" label="音色" onPress={() => setShowVoicePicker(true)} />
+          <IconBtn icon="▤" label="文稿" onPress={() => setShowText(v => !v)} active={showText} />
+          <IconBtn icon="···" label="更多" onPress={() => setShowMore(true)} />
         </View>
 
         {showSpeed && (
@@ -354,7 +384,7 @@ export default function PlayerScreen({
             </View>
             <View style={styles.timeRow}>
               <Text style={styles.timeText}>{timeEst.pos}</Text>
-              <Text style={styles.timeText}>全书 {percent}%</Text>
+              <Text style={styles.timeText}>{activeConfig ? '云端语音' : '系统语音'} · 全书 {percent}%</Text>
               <Text style={styles.timeText}>{timeEst.total}</Text>
             </View>
           </View>
@@ -369,13 +399,13 @@ export default function PlayerScreen({
             <Text style={styles.ctrlIcon}>☰</Text>
           </TouchableOpacity>
           <TouchableOpacity hitSlop={10} onPress={onPrev}>
-            <Text style={styles.ctrlIcon}>⏮</Text>
+            <Text style={styles.ctrlIcon}>|◀◀</Text>
           </TouchableOpacity>
           <TouchableOpacity style={styles.playBtn} onPress={onToggle} activeOpacity={0.85}>
             <Text style={styles.playIcon}>{playing ? '❚❚' : '▶'}</Text>
           </TouchableOpacity>
           <TouchableOpacity hitSlop={10} onPress={onNext}>
-            <Text style={styles.ctrlIcon}>⏭</Text>
+            <Text style={styles.ctrlIcon}>▶▶|</Text>
           </TouchableOpacity>
           <TouchableOpacity hitSlop={10}
             onPress={() => { setShowTimer(v => !v); setShowSpeed(false); }}>
@@ -383,51 +413,92 @@ export default function PlayerScreen({
           </TouchableOpacity>
         </View>
 
-        {/* 更多功能（收纳区，默认隐藏） */}
-        {showMore && (
-          <ScrollView style={styles.moreWrap} showsVerticalScrollIndicator={false}>
-            <TouchableOpacity style={styles.voiceRow} onPress={() => setShowVoicePicker(true)}>
-              <Text style={styles.voiceLabel}>音色</Text>
-              <Text style={styles.voiceValue}>{voiceName} ›</Text>
-            </TouchableOpacity>
+        {/* 更多：底部白色圆角面板（喜马拉雅式） */}
+        <Modal visible={showMore} animationType="slide" transparent
+          onRequestClose={() => setShowMore(false)}>
+          <TouchableOpacity style={styles.sheetMask} activeOpacity={1}
+            onPress={() => setShowMore(false)}>
+            <View style={styles.moreSheet} onStartShouldSetResponder={() => true}>
+              <View style={styles.sheetHandle} />
+              <View style={styles.sheetTopRow}>
+                {[
+                  { icon: '↗', label: '分享', fn: shareExcerpt },
+                  { icon: '▤', label: '播放器样式', fn: () => { setShowText(v => !v); setShowMore(false); } },
+                  { icon: '♡', label: '收藏书签', fn: () => { addBookmarkHere(); setShowMore(false); } },
+                  { icon: '﹏', label: '划线本段', fn: () => { highlightHere(); setShowMore(false); } },
+                ].map(it => (
+                  <TouchableOpacity key={it.label} style={styles.sheetTopItem} onPress={it.fn}>
+                    <View style={styles.sheetCircle}><Text style={styles.sheetCircleIcon}>{it.icon}</Text></View>
+                    <Text style={styles.sheetTopLabel}>{it.label}</Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+              <ScrollView showsVerticalScrollIndicator={false}>
+                <TouchableOpacity style={styles.sheetRow}
+                  onPress={() => { setShowMore(false); setShowVoicePicker(true); }}>
+                  <Text style={styles.sheetLabel}>⚙  播放设置（音色）</Text>
+                  <Text style={styles.sheetValue}>{voiceName} ›</Text>
+                </TouchableOpacity>
+                <View style={styles.sheetRow}>
+                  <Text style={styles.sheetLabel}>≫  自动跳过片头（章节标题）</Text>
+                  <TouchableOpacity style={[styles.switchTrack, settings.ttsSkipTitle !== false && styles.switchOn]}
+                    onPress={() => onSettingsChange({ ...settings, ttsSkipTitle: settings.ttsSkipTitle === false })}>
+                    <View style={[styles.switchThumb, settings.ttsSkipTitle !== false && styles.switchThumbOn]} />
+                  </TouchableOpacity>
+                </View>
+                <TouchableOpacity style={styles.sheetRow}
+                  onPress={() => { setShowMore(false); setShowSpeed(true); }}>
+                  <Text style={styles.sheetLabel}>♫  音质音效（倍速）</Text>
+                  <Text style={styles.sheetValue}>{settings.ttsSpeed}x ›</Text>
+                </TouchableOpacity>
+                <TouchableOpacity style={styles.sheetRow}
+                  onPress={() => { setShowMore(false); if (onRead) onRead(); else onClose(); }}>
+                  <Text style={styles.sheetLabel}>▤  边听边看（阅读页）</Text>
+                  <Text style={styles.sheetValue}>›</Text>
+                </TouchableOpacity>
+                <TouchableOpacity style={styles.sheetRow}
+                  onPress={() => { setShowMore(false); doCacheChapter(); }}>
+                  <Text style={styles.sheetLabel}>＋  添加到听单（缓存整章）</Text>
+                  <Text style={styles.sheetValue}>{caching ? '缓存中…' : '›'}</Text>
+                </TouchableOpacity>
             {!!settings.featAudiobook && (
-              <TouchableOpacity style={styles.voiceRow} onPress={() => doExportAudiobook(false)}>
-                <Text style={styles.voiceLabel}>导出本章有声书 MP3</Text>
-                <Text style={styles.voiceValue}>{advBusy === 'export' ? '导出中…' : '分集分享 ›'}</Text>
+              <TouchableOpacity style={styles.sheetRow} onPress={() => doExportAudiobook(false)}>
+                <Text style={styles.sheetLabel}>导出本章有声书 MP3</Text>
+                <Text style={styles.sheetValue}>{advBusy === 'export' ? '导出中…' : '分集分享 ›'}</Text>
               </TouchableOpacity>
             )}
             {!!settings.featAudiobook && (
-              <TouchableOpacity style={styles.voiceRow} onPress={() => doExportAudiobook(true)}>
-                <Text style={styles.voiceLabel}>整本导出有声书</Text>
-                <Text style={styles.voiceValue}>全部章节 ›</Text>
+              <TouchableOpacity style={styles.sheetRow} onPress={() => doExportAudiobook(true)}>
+                <Text style={styles.sheetLabel}>整本导出有声书</Text>
+                <Text style={styles.sheetValue}>全部章节 ›</Text>
               </TouchableOpacity>
             )}
             {!!settings.featSleep && (
-              <TouchableOpacity style={styles.voiceRow} onPress={doSleepMode}>
-                <Text style={styles.voiceLabel}>睡前模式</Text>
-                <Text style={styles.voiceValue}>{sleepDim > 0 ? '渐弱中，点按关闭' : '20分钟渐弱 ›'}</Text>
+              <TouchableOpacity style={styles.sheetRow} onPress={doSleepMode}>
+                <Text style={styles.sheetLabel}>睡前模式</Text>
+                <Text style={styles.sheetValue}>{sleepDim > 0 ? '渐弱中，点按关闭' : '20分钟渐弱 ›'}</Text>
               </TouchableOpacity>
             )}
             {!!settings.featSummaryHead && (
-              <TouchableOpacity style={styles.voiceRow} onPress={doSummaryHead}>
-                <Text style={styles.voiceLabel}>章节摘要片头</Text>
-                <Text style={styles.voiceValue}>{advBusy === 'summary' ? '生成中…' : 'AI 前情提要 ›'}</Text>
+              <TouchableOpacity style={styles.sheetRow} onPress={doSummaryHead}>
+                <Text style={styles.sheetLabel}>章节摘要片头</Text>
+                <Text style={styles.sheetValue}>{advBusy === 'summary' ? '生成中…' : 'AI 前情提要 ›'}</Text>
               </TouchableOpacity>
             )}
             {!!settings.featRoleVoicing && (
-              <TouchableOpacity style={styles.voiceRow} onPress={doRoleVoicing}>
-                <Text style={styles.voiceLabel}>角色配音朗读本章</Text>
-                <Text style={styles.voiceValue}>{advBusy === 'role' ? '播放中，点按停止' : 'AI 标注多音色 ›'}</Text>
+              <TouchableOpacity style={styles.sheetRow} onPress={doRoleVoicing}>
+                <Text style={styles.sheetLabel}>角色配音朗读本章</Text>
+                <Text style={styles.sheetValue}>{advBusy === 'role' ? '播放中，点按停止' : 'AI 标注多音色 ›'}</Text>
               </TouchableOpacity>
             )}
             {!!settings.featVoiceCompanion && (
               <View style={styles.companionBox}>
-                <TouchableOpacity style={styles.voiceRow} onPress={toggleRecording}>
-                  <Text style={styles.voiceLabel}>{recording ? '结束录音并提问' : '语音提问（陪读）'}</Text>
-                  <Text style={styles.voiceValue}>{recording ? '● 录音中' : '开口问 ›'}</Text>
+                <TouchableOpacity style={styles.sheetRow} onPress={toggleRecording}>
+                  <Text style={styles.sheetLabel}>{recording ? '结束录音并提问' : '语音提问（陪读）'}</Text>
+                  <Text style={styles.sheetValue}>{recording ? '● 录音中' : '开口问 ›'}</Text>
                 </TouchableOpacity>
                 <TextInput style={styles.companionInput} placeholder="或打字提问，如：刚才这段什么意思？"
-                  placeholderTextColor="rgba(255,255,255,0.45)" value={companionText}
+                  placeholderTextColor="#9AA39D" value={companionText}
                   onChangeText={setCompanionText} />
                 <TouchableOpacity style={styles.companionBtn}
                   onPress={() => companionText.trim() && askCompanion(companionText.trim())}>
@@ -436,13 +507,16 @@ export default function PlayerScreen({
                 {!!companionAnswer && <Text style={styles.companionAnswer}>{companionAnswer}</Text>}
               </View>
             )}
-            <Text style={styles.hint}>
+            <Text style={styles.sheetHint}>
               {activeConfig
                 ? '云端神经语音支持后台播放与锁屏控制'
                 : '系统语音免费离线；锁屏听书请点上方音色切换云端配置'}
             </Text>
-          </ScrollView>
-        )}
+
+              </ScrollView>
+            </View>
+          </TouchableOpacity>
+        </Modal>
 
         {/* 目录 */}
         <Modal visible={showCatalog} animationType="slide" transparent
@@ -497,8 +571,8 @@ const styles = StyleSheet.create({
   scriptHiddenHint: { fontSize: 13, color: 'rgba(255,255,255,0.55)' },
   hint: { fontSize: 12, lineHeight: 17, color: 'rgba(255,255,255,0.6)',
           textAlign: 'center', marginTop: 10 },
-  iconRow: { flexDirection: 'row', justifyContent: 'space-around', marginTop: 14 },
-  iconBtn: { alignItems: 'center', minWidth: 64, paddingVertical: 4 },
+  iconRow: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 16, paddingHorizontal: 2 },
+  iconBtn: { alignItems: 'center', minWidth: 56, paddingVertical: 4 },
   iconGlyph: { fontSize: 22, lineHeight: 28, color: '#fff' },
   iconGlyphOn: { color: '#E8C87E' },
   iconLabel: { fontSize: 11, lineHeight: 15, color: 'rgba(255,255,255,0.7)', marginTop: 3 },
@@ -519,23 +593,46 @@ const styles = StyleSheet.create({
   controls: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
               marginTop: 22, paddingHorizontal: 6 },
   ctrlIcon: { fontSize: 26, lineHeight: 34, color: '#fff' },
-  playBtn: { width: 82, height: 82, borderRadius: 41,
-             backgroundColor: 'rgba(255,255,255,0.18)',
+  playBtn: { width: 86, height: 86, borderRadius: 43,
+             backgroundColor: 'rgba(255,255,255,0.20)',
              alignItems: 'center', justifyContent: 'center' },
   playIcon: { color: '#fff', fontSize: 28, lineHeight: 38, fontWeight: '700' },
-  moreWrap: { maxHeight: 300, marginTop: 16 },
+  iconBox: { borderWidth: 1.4, borderColor: 'rgba(255,255,255,0.9)', borderRadius: 9,
+             paddingHorizontal: 7, paddingVertical: 2, minWidth: 40, alignItems: 'center' },
+  iconBoxOn: { borderColor: '#E8C87E' },
+  iconBoxText: { fontSize: 14, lineHeight: 19, color: '#fff', fontWeight: '600' },
+  moreSheet: { maxHeight: '78%', backgroundColor: '#FFFFFF', borderTopLeftRadius: 24,
+               borderTopRightRadius: 24, paddingHorizontal: 22, paddingBottom: 30 },
+  sheetHandle: { alignSelf: 'center', width: 44, height: 5, borderRadius: 3,
+                 backgroundColor: '#D8DCD9', marginTop: 10, marginBottom: 20 },
+  sheetTopRow: { flexDirection: 'row', justifyContent: 'space-around', marginBottom: 14 },
+  sheetTopItem: { alignItems: 'center', minWidth: 72 },
+  sheetCircle: { width: 62, height: 62, borderRadius: 31, backgroundColor: '#F2F4F3',
+                 alignItems: 'center', justifyContent: 'center' },
+  sheetCircleIcon: { fontSize: 25, lineHeight: 32, color: '#2B3330' },
+  sheetTopLabel: { fontSize: 13, lineHeight: 18, color: '#2B3330', marginTop: 9 },
+  sheetRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',
+              paddingVertical: 17, borderBottomWidth: 0.5, borderBottomColor: '#EEF0EE' },
+  sheetLabel: { fontSize: 16, lineHeight: 22, color: '#232A27', flex: 1 },
+  sheetValue: { fontSize: 14, lineHeight: 20, color: '#8A938E', marginLeft: 12 },
+  sheetHint: { fontSize: 12, lineHeight: 17, color: '#8A938E', textAlign: 'center', marginTop: 14 },
+  switchTrack: { width: 52, height: 31, borderRadius: 16, backgroundColor: '#D9DEDB',
+                 justifyContent: 'center', paddingHorizontal: 3 },
+  switchOn: { backgroundColor: '#1F3D33' },
+  switchThumb: { width: 25, height: 25, borderRadius: 13, backgroundColor: '#fff' },
+  switchThumbOn: { alignSelf: 'flex-end' },
   voiceRow: { flexDirection: 'row', justifyContent: 'space-between',
               backgroundColor: 'rgba(255,255,255,0.10)', borderRadius: 14,
               padding: 15, marginTop: 10 },
   voiceLabel: { fontSize: 15, lineHeight: 21, color: '#fff' },
   voiceValue: { fontSize: 14, lineHeight: 21, color: 'rgba(255,255,255,0.7)' },
   companionBox: { gap: 10 },
-  companionInput: { borderWidth: 0.5, borderColor: 'rgba(255,255,255,0.3)', borderRadius: 12,
-                    padding: 12, fontSize: 15, color: '#fff', marginTop: 10 },
-  companionBtn: { backgroundColor: 'rgba(255,255,255,0.18)', borderRadius: 12,
+  companionInput: { borderWidth: 0.5, borderColor: '#D8DCD9', borderRadius: 12,
+                    padding: 12, fontSize: 15, color: '#232A27', marginTop: 10 },
+  companionBtn: { backgroundColor: '#1F3D33', borderRadius: 12,
                   paddingVertical: 11, alignItems: 'center' },
   companionBtnText: { color: '#fff', fontSize: 15, fontWeight: '600' },
-  companionAnswer: { fontSize: 14, lineHeight: 22, color: '#fff' },
+  companionAnswer: { fontSize: 14, lineHeight: 22, color: '#232A27' },
   sheetMask: { flex: 1, backgroundColor: 'rgba(0,0,0,0.45)', justifyContent: 'flex-end' },
   sheet: { height: '72%', backgroundColor: '#FFFDF7', borderTopLeftRadius: 20,
            borderTopRightRadius: 20, paddingBottom: 26 },

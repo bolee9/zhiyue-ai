@@ -216,8 +216,151 @@ function handleDragPoint(base, dx, dy) {
   return { x: base.x + dx, y: base.y + dy };
 }
 
+/**
+ * 精细字形宽度（相对字号 em）。旧模型 CJK=1/其余=0.5 太粗：
+ * 拉丁字母比例宽差异大（i≈0.28em、m≈0.86em）、数字≈0.56em、空格≈0.28em，
+ * 混排时 x 映射逐字漂移。配合真实行宽校准（见 pointToOffsetLayout）误差压到 0 字。
+ */
+const GLYPH_W = {
+  i: 0.28, l: 0.28, j: 0.30, f: 0.33, t: 0.36, r: 0.39, I: 0.33,
+  m: 0.86, w: 0.80, M: 0.88, W: 0.96, ' ': 0.28,
+  '.': 0.30, ',': 0.30, ':': 0.32, ';': 0.32, '!': 0.34, '?': 0.52,
+  "'": 0.26, '"': 0.38, '(': 0.36, ')': 0.36, '-': 0.36, '/': 0.34,
+  '·': 0.30, '—': 1.0, '…': 1.0,
+};
+function glyphWidth(ch) {
+  if (!ch) return 0;
+  if (GLYPH_W[ch] != null) return GLYPH_W[ch];
+  const code = ch.charCodeAt(0);
+  if (code >= 0x30 && code <= 0x39) return 0.56; // 数字
+  if (code >= 0x41 && code <= 0x5a) return 0.68; // 大写拉丁
+  if (code >= 0x61 && code <= 0x7a) return 0.52; // 小写拉丁
+  if (code >= 0x1100) return 1; // CJK/全角标点/假名/谚文
+  return 0.5;
+}
+function glyphTextWidth(text) {
+  let w = 0;
+  for (const ch of String(text || '')) w += glyphWidth(ch);
+  return w;
+}
+
+/**
+ * onTextLayout 原生行 -> 带偏移的行 [{text,start,end,x,y,w,h}]（相对片段文本）。
+ * 原生 lines[i].text 是真实换行结果（iOS/Android 可能带行尾空格），
+ * 顺序在原文中定位每行起点；找不到时按游标+行长兜底。
+ */
+function normalizeLayoutLines(rawLines, itemText) {
+  const text = String(itemText || '');
+  const out = [];
+  let cursor = 0;
+  for (const raw of rawLines || []) {
+    let lineText = String(raw.text || '');
+    // 去行尾空白（原生常把换行点空格算进本行），偏移以原文为准
+    const trimmed = lineText.replace(/[ \t]+$/, '');
+    let start = text.indexOf(trimmed, cursor);
+    if (start < 0 || !trimmed) { start = cursor; lineText = trimmed; }
+    else lineText = trimmed;
+    const end = Math.min(text.length, start + lineText.length);
+    out.push({
+      text: text.slice(start, end), start, end,
+      x: raw.x || 0, y: raw.y || 0,
+      w: raw.width || 0, h: raw.height || 0,
+    });
+    cursor = end;
+    while (cursor < text.length && text[cursor] === ' ') cursor++; // 跳过行首被吞空格
+  }
+  return out;
+}
+
+/** 行内 x（相对行左）-> 行内字符下标：估算宽按真实行宽等比校准后取最近字界 */
+function columnInLine(line, relX, fontSize) {
+  const est = glyphTextWidth(line.text) * fontSize;
+  const scale = est > 0 && line.w > 0 ? line.w / est : 1;
+  let acc = 0;
+  for (let i = 0; i < line.text.length; i++) {
+    const cw = glyphWidth(line.text[i]) * fontSize * scale;
+    if (relX < acc + cw / 2) return i;
+    acc += cw;
+  }
+  return line.text.length;
+}
+
+/** 行内字符下标 -> 行内 x（校准后） */
+function xInLine(line, col, fontSize) {
+  const est = glyphTextWidth(line.text) * fontSize;
+  const scale = est > 0 && line.w > 0 ? line.w / est : 1;
+  return glyphTextWidth(line.text.slice(0, col)) * fontSize * scale;
+}
+
+/**
+ * 真实行布局版 pointToOffset：layouts 与 items 平行（normalizeLayoutLines 结果或 null）。
+ * 有真实行时：按行 y/h 定行（不再估算换行）、按真实行宽校准定列——落点误差 0 字级。
+ * 无布局时回退估算版。
+ */
+function pointToOffsetLayout(items, frames, layouts, metrics, x, y) {
+  if (!layouts || !layouts.some(l => l && l.length)) {
+    return pointToOffset(items, frames, metrics, x, y);
+  }
+  let idx = items.findIndex((_, i) => frames[i] && y >= frames[i].y && y <= frames[i].y + frames[i].h);
+  if (idx < 0) {
+    let best = Infinity;
+    items.forEach((_, i) => {
+      if (!frames[i]) return;
+      const d = y < frames[i].y ? frames[i].y - y : y - (frames[i].y + frames[i].h);
+      if (d < best) { best = d; idx = i; }
+    });
+    if (idx < 0) idx = 0;
+  }
+  const item = items[idx];
+  const frame = frames[idx] || { x: metrics.marginH, y: 0, h: metrics.linePx };
+  const lines = layouts[idx];
+  if (!lines || !lines.length) return pointToOffset(items, frames, metrics, x, y);
+  const relY = y - frame.y;
+  let line = lines[lines.length - 1];
+  for (const l of lines) {
+    if (relY < l.y + l.h) { line = l; break; }
+  }
+  const col = columnInLine(line, x - frame.x - line.x, metrics.fontSize);
+  return { para: item.para, offset: item.start + line.start + col };
+}
+
+/** 真实行布局版 rangeRects：高亮矩形与真实行对齐，不再漂移 */
+function rangeRectsLayout(items, frames, layouts, metrics, range) {
+  if (!layouts || !layouts.some(l => l && l.length)) {
+    return rangeRects(items, frames, metrics, range);
+  }
+  const rects = [];
+  (items || []).forEach((item, i) => {
+    const frame = frames[i];
+    const lines = layouts[i];
+    if (!frame || !lines || !lines.length) return;
+    if (item.para < range.startPara || item.para > range.endPara) return;
+    const from = item.para === range.startPara ? range.startOffset : 0;
+    const to = item.para === range.endPara ? range.endOffset : Infinity;
+    const a = Math.max(item.start, from) - item.start;
+    const b = Math.min(item.end, to) - item.start;
+    if (b <= a) return;
+    for (const line of lines) {
+      const segA = Math.max(a, line.start);
+      const segB = Math.min(b, line.end);
+      if (segB <= segA) continue;
+      const x1 = xInLine(line, segA - line.start, metrics.fontSize);
+      const x2 = xInLine(line, segB - line.start, metrics.fontSize);
+      rects.push({
+        x: frame.x + line.x + x1,
+        y: frame.y + line.y,
+        w: Math.max(2, x2 - x1),
+        h: line.h || metrics.linePx,
+      });
+    }
+  });
+  return rects;
+}
+
 module.exports = {
   menuPosition, toLocalPoint, handleDragPoint,
+  glyphWidth, glyphTextWidth, normalizeLayoutLines,
+  pointToOffsetLayout, rangeRectsLayout,
   HIGHLIGHT_COLORS, highlightColor, comparePos, normalizeSelection,
   rangeStart, rangeEnd, selectionText, expandSelection, wrapLines,
   pointToOffset, rangeRects, highlightRange, hitTestRects,

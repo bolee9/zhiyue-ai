@@ -11,6 +11,7 @@ export default function BookCover({ book, size = 'grid', showProgress = true }) 
   const [dark, light] = coverPalette(book);
   const ratio = bookProgressRatio(book);
   const dims = size === 'large' ? { w: 168, h: 238, title: 24, author: 13 }
+    : size === 'small' ? { w: 54, h: 76, title: 11, author: 0 }
     : size === 'mini' ? { w: 36, h: 50, title: 9, author: 0 }
     : { w: '100%', h: undefined, title: 16, author: 11 };
 

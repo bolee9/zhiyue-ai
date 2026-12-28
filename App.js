@@ -318,6 +318,7 @@ export default function App() {
           onClose={() => setShowPlayer(false)}
           onToggle={togglePlay}
           onPrev={() => playerRef.current?.prev()}
+          onJumpChapter={i => playerRef.current?.jump(i, 0)}
           onNext={() => playerRef.current?.next()}
           onSettingsChange={changeSettings}
           onSpeedChange={speed => {

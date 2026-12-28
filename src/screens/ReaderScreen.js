@@ -12,6 +12,7 @@ import { isImagePara, imageParaName } from '../core/parsers';
 import {
   HIGHLIGHT_COLORS, highlightColor, normalizeSelection, rangeStart, rangeEnd,
   selectionText, expandSelection, pointToOffset, rangeRects, highlightRange, hitTestRects, menuPosition,
+  toLocalPoint, handleDragPoint,
 } from '../core/selection';
 import { Clipboard } from 'react-native';
 import { saveProgress, updateBook, addNote, deleteNote, updateNote, loadVocab, saveVocab } from '../core/store';
@@ -77,6 +78,8 @@ export default function ReaderScreen({
   const barAnim = useRef(new Animated.Value(0)).current; // 工具栏滑入滑出
   const itemFramesRef = useRef([]); // 分页模式各片段布局（与 frames state 同步）
   const [frames, setFrames] = useState([]);
+  const pageOriginRef = useRef({ x: 0, y: 0 }); // 阅读容器在屏幕上的原点（坐标校准）
+  const pageBoxRef = useRef(null);
   // 文字选区（微信读书式）：长按出现选区+双手柄，松手出菜单；点已划线出改色菜单
   const [selection, setSelectionState] = useState(null);
   const selectionRef = useRef(null);
@@ -155,6 +158,7 @@ export default function ReaderScreen({
   const selCtxRef = useRef({});
   selCtxRef.current = { pageItems, frames, selMetrics, paragraphs: ch.paragraphs, highlightRects };
   useEffect(() => { clearSelection(); }, [chapter]); // 切章清选区
+  useEffect(() => { itemFramesRef.current = []; setFrames([]); }, [page, chapter, layout.w, layout.h]);
 
   const chapterChars = useMemo(
     () => content.chapters.map(c => c.paragraphs.reduce((n, p) => n + p.length, 0)),
@@ -233,7 +237,8 @@ export default function ReaderScreen({
   // 段落 Text 不挂 onPress/onLongPress，否则抢占 responder（旧版点按不灵根因之一）。
   // 旧划线根因：只有整段划线、无选区/手柄/偏移，excerpt 截断且整段底纹，还原必然不准。
   const menuRef = useRef(null);
-  const startSelectionAt = (x, y) => {
+  const startSelectionAt = (px, py) => {
+    const { x, y } = toLocalPoint(px, py, pageOriginRef.current);
     setDragPoint({ x, y });
     const ctx = selCtxRef.current;
     const pos = pointToOffset(ctx.pageItems, ctx.frames, ctx.selMetrics, x, y);
@@ -243,7 +248,8 @@ export default function ReaderScreen({
     setSelMenu(null);
     setSelection(expandSelection(ctx.paragraphs, pos));
   };
-  const dragSelectionTo = (x, y) => {
+  const dragSelectionTo = (px, py) => {
+    const { x, y } = toLocalPoint(px, py, pageOriginRef.current);
     setDragPoint({ x, y });
     const ctx = selCtxRef.current;
     const pos = pointToOffset(ctx.pageItems, ctx.frames, ctx.selMetrics, x, y);
@@ -291,8 +297,9 @@ export default function ReaderScreen({
       const isTap = Math.abs(g.dx) < 12 && Math.abs(g.dy) < 12 && !wasLong;
       if (isTap) {
         // 点已划线：优先出划线菜单（改色/删/复制/笔记），不翻页
+        const lp = toLocalPoint(g.x0, g.y0, pageOriginRef.current);
         const hit = selCtxRef.current.highlightRects
-          .find(h => hitTestRects(h.rects, g.x0, g.y0));
+          .find(h => hitTestRects(h.rects, lp.x, lp.y));
         if (hit) {
           setActiveNoteId(hit.note.id);
           setSelection(highlightRange(hit.note, selCtxRef.current.paragraphs));
@@ -591,7 +598,12 @@ export default function ReaderScreen({
     <View style={[styles.root, { backgroundColor: theme.bg }]}
       onLayout={e => setLayout({ w: e.nativeEvent.layout.width, h: e.nativeEvent.layout.height })}>
       {readMode === 'page' ? (
-        <View style={{ flex: 1 }} {...panResponder.panHandlers}>
+        <View style={{ flex: 1 }} ref={pageBoxRef} {...panResponder.panHandlers}
+          onLayout={() => {
+            if (pageBoxRef.current && pageBoxRef.current.measureInWindow) {
+              pageBoxRef.current.measureInWindow((x, y) => { pageOriginRef.current = { x, y }; });
+            }
+          }}>
           <Animated.View style={{ flex: 1, transform: [{ translateX: pageAnim }],
             paddingLeft: settings.marginH ?? READER_LAYOUT.marginH,
             paddingRight: dualPage ? layout.w / 2 + 12 : (settings.marginH ?? READER_LAYOUT.marginH),
@@ -620,7 +632,8 @@ export default function ReaderScreen({
                 onLayout={e => {
                   const f = e.nativeEvent.layout;
                   const prev = itemFramesRef.current[i];
-                  if (!prev || Math.abs(prev.y - f.y) > 0.5 || Math.abs(prev.h - f.h) > 0.5) {
+                  if (!prev || Math.abs(prev.x - f.x) > 0.5 || Math.abs(prev.y - f.y) > 0.5 ||
+                      Math.abs(prev.w - f.w) > 0.5 || Math.abs(prev.h - f.h) > 0.5) {
                     const next = [...itemFramesRef.current];
                     next[i] = f;
                     itemFramesRef.current = next;
@@ -1234,12 +1247,18 @@ export default function ReaderScreen({
 /** 选区手柄：圆点+竖线，可拖动精确调整起止字；拒绝父级手势抢占 */
 function SelectionHandle({ x, y, stem, onDrag, onRelease }) {
   const cbRef = useRef({});
-  cbRef.current = { onDrag, onRelease };
+  cbRef.current = { onDrag, onRelease, x, y };
+  const baseRef = useRef(null); // 按下时锚定的文字点，拖动用增量（防圆点偏移跳行）
   const responder = useMemo(() => PanResponder.create({
     onStartShouldSetPanResponder: () => true,
     onMoveShouldSetPanResponder: () => true,
     onPanResponderTerminationRequest: () => false,
-    onPanResponderMove: (_, g) => cbRef.current.onDrag(g.moveX, g.moveY),
+    onPanResponderGrant: () => { baseRef.current = { x: cbRef.current.x, y: cbRef.current.y }; },
+    onPanResponderMove: (_, g) => {
+      const base = baseRef.current || { x: cbRef.current.x, y: cbRef.current.y };
+      const p = handleDragPoint(base, g.dx, g.dy);
+      cbRef.current.onDrag(p.x, p.y);
+    },
     onPanResponderRelease: () => cbRef.current.onRelease(),
     onPanResponderTerminate: () => cbRef.current.onRelease(),
   }), []);
@@ -1319,7 +1338,7 @@ const styles = StyleSheet.create({
   chapterHead: { marginBottom: 18, marginTop: 0 },
   chapterTitle: { fontSize: 22, fontWeight: '700', lineHeight: 30 },
   chapterMeta: { fontSize: 12, lineHeight: 17, marginTop: 8 },
-  para: { marginBottom: 16, textAlign: 'justify', borderRadius: 4 },
+  para: { marginBottom: 16, textAlign: 'left', borderRadius: 4 }, // 左对齐：justify 拉伸字距会使选区 x 映射失真
   chapterFoot: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 30 },
   footBtn: { borderWidth: 1, borderRadius: 22, paddingHorizontal: 34, paddingVertical: 12 },
   topBar: { position: 'absolute', top: 0, left: 0, right: 0, paddingTop: 54, paddingBottom: 12,

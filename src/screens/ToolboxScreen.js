@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import {
   View, Text, TouchableOpacity, StyleSheet, ScrollView, Alert, Share,
-  TextInput, Linking, ActivityIndicator,
+  TextInput, ActivityIndicator,
 } from 'react-native';
 import * as FileSystem from 'expo-file-system';
 import { COLORS } from '../theme';
@@ -13,9 +13,8 @@ import {
   BUILTIN_SOURCE_UPDATES, SOURCE_UPDATE_URL, mergeSourceUpdates,
 } from '../core/advanced';
 import { scheduleDailyReminder, cancelDailyReminder } from '../core/reminder';
+import PodcastCenter from './PodcastCenter';
 
-const PODCAST_FEED = 'https://bolee9.github.io/intel-podcast/feed.xml';
-const PODCAST_CDN = 'https://cdn.jsdelivr.net/gh/bolee9/intel-podcast@main/feed.xml';
 
 function Card({ title, children }) {
   return (
@@ -55,7 +54,6 @@ export default function ToolboxScreen({ settings, onSettingsChange, onBack, sess
   const [quizAnswers, setQuizAnswers] = useState({});
   const [translations, setTranslations] = useState(null);
   const [quote, setQuote] = useState('');
-  const [episodes, setEpisodes] = useState(null);
   const [sourceMsg, setSourceMsg] = useState('');
 
   useEffect(() => { loadVocab().then(setVocab); }, []);
@@ -125,23 +123,6 @@ export default function ToolboxScreen({ settings, onSettingsChange, onBack, sess
     finally { setBusy(''); }
   };
 
-  const doIntel = async () => {
-    setBusy('intel');
-    try {
-      let xml = '';
-      try { xml = await (await fetch(PODCAST_FEED)).text(); }
-      catch (e) { xml = await (await fetch(PODCAST_CDN)).text(); }
-      const items = [...xml.matchAll(/<item>([\s\S]*?)<\/item>/g)].slice(0, 8).map(m => {
-        const title = (/<title>(?:<!\[CDATA\[)?([\s\S]*?)(?:\]\]>)?<\/title>/.exec(m[1]) || [])[1] || '';
-        const url = (/<enclosure[^>]*url="([^"]+)"/.exec(m[1]) || [])[1] || '';
-        const date = (/<pubDate>([^<]+)<\/pubDate>/.exec(m[1]) || [])[1] || '';
-        return { title: title.trim(), url, date };
-      }).filter(x => x.title);
-      if (!items.length) throw new Error('播客源暂无节目');
-      setEpisodes(items);
-    } catch (e) { Alert.alert('获取情报简报失败', e.message); }
-    finally { setBusy(''); }
-  };
 
   const doSourceUpdate = async () => {
     setBusy('source');
@@ -219,7 +200,7 @@ export default function ToolboxScreen({ settings, onSettingsChange, onBack, sess
         <Toggle label="语音陪读" hint="播放页录音提问，AI 回答并朗读" value={!!settings.featVoiceCompanion} onChange={v => set({ featVoiceCompanion: v })} />
         <Toggle label="金句卡片" hint="选区/下方生成分享图" value={!!settings.featQuoteCard} onChange={v => set({ featQuoteCard: v })} />
         <Toggle label="对照翻译" value={!!settings.featTranslation} onChange={v => set({ featTranslation: v })} />
-        <Toggle label="情报中心联动" hint="在此听每日情报简报" value={!!settings.featIntel} onChange={v => set({ featIntel: v })} />
+        <Toggle label="简报中心（播客订阅）" hint="自己添加 RSS，App 内播放" value={!!settings.featIntel} onChange={v => set({ featIntel: v })} />
         <Toggle label="书源自动搜集" hint="合法中文源一键导入+失效检测" value={!!settings.featSourceAuto} onChange={v => set({ featSourceAuto: v })} />
       </Card>
 
@@ -313,20 +294,8 @@ export default function ToolboxScreen({ settings, onSettingsChange, onBack, sess
       )}
 
       {!!settings.featIntel && (
-        <Card title="情报中心简报">
-          <View style={styles.pad}>
-            <ActionBtn label="获取最新简报节目" busy={busy === 'intel'} onPress={doIntel} />
-            {(episodes || []).map((e, i) => (
-              <TouchableOpacity key={i} style={styles.quizOpt}
-                onPress={() => e.url && Linking.openURL(e.url)}>
-                <Text style={styles.rowLabel}>{e.title}</Text>
-                <Text style={styles.rowHint}>{e.date} · 点按播放/打开</Text>
-              </TouchableOpacity>
-            ))}
-            <TouchableOpacity onPress={() => Linking.openURL(PODCAST_FEED)}>
-              <Text style={styles.link}>播客订阅地址：{PODCAST_FEED}</Text>
-            </TouchableOpacity>
-          </View>
+        <Card title="简报中心（播客订阅）">
+          <PodcastCenter />
         </Card>
       )}
 

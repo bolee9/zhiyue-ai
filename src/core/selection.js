@@ -108,8 +108,12 @@ function pointToOffset(items, frames, metrics, x, y) {
   const capacity = metrics.capacity || metrics.charsPerLine;
   const lines = wrapLines(item.text, capacity);
   const actualLinePx = frame.h > 0 ? frame.h / lines.length : metrics.linePx;
-  const lineIdx = Math.min(lines.length - 1,
-    Math.max(0, Math.floor((y - frame.y) / actualLinePx)));
+  const relY = y - frame.y;
+  let lineIdx = Math.floor(relY / actualLinePx);
+  // 行中心吸附：手指在行下半部偏下时不提前跳到下一行（拖动不跳字）
+  if (lineIdx >= 0 && lineIdx < lines.length - 1 &&
+      relY - lineIdx * actualLinePx > actualLinePx * 0.85) lineIdx += 1;
+  lineIdx = Math.min(lines.length - 1, Math.max(0, lineIdx));
   const line = lines[lineIdx];
   const originX = frame.x != null ? frame.x : metrics.marginH;
   const targetWeight = Math.max(0, (x - originX) / metrics.fontSize);
@@ -193,8 +197,27 @@ function menuPosition(rects, screenW, screenH, menuW, menuH) {
   return { left, top: Math.min(bottom + 14, screenH - menuH - 24), placement: 'below', arrowX };
 }
 
+/**
+ * 页面坐标 -> 阅读容器坐标。手势 x0/moveX 是屏幕页面坐标，
+ * frames 是容器内布局坐标，容器不在屏幕原点时（状态栏/安全区）必须先减原点，
+ * 否则长按落点整体偏移数行（乱跳不精准根因之一）。
+ */
+function toLocalPoint(pageX, pageY, origin) {
+  const o = origin || { x: 0, y: 0 };
+  return { x: pageX - (o.x || 0), y: pageY - (o.y || 0) };
+}
+
+/**
+ * 手柄拖动目标点：以按下时手柄锚定的文字点为基准 + 手指位移。
+ * 旧版直接用手指绝对坐标，手柄圆点在文字上方/下方约 26pt，
+ * 一拖就跳一行；增量法保证拖多少走多少。
+ */
+function handleDragPoint(base, dx, dy) {
+  return { x: base.x + dx, y: base.y + dy };
+}
+
 module.exports = {
-  menuPosition,
+  menuPosition, toLocalPoint, handleDragPoint,
   HIGHLIGHT_COLORS, highlightColor, comparePos, normalizeSelection,
   rangeStart, rangeEnd, selectionText, expandSelection, wrapLines,
   pointToOffset, rangeRects, highlightRange, hitTestRects,

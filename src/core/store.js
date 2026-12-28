@@ -13,6 +13,8 @@ const SEARCH_HISTORY_KEY = 'zhiyue.searchHistory.v1';
 const AI_CHATS_KEY = 'zhiyue.aiChats.v1';
 const STATS_KEY = 'zhiyue.stats.v1';
 const VOCAB_KEY = 'zhiyue.vocab.v1';
+const PODCAST_SUBS_KEY = 'zhiyue.podcastSubs.v1';
+const PODCAST_PROGRESS_KEY = 'zhiyue.podcastProgress.v1';
 const BOOK_DIR = FileSystem.documentDirectory + 'books/';
 const COVER_DIR = FileSystem.documentDirectory + 'covers/';
 const IMAGE_DIR = FileSystem.documentDirectory + 'images/';
@@ -215,6 +217,16 @@ export const loadSearchHistory = () => getJson(SEARCH_HISTORY_KEY, []);
 export const saveSearchHistory = list => setJson(SEARCH_HISTORY_KEY, list);
 export const loadAiChats = () => getJson(AI_CHATS_KEY, {});
 export const saveAiChats = chats => setJson(AI_CHATS_KEY, chats);
+/** 清空某本书 AI 对话：删键并落盘（旧版只写空数组且异步竞态会复活） */
+export async function clearAiChat(bookId) {
+  const chats = await loadAiChats();
+  delete chats[bookId];
+  await saveAiChats(chats);
+}
+export const loadPodcastSubs = () => getJson(PODCAST_SUBS_KEY, null);
+export const savePodcastSubs = subs => setJson(PODCAST_SUBS_KEY, subs);
+export const loadPodcastProgress = () => getJson(PODCAST_PROGRESS_KEY, {});
+export const savePodcastProgress = p => setJson(PODCAST_PROGRESS_KEY, p);
 export const loadStats = () => getJson(STATS_KEY, { days: {} });
 export const loadVocab = () => getJson(VOCAB_KEY, []);
 export const saveVocab = list => setJson(VOCAB_KEY, list);

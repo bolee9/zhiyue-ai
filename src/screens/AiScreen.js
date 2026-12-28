@@ -3,7 +3,7 @@ import {
   View, Text, FlatList, TouchableOpacity, StyleSheet, TextInput, Alert,
   ActivityIndicator, ScrollView, KeyboardAvoidingView, Platform,
 } from 'react-native';
-import { loadAiChats, saveAiChats, addNote } from '../core/store';
+import { loadAiChats, saveAiChats, clearAiChat, addNote } from '../core/store';
 import { isAiConfigured, chapterContext, QUICK_ACTIONS, buildMessages, askAi } from '../core/ai';
 import { COLORS } from '../theme';
 
@@ -16,6 +16,7 @@ export default function AiScreen({ settings, book, content, position, pendingExp
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(false);
   const listRef = useRef(null);
+  const genRef = useRef(0); // 清空代次：清空后在途的 persist/回复不得复活旧消息
   const bookId = book ? book.id : 'general';
   const chapter = position ? position.chapter : 0;
   const paragraph = position ? position.paragraph : 0;
@@ -33,9 +34,11 @@ export default function AiScreen({ settings, book, content, position, pendingExp
   }, [pendingExplain]);
 
   const persist = async next => {
+    const gen = genRef.current;
     const chats = await loadAiChats();
+    if (gen !== genRef.current) return; // 已清空，丢弃这次写入
     chats[bookId] = next.slice(-60);
-    saveAiChats(chats).catch(() => {});
+    await saveAiChats(chats).catch(() => {});
   };
 
   const send = async text => {
@@ -47,6 +50,7 @@ export default function AiScreen({ settings, book, content, position, pendingExp
         [{ text: '去配置', onPress: onOpenSettings }, { text: '取消', style: 'cancel' }]);
       return;
     }
+    const sendGen = genRef.current;
     const withUser = [...messages, { role: 'user', content: userText, at: Date.now() }];
     setMessages(withUser);
     setInput('');
@@ -58,8 +62,7 @@ export default function AiScreen({ settings, book, content, position, pendingExp
         history: messages, userText,
       }));
       const next = [...withUser, { role: 'assistant', content: reply, at: Date.now() }];
-      setMessages(next);
-      persist(next);
+      if (genRef.current === sendGen) { setMessages(next); persist(next); }
     } catch (e) {
       const next = [...withUser,
         { role: 'assistant', content: '⚠️ ' + e.message, at: Date.now(), error: true }];
@@ -78,8 +81,12 @@ export default function AiScreen({ settings, book, content, position, pendingExp
   };
 
   const clearChat = () => {
-    Alert.alert('清空对话？', '当前书籍的 AI 对话记录将被删除', [
-      { text: '清空', style: 'destructive', onPress: () => { setMessages([]); persist([]); } },
+    Alert.alert('清空对话？', '当前书籍的 AI 对话记录将被删除，重新打开也不会恢复', [
+      { text: '清空对话', style: 'destructive', onPress: async () => {
+        genRef.current += 1; // 先作废在途写入，再清内存+持久化
+        setMessages([]); setInput('');
+        await clearAiChat(bookId).catch(() => {});
+      } },
       { text: '取消', style: 'cancel' },
     ]);
   };
@@ -95,11 +102,9 @@ export default function AiScreen({ settings, book, content, position, pendingExp
                   : '先在书架打开一本书，AI 会结合书中内容回答'}
           </Text>
         </View>
-        {messages.length > 0 && (
-          <TouchableOpacity onPress={clearChat} hitSlop={8}>
-            <Text style={styles.clearBtn}>清空</Text>
-          </TouchableOpacity>
-        )}
+        <TouchableOpacity onPress={clearChat} hitSlop={8}>
+          <Text style={styles.clearBtn}>清空对话</Text>
+        </TouchableOpacity>
       </View>
 
       {!configured && (

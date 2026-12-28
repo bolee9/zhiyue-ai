@@ -19,7 +19,7 @@ const SPEEDS = [0.8, 1.0, 1.25, 1.5, 2.0, 2.5];
 
 export default function PlayerScreen({
   visible, book, content, position, playing, settings,
-  onClose, onToggle, onPrev, onNext, onSettingsChange, onSpeedChange,
+  onClose, onToggle, onPrev, onNext, onJumpChapter, onSettingsChange, onSpeedChange,
 }) {
   const { chapter, paragraph } = position;
   const ch = content.chapters[chapter];
@@ -46,6 +46,9 @@ export default function PlayerScreen({
   const [companionAnswer, setCompanionAnswer] = useState('');
   const [showText, setShowText] = useState(true); // 正文段落可折叠隐藏
   const [showMore, setShowMore] = useState(false); // 次级功能收纳
+  const [showSpeed, setShowSpeed] = useState(false);
+  const [showCatalog, setShowCatalog] = useState(false);
+  const [showTimer, setShowTimer] = useState(false);
 
   useEffect(() => () => {
     if (sleepTimerRef.current) clearInterval(sleepTimerRef.current);
@@ -224,173 +227,248 @@ export default function PlayerScreen({
       Alert.alert('缓存失败', e.message);
     } finally { setCaching(false); }
   };
+  const timeEst = useMemo(() => {
+    const rate = 4.5 * (settings.ttsSpeed || 1);
+    let total = 0, done = 0;
+    content.chapters.forEach((c, ci) => c.paragraphs.forEach((t, pi) => {
+      const n = String(t).length; total += n;
+      if (ci < chapter || (ci === chapter && pi < paragraph)) done += n;
+    }));
+    const fmt = sec => {
+      sec = Math.max(0, Math.round(sec));
+      const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), ss = sec % 60;
+      return (h ? h + ':' + String(m).padStart(2, '0') : String(m)) + ':' + String(ss).padStart(2, '0');
+    };
+    return { pos: fmt(done / rate), total: fmt(total / rate) };
+  }, [content, chapter, paragraph, settings.ttsSpeed]);
   const activeConfig = resolveActiveConfig(settings);
   const voiceName = activeConfig
     ? activeConfig.name + ' · ' +
       (voicesForPlatform(activeConfig.platform).find(v => v.id === activeConfig.voice)?.name || activeConfig.voice)
     : '系统语音（免费）';
 
+  const IconBtn = ({ icon, label, onPress, active }) => (
+    <TouchableOpacity style={styles.iconBtn} onPress={onPress} hitSlop={8}>
+      <Text style={[styles.iconGlyph, active && styles.iconGlyphOn]}>{icon}</Text>
+      <Text style={[styles.iconLabel, active && styles.iconGlyphOn]}>{label}</Text>
+    </TouchableOpacity>
+  );
+  const nowText = String(ch?.paragraphs[paragraph] || '').startsWith('\u0001IMG:')
+    ? '（图片段，已跳过朗读）' : (ch?.paragraphs[paragraph] || '');
+
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
       <View style={styles.root}>
+        {/* 顶部：收起 / 文稿开关 */}
         <View style={styles.header}>
           <TouchableOpacity onPress={onClose} hitSlop={12}>
-            <Text style={styles.closeIcon}>⌄</Text>
+            <Text style={styles.headerIcon}>⌄</Text>
           </TouchableOpacity>
-          <Text style={styles.headerTitle}>听书</Text>
+          <TouchableOpacity hitSlop={8} onPress={() => setShowText(v => !v)}>
+            <Text style={styles.headerText}>{showText ? '● 文稿' : '○ 文稿'}</Text>
+          </TouchableOpacity>
           <View style={{ width: 32 }} />
         </View>
 
-        <ScrollView contentContainerStyle={styles.body} showsVerticalScrollIndicator={false}>
-          <View style={styles.coverWrap}>
-            <BookCover book={book} size="large" showProgress={false} />
+        {/* 封面 + 标题信息 */}
+        <View style={styles.infoRow}>
+          <BookCover book={book} size="small" showProgress={false} />
+          <View style={{ flex: 1 }}>
+            <Text style={styles.title} numberOfLines={2}>{book.title}</Text>
+            <Text style={styles.chapter} numberOfLines={1}>
+              第 {chapter + 1}/{content.chapters.length} 章 · {ch?.title}
+            </Text>
           </View>
-          <Text style={styles.title} numberOfLines={2}>{book.title}</Text>
-          <Text style={styles.chapter} numberOfLines={1}>{ch?.title}</Text>
+        </View>
 
-          <TouchableOpacity style={styles.textToggle} onPress={() => setShowText(v => !v)}>
-            <Text style={styles.textToggleText}>{showText ? '收起正文 ⌃' : '展开正文 ⌄'}</Text>
-          </TouchableOpacity>
-          {showText && (
-            <View style={styles.nowCard}>
-              {!!ch?.paragraphs[paragraph - 1] && !String(ch.paragraphs[paragraph - 1]).startsWith('\u0001IMG:') && (
-                <Text style={styles.contextText} numberOfLines={2}>{ch.paragraphs[paragraph - 1]}</Text>
+        {/* 中间：当前段大字文稿（点按折叠/展开） */}
+        <TouchableOpacity style={styles.scriptWrap} activeOpacity={0.9}
+          onPress={() => setShowText(v => !v)}>
+          {showText ? (
+            <ScrollView showsVerticalScrollIndicator={false}>
+              {!!ch?.paragraphs[paragraph - 1] &&
+                !String(ch.paragraphs[paragraph - 1]).startsWith('\u0001IMG:') && (
+                <Text style={styles.scriptContext}>{ch.paragraphs[paragraph - 1]}</Text>
               )}
-              <Text style={styles.nowLabel}>{playing ? '正在朗读' : '当前段落'}</Text>
-              <Text style={styles.nowText}>
-                {String(ch?.paragraphs[paragraph] || '').startsWith('\u0001IMG:')
-                  ? '（图片段，已跳过朗读）' : (ch?.paragraphs[paragraph] || '')}
-              </Text>
-              {!!ch?.paragraphs[paragraph + 1] && !String(ch.paragraphs[paragraph + 1]).startsWith('\u0001IMG:') && (
-                <Text style={styles.contextText} numberOfLines={2}>{ch.paragraphs[paragraph + 1]}</Text>
+              <Text style={styles.scriptNow}>{nowText}</Text>
+              {!!ch?.paragraphs[paragraph + 1] &&
+                !String(ch.paragraphs[paragraph + 1]).startsWith('\u0001IMG:') && (
+                <Text style={styles.scriptContext}>{ch.paragraphs[paragraph + 1]}</Text>
               )}
+            </ScrollView>
+          ) : (
+            <View style={styles.scriptHidden}>
+              <BookCover book={book} size="large" showProgress={false} />
+              <Text style={styles.scriptHiddenHint}>点按显示文稿</Text>
             </View>
           )}
+        </TouchableOpacity>
 
-          <View style={styles.progressTrack}>
-            <View style={[styles.progressFill, { width: percent + '%' }]} />
-          </View>
-          <Text style={styles.progressText}>
-            第 {chapter + 1}/{content.chapters.length} 章 · 第 {paragraph + 1}/{ch?.paragraphs.length || 0} 段 · 全书 {percent}%
-          </Text>
+        {!!advMsg && <Text style={styles.hint}>{advMsg}</Text>}
 
-          <View style={styles.controls}>
-            <TouchableOpacity onPress={onPrev} hitSlop={10} style={styles.sideBtn}>
-              <Text style={styles.sideIcon}>⏮</Text>
-              <Text style={styles.sideLabel}>上一段</Text>
-            </TouchableOpacity>
-            <TouchableOpacity style={styles.playBtn} onPress={onToggle} activeOpacity={0.85}>
-              <Text style={styles.playIcon}>{playing ? '❚❚' : '▶'}</Text>
-            </TouchableOpacity>
-            <TouchableOpacity onPress={onNext} hitSlop={10} style={styles.sideBtn}>
-              <Text style={styles.sideIcon}>⏭</Text>
-              <Text style={styles.sideLabel}>下一段</Text>
-            </TouchableOpacity>
-          </View>
+        {/* 一排简洁线性图标：缓存 / 倍速 / 音色 / 更多 */}
+        <View style={styles.iconRow}>
+          <IconBtn icon="⤓" label={caching ? Math.round(cacheProgress * 100) + '%'
+              : cacheState && cacheState.total > 0 && cacheState.cached >= cacheState.total
+                ? '已缓存' : '缓存本章'}
+            onPress={doCacheChapter} active={caching} />
+          <IconBtn icon={settings.ttsSpeed + 'x'} label="倍速"
+            onPress={() => { setShowSpeed(v => !v); setShowTimer(false); }} active={showSpeed} />
+          <IconBtn icon="♪" label="音色" onPress={() => setShowVoicePicker(true)} />
+          <IconBtn icon="···" label="更多" onPress={() => setShowMore(v => !v)} active={showMore} />
+        </View>
 
-          <View style={styles.speedRow}>
-            {SPEEDS.map(s => (
-              <TouchableOpacity key={s}
-                onPress={() => (onSpeedChange ? onSpeedChange(s) : onSettingsChange({ ...settings, ttsSpeed: s }))}
-                style={[styles.speedChip, settings.ttsSpeed === s && styles.speedChipOn]}>
-                <Text style={[styles.speedText, settings.ttsSpeed === s && styles.speedTextOn]}>{s}x</Text>
+        {showSpeed && (
+          <View style={styles.chipRow}>
+            {SPEEDS.map(sp => (
+              <TouchableOpacity key={sp}
+                onPress={() => (onSpeedChange ? onSpeedChange(sp)
+                  : onSettingsChange({ ...settings, ttsSpeed: sp }))}
+                style={[styles.chip, settings.ttsSpeed === sp && styles.chipOn]}>
+                <Text style={[styles.chipText, settings.ttsSpeed === sp && styles.chipTextOn]}>{sp}x</Text>
               </TouchableOpacity>
             ))}
           </View>
+        )}
+        {showTimer && (
+          <View style={styles.chipRow}>
+            {[{ v: 'off', l: '关闭' }, { v: '15', l: '15分钟' }, { v: '30', l: '30分钟' },
+              { v: '60', l: '60分钟' }, { v: 'chapter', l: '播完本章' }].map(o => (
+              <TouchableOpacity key={o.v}
+                onPress={() => onSettingsChange({ ...settings, sleepTimer: o.v })}
+                style={[styles.chip, settings.sleepTimer === o.v && styles.chipOn]}>
+                <Text style={[styles.chipText, settings.sleepTimer === o.v && styles.chipTextOn]}>{o.l}</Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+        )}
 
-          <TouchableOpacity style={styles.textToggle} onPress={() => setShowMore(v => !v)}>
-            <Text style={styles.textToggleText}>{showMore ? '收起更多功能 ⌃' : '更多功能（定时/缓存/导出等）⌄'}</Text>
+        {/* 进度条：前后15秒（约一段）+ 时间 */}
+        <View style={styles.progressRow}>
+          <TouchableOpacity hitSlop={10} onPress={onPrev}>
+            <Text style={styles.seekIcon}>↺<Text style={styles.seekNum}>15</Text></Text>
           </TouchableOpacity>
-          {showMore && (<>
-          <View style={styles.sleepWrap}>
-            <Text style={styles.sleepLabel}>定时关闭</Text>
-            <View style={styles.speedRow}>
-              {[{ v: 'off', l: '关闭' }, { v: '15', l: '15分钟' }, { v: '30', l: '30分钟' },
-                { v: '60', l: '60分钟' }, { v: 'chapter', l: '播完本章' }].map(o => (
-                <TouchableOpacity key={o.v}
-                  onPress={() => onSettingsChange({ ...settings, sleepTimer: o.v })}
-                  style={[styles.speedChip, settings.sleepTimer === o.v && styles.speedChipOn]}>
-                  <Text style={[styles.speedText, settings.sleepTimer === o.v && styles.speedTextOn]}>{o.l}</Text>
-                </TouchableOpacity>
-              ))}
+          <View style={{ flex: 1 }}>
+            <View style={styles.progressTrack}>
+              <View style={[styles.progressFill, { width: percent + '%' }]} />
+            </View>
+            <View style={styles.timeRow}>
+              <Text style={styles.timeText}>{timeEst.pos}</Text>
+              <Text style={styles.timeText}>全书 {percent}%</Text>
+              <Text style={styles.timeText}>{timeEst.total}</Text>
             </View>
           </View>
+          <TouchableOpacity hitSlop={10} onPress={onNext}>
+            <Text style={styles.seekIcon}><Text style={styles.seekNum}>15</Text>↻</Text>
+          </TouchableOpacity>
+        </View>
 
-          <TouchableOpacity style={styles.voiceRow} onPress={() => setShowVoicePicker(true)}>
-            <Text style={styles.voiceLabel}>音色</Text>
-            <Text style={styles.voiceValue}>{voiceName} ›</Text>
+        {/* 主控制：目录 / 上一段 / 大圆播放 / 下一段 / 定时 */}
+        <View style={styles.controls}>
+          <TouchableOpacity hitSlop={10} onPress={() => setShowCatalog(true)}>
+            <Text style={styles.ctrlIcon}>☰</Text>
           </TouchableOpacity>
-          <TouchableOpacity style={styles.voiceRow} onPress={doCacheChapter}>
-            <Text style={styles.voiceLabel}>{caching ? '取消缓存' : '缓存本章（离线听）'}</Text>
-            <Text style={styles.voiceValue}>
-              {caching ? Math.round(cacheProgress * 100) + '%'
-                : cacheState
-                  ? (cacheState.system ? '系统语音已离线'
-                    : cacheState.cached >= cacheState.total && cacheState.total > 0
-                      ? '✓ 已缓存 ' + cacheState.total + ' 段'
-                      : '已缓存 ' + cacheState.cached + '/' + cacheState.total + ' 段')
-                  : ''}
+          <TouchableOpacity hitSlop={10} onPress={onPrev}>
+            <Text style={styles.ctrlIcon}>⏮</Text>
+          </TouchableOpacity>
+          <TouchableOpacity style={styles.playBtn} onPress={onToggle} activeOpacity={0.85}>
+            <Text style={styles.playIcon}>{playing ? '❚❚' : '▶'}</Text>
+          </TouchableOpacity>
+          <TouchableOpacity hitSlop={10} onPress={onNext}>
+            <Text style={styles.ctrlIcon}>⏭</Text>
+          </TouchableOpacity>
+          <TouchableOpacity hitSlop={10}
+            onPress={() => { setShowTimer(v => !v); setShowSpeed(false); }}>
+            <Text style={[styles.ctrlIcon, settings.sleepTimer !== 'off' && styles.iconGlyphOn]}>◷</Text>
+          </TouchableOpacity>
+        </View>
+
+        {/* 更多功能（收纳区，默认隐藏） */}
+        {showMore && (
+          <ScrollView style={styles.moreWrap} showsVerticalScrollIndicator={false}>
+            <TouchableOpacity style={styles.voiceRow} onPress={() => setShowVoicePicker(true)}>
+              <Text style={styles.voiceLabel}>音色</Text>
+              <Text style={styles.voiceValue}>{voiceName} ›</Text>
+            </TouchableOpacity>
+            {!!settings.featAudiobook && (
+              <TouchableOpacity style={styles.voiceRow} onPress={() => doExportAudiobook(false)}>
+                <Text style={styles.voiceLabel}>导出本章有声书 MP3</Text>
+                <Text style={styles.voiceValue}>{advBusy === 'export' ? '导出中…' : '分集分享 ›'}</Text>
+              </TouchableOpacity>
+            )}
+            {!!settings.featAudiobook && (
+              <TouchableOpacity style={styles.voiceRow} onPress={() => doExportAudiobook(true)}>
+                <Text style={styles.voiceLabel}>整本导出有声书</Text>
+                <Text style={styles.voiceValue}>全部章节 ›</Text>
+              </TouchableOpacity>
+            )}
+            {!!settings.featSleep && (
+              <TouchableOpacity style={styles.voiceRow} onPress={doSleepMode}>
+                <Text style={styles.voiceLabel}>睡前模式</Text>
+                <Text style={styles.voiceValue}>{sleepDim > 0 ? '渐弱中，点按关闭' : '20分钟渐弱 ›'}</Text>
+              </TouchableOpacity>
+            )}
+            {!!settings.featSummaryHead && (
+              <TouchableOpacity style={styles.voiceRow} onPress={doSummaryHead}>
+                <Text style={styles.voiceLabel}>章节摘要片头</Text>
+                <Text style={styles.voiceValue}>{advBusy === 'summary' ? '生成中…' : 'AI 前情提要 ›'}</Text>
+              </TouchableOpacity>
+            )}
+            {!!settings.featRoleVoicing && (
+              <TouchableOpacity style={styles.voiceRow} onPress={doRoleVoicing}>
+                <Text style={styles.voiceLabel}>角色配音朗读本章</Text>
+                <Text style={styles.voiceValue}>{advBusy === 'role' ? '播放中，点按停止' : 'AI 标注多音色 ›'}</Text>
+              </TouchableOpacity>
+            )}
+            {!!settings.featVoiceCompanion && (
+              <View style={styles.companionBox}>
+                <TouchableOpacity style={styles.voiceRow} onPress={toggleRecording}>
+                  <Text style={styles.voiceLabel}>{recording ? '结束录音并提问' : '语音提问（陪读）'}</Text>
+                  <Text style={styles.voiceValue}>{recording ? '● 录音中' : '开口问 ›'}</Text>
+                </TouchableOpacity>
+                <TextInput style={styles.companionInput} placeholder="或打字提问，如：刚才这段什么意思？"
+                  placeholderTextColor="rgba(255,255,255,0.45)" value={companionText}
+                  onChangeText={setCompanionText} />
+                <TouchableOpacity style={styles.companionBtn}
+                  onPress={() => companionText.trim() && askCompanion(companionText.trim())}>
+                  <Text style={styles.companionBtnText}>{advBusy === 'companion' ? '思考中…' : '文字提问'}</Text>
+                </TouchableOpacity>
+                {!!companionAnswer && <Text style={styles.companionAnswer}>{companionAnswer}</Text>}
+              </View>
+            )}
+            <Text style={styles.hint}>
+              {activeConfig
+                ? '云端神经语音支持后台播放与锁屏控制'
+                : '系统语音免费离线；锁屏听书请点上方音色切换云端配置'}
             </Text>
-          </TouchableOpacity>
-          {caching && (
-            <View style={[styles.progressTrack, { marginTop: 10 }]}>
-              <View style={[styles.progressFill, { width: Math.round(cacheProgress * 100) + '%' }]} />
+          </ScrollView>
+        )}
+
+        {/* 目录 */}
+        <Modal visible={showCatalog} animationType="slide" transparent
+          onRequestClose={() => setShowCatalog(false)}>
+          <View style={styles.sheetMask}>
+            <View style={styles.sheet}>
+              <View style={styles.sheetHeader}>
+                <Text style={styles.sheetTitle}>目录</Text>
+                <TouchableOpacity hitSlop={10} onPress={() => setShowCatalog(false)}>
+                  <Text style={styles.sheetClose}>关闭</Text>
+                </TouchableOpacity>
+              </View>
+              <ScrollView>
+                {content.chapters.map((c, i) => (
+                  <TouchableOpacity key={i} style={styles.tocItem}
+                    onPress={() => { setShowCatalog(false); if (onJumpChapter) onJumpChapter(i); }}>
+                    <Text style={[styles.tocText, i === chapter && styles.tocTextOn]} numberOfLines={1}>
+                      {i === chapter ? '▶ ' : ''}{c.title}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </ScrollView>
             </View>
-          )}
-          {!!settings.featAudiobook && (
-            <TouchableOpacity style={styles.voiceRow} onPress={() => doExportAudiobook(false)}>
-              <Text style={styles.voiceLabel}>导出本章有声书 MP3</Text>
-              <Text style={styles.voiceValue}>{advBusy === 'export' ? '导出中…' : '分集分享 ›'}</Text>
-            </TouchableOpacity>
-          )}
-          {!!settings.featAudiobook && (
-            <TouchableOpacity style={styles.voiceRow} onPress={() => doExportAudiobook(true)}>
-              <Text style={styles.voiceLabel}>整本导出有声书</Text>
-              <Text style={styles.voiceValue}>全部章节 ›</Text>
-            </TouchableOpacity>
-          )}
-          {!!settings.featSleep && (
-            <TouchableOpacity style={styles.voiceRow} onPress={doSleepMode}>
-              <Text style={styles.voiceLabel}>睡前模式</Text>
-              <Text style={styles.voiceValue}>{sleepDim > 0 ? '渐弱中，点按关闭' : '20分钟渐弱 ›'}</Text>
-            </TouchableOpacity>
-          )}
-          {!!settings.featSummaryHead && (
-            <TouchableOpacity style={styles.voiceRow} onPress={doSummaryHead}>
-              <Text style={styles.voiceLabel}>章节摘要片头</Text>
-              <Text style={styles.voiceValue}>{advBusy === 'summary' ? '生成中…' : 'AI 前情提要 ›'}</Text>
-            </TouchableOpacity>
-          )}
-          {!!settings.featRoleVoicing && (
-            <TouchableOpacity style={styles.voiceRow} onPress={doRoleVoicing}>
-              <Text style={styles.voiceLabel}>角色配音朗读本章</Text>
-              <Text style={styles.voiceValue}>{advBusy === 'role' ? '播放中，点按停止' : 'AI 标注多音色 ›'}</Text>
-            </TouchableOpacity>
-          )}
-          {!!settings.featVoiceCompanion && (
-            <View style={styles.companionBox}>
-              <TouchableOpacity style={styles.voiceRow} onPress={toggleRecording}>
-                <Text style={styles.voiceLabel}>{recording ? '结束录音并提问' : '语音提问（陪读）'}</Text>
-                <Text style={styles.voiceValue}>{recording ? '● 录音中' : '开口问 ›'}</Text>
-              </TouchableOpacity>
-              <TextInput style={styles.companionInput} placeholder="或打字提问，如：刚才这段什么意思？"
-                placeholderTextColor={COLORS.faint} value={companionText}
-                onChangeText={setCompanionText} />
-              <TouchableOpacity style={styles.companionBtn}
-                onPress={() => companionText.trim() && askCompanion(companionText.trim())}>
-                <Text style={styles.companionBtnText}>{advBusy === 'companion' ? '思考中…' : '文字提问'}</Text>
-              </TouchableOpacity>
-              {!!companionAnswer && <Text style={styles.companionAnswer}>{companionAnswer}</Text>}
-            </View>
-          )}
-          </>)}
-          {!!advMsg && <Text style={styles.hint}>{advMsg}</Text>}
-          <Text style={styles.hint}>
-            {activeConfig
-              ? '云端神经语音支持后台播放与锁屏控制，点上方音色可原地切换'
-              : '系统语音免费离线；锁屏听书请点上方音色切换云端配置'}
-          </Text>
-        </ScrollView>
+          </View>
+        </Modal>
+
         {sleepDim > 0 && (
           <View pointerEvents="none" style={{ position: 'absolute', top: 0, left: 0, right: 0,
             bottom: 0, backgroundColor: 'rgba(0,0,0,' + sleepDim.toFixed(2) + ')' }} />
@@ -402,57 +480,71 @@ export default function PlayerScreen({
   );
 }
 
+// 喜马拉雅式沉浸纯色背景 + 白色线性图标（品牌深绿）
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: COLORS.paper },
+  root: { flex: 1, backgroundColor: '#1F3D33', paddingHorizontal: 24, paddingBottom: 34 },
   header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
-            paddingTop: 56, paddingHorizontal: 22, paddingBottom: 6 },
-  closeIcon: { fontSize: 30, lineHeight: 42, color: COLORS.sub, width: 32 },
-  headerTitle: { fontSize: 16, lineHeight: 22, fontWeight: '600', color: COLORS.ink },
-  body: { alignItems: 'center', paddingHorizontal: 28, paddingBottom: 50 },
-  coverWrap: { marginTop: 10, marginBottom: 20 },
-  title: { fontSize: 21, fontWeight: '700', color: COLORS.ink, textAlign: 'center', lineHeight: 29 },
-  chapter: { fontSize: 14, lineHeight: 20, color: COLORS.sub, marginTop: 8 },
-  textToggle: { marginTop: 18, paddingHorizontal: 16, paddingVertical: 7,
-                borderRadius: 15, backgroundColor: '#EFE9DA' },
-  textToggleText: { fontSize: 13, color: COLORS.sub, fontWeight: '600' },
-  contextText: { fontSize: 13, lineHeight: 20, color: COLORS.faint, marginVertical: 6 },
-  nowCard: { alignSelf: 'stretch', backgroundColor: '#FFFDF7', borderRadius: 16,
-             borderWidth: 0.5, borderColor: COLORS.line, padding: 18, marginTop: 26 },
-  nowLabel: { fontSize: 12, lineHeight: 17, color: COLORS.accent, fontWeight: '700', marginBottom: 8 },
-  nowText: { fontSize: 16, lineHeight: 27, color: COLORS.ink },
-  progressTrack: { alignSelf: 'stretch', height: 4, borderRadius: 2,
-                   backgroundColor: COLORS.line, marginTop: 28, overflow: 'hidden' },
-  progressFill: { height: 4, backgroundColor: COLORS.accent },
-  progressText: { fontSize: 12, lineHeight: 17, color: COLORS.sub, marginTop: 10 },
-  controls: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
-              gap: 44, marginTop: 30 },
-  sideBtn: { alignItems: 'center' },
-  sideIcon: { fontSize: 26, lineHeight: 36, color: COLORS.accent },
-  sideLabel: { fontSize: 12, lineHeight: 17, color: COLORS.sub, marginTop: 5 },
-  playBtn: { width: 78, height: 78, borderRadius: 39, backgroundColor: COLORS.accent,
-             alignItems: 'center', justifyContent: 'center',
-             shadowColor: '#1A3C34', shadowOpacity: 0.3, shadowRadius: 14,
-             shadowOffset: { width: 0, height: 6 }, elevation: 6 },
-  playIcon: { color: '#fff', fontSize: 26, lineHeight: 36, fontWeight: '700' },
-  speedRow: { flexDirection: 'row', gap: 9, marginTop: 32 },
-  speedChip: { paddingHorizontal: 13, paddingVertical: 8, borderRadius: 15,
-               backgroundColor: '#EFE9DA' },
-  speedChipOn: { backgroundColor: COLORS.accent },
-  speedText: { fontSize: 13, lineHeight: 18, color: COLORS.sub },
-  speedTextOn: { color: '#fff', fontWeight: '700' },
-  voiceRow: { alignSelf: 'stretch', flexDirection: 'row', justifyContent: 'space-between',
-              backgroundColor: '#FFFDF7', borderRadius: 14, borderWidth: 0.5,
-              borderColor: COLORS.line, padding: 16, marginTop: 26 },
-  voiceLabel: { fontSize: 15, lineHeight: 21, color: COLORS.ink },
-  voiceValue: { fontSize: 15, lineHeight: 21, color: COLORS.sub },
-  hint: { fontSize: 12, lineHeight: 17, color: COLORS.faint, marginTop: 16, textAlign: 'center' },
-  companionBox: { alignSelf: 'stretch', gap: 10 },
-  companionInput: { borderWidth: 0.5, borderColor: COLORS.line, borderRadius: 12,
-                    padding: 12, fontSize: 15, color: COLORS.ink, backgroundColor: '#FFFDF7' },
-  companionBtn: { backgroundColor: COLORS.accent, borderRadius: 12, paddingVertical: 11,
-                  alignItems: 'center' },
+            paddingTop: 54, paddingBottom: 10 },
+  headerIcon: { fontSize: 30, lineHeight: 38, color: '#fff', width: 32 },
+  headerText: { fontSize: 14, lineHeight: 20, color: 'rgba(255,255,255,0.85)' },
+  infoRow: { flexDirection: 'row', alignItems: 'center', gap: 14, marginTop: 8 },
+  title: { fontSize: 19, fontWeight: '700', color: '#fff', lineHeight: 26 },
+  chapter: { fontSize: 13, lineHeight: 19, color: 'rgba(255,255,255,0.65)', marginTop: 4 },
+  scriptWrap: { flex: 1, marginTop: 26 },
+  scriptNow: { fontSize: 21, lineHeight: 34, color: '#fff', fontWeight: '600' },
+  scriptContext: { fontSize: 16, lineHeight: 27, color: 'rgba(255,255,255,0.45)', marginVertical: 12 },
+  scriptHidden: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 18 },
+  scriptHiddenHint: { fontSize: 13, color: 'rgba(255,255,255,0.55)' },
+  hint: { fontSize: 12, lineHeight: 17, color: 'rgba(255,255,255,0.6)',
+          textAlign: 'center', marginTop: 10 },
+  iconRow: { flexDirection: 'row', justifyContent: 'space-around', marginTop: 14 },
+  iconBtn: { alignItems: 'center', minWidth: 64, paddingVertical: 4 },
+  iconGlyph: { fontSize: 22, lineHeight: 28, color: '#fff' },
+  iconGlyphOn: { color: '#E8C87E' },
+  iconLabel: { fontSize: 11, lineHeight: 15, color: 'rgba(255,255,255,0.7)', marginTop: 3 },
+  chipRow: { flexDirection: 'row', gap: 9, justifyContent: 'center', marginTop: 14, flexWrap: 'wrap' },
+  chip: { paddingHorizontal: 14, paddingVertical: 8, borderRadius: 16,
+          backgroundColor: 'rgba(255,255,255,0.14)' },
+  chipOn: { backgroundColor: '#fff' },
+  chipText: { fontSize: 13, lineHeight: 18, color: '#fff' },
+  chipTextOn: { color: '#1F3D33', fontWeight: '700' },
+  progressRow: { flexDirection: 'row', alignItems: 'center', gap: 16, marginTop: 20 },
+  seekIcon: { fontSize: 24, lineHeight: 30, color: '#fff' },
+  seekNum: { fontSize: 12, lineHeight: 16, color: '#fff' },
+  progressTrack: { height: 4, borderRadius: 2, backgroundColor: 'rgba(255,255,255,0.28)',
+                   overflow: 'hidden' },
+  progressFill: { height: 4, backgroundColor: '#fff' },
+  timeRow: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 8 },
+  timeText: { fontSize: 12, lineHeight: 16, color: 'rgba(255,255,255,0.7)' },
+  controls: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+              marginTop: 22, paddingHorizontal: 6 },
+  ctrlIcon: { fontSize: 26, lineHeight: 34, color: '#fff' },
+  playBtn: { width: 82, height: 82, borderRadius: 41,
+             backgroundColor: 'rgba(255,255,255,0.18)',
+             alignItems: 'center', justifyContent: 'center' },
+  playIcon: { color: '#fff', fontSize: 28, lineHeight: 38, fontWeight: '700' },
+  moreWrap: { maxHeight: 300, marginTop: 16 },
+  voiceRow: { flexDirection: 'row', justifyContent: 'space-between',
+              backgroundColor: 'rgba(255,255,255,0.10)', borderRadius: 14,
+              padding: 15, marginTop: 10 },
+  voiceLabel: { fontSize: 15, lineHeight: 21, color: '#fff' },
+  voiceValue: { fontSize: 14, lineHeight: 21, color: 'rgba(255,255,255,0.7)' },
+  companionBox: { gap: 10 },
+  companionInput: { borderWidth: 0.5, borderColor: 'rgba(255,255,255,0.3)', borderRadius: 12,
+                    padding: 12, fontSize: 15, color: '#fff', marginTop: 10 },
+  companionBtn: { backgroundColor: 'rgba(255,255,255,0.18)', borderRadius: 12,
+                  paddingVertical: 11, alignItems: 'center' },
   companionBtnText: { color: '#fff', fontSize: 15, fontWeight: '600' },
-  companionAnswer: { fontSize: 14, lineHeight: 22, color: COLORS.ink },
-  sleepWrap: { alignSelf: 'stretch', alignItems: 'center', marginTop: 26 },
-  sleepLabel: { fontSize: 14, lineHeight: 20, color: COLORS.sub, marginBottom: 4 },
+  companionAnswer: { fontSize: 14, lineHeight: 22, color: '#fff' },
+  sheetMask: { flex: 1, backgroundColor: 'rgba(0,0,0,0.45)', justifyContent: 'flex-end' },
+  sheet: { height: '72%', backgroundColor: '#FFFDF7', borderTopLeftRadius: 20,
+           borderTopRightRadius: 20, paddingBottom: 26 },
+  sheetHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',
+                 paddingHorizontal: 22, paddingVertical: 18 },
+  sheetTitle: { fontSize: 18, fontWeight: '700', color: COLORS.ink },
+  sheetClose: { fontSize: 15, color: COLORS.accent },
+  tocItem: { height: 52, justifyContent: 'center', paddingHorizontal: 22,
+             borderBottomWidth: 0.5, borderBottomColor: COLORS.line },
+  tocText: { fontSize: 15, color: COLORS.ink },
+  tocTextOn: { color: COLORS.accent, fontWeight: '700' },
 });

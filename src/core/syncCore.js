@@ -15,6 +15,7 @@ const SETTINGS_SYNC_KEYS = [
   'fontSize', 'lineHeight', 'theme', 'fontFamily', 'paraSpacing', 'marginH',
   'fontWeight', 'bgCustom', 'textCustom', 'readMode', 'dailyGoalMin',
   'shelfView', 'shelfSort', 'sleepTimer', 'ttsSpeed', 'ttsVoice', 'ttsSkipTitle', 'ttsParaPauseMs',
+  'syncReadListenProgress',
 ];
 
 function settingsPayload(settings) {
@@ -46,11 +47,19 @@ function buildRecords(books, settings, now) {
       updated_at: b.metaUpdatedAt || b.lastReadAt || b.addedAt || now,
       deleted_at: null,
     });
-    if (b.progress) {
+    if (b.progress || b.listenProgress) {
+      // 阅读进度与听书进度独立同步（同一记录两组字段，旧版忽略听书字段）
       records.push({
         id: 'progress:' + fp, kind: 'progress',
-        payload: { fingerprint: fp, chapter: b.progress.chapter, paragraph: b.progress.paragraph },
-        updated_at: b.progress.updatedAt || now, deleted_at: null,
+        payload: {
+          fingerprint: fp,
+          chapter: b.progress?.chapter || 0, paragraph: b.progress?.paragraph || 0,
+          listenChapter: b.listenProgress?.chapter ?? null,
+          listenParagraph: b.listenProgress?.paragraph ?? null,
+          lastListenAt: b.lastListenAt || 0,
+        },
+        updated_at: Math.max(b.progress?.updatedAt || 0, b.listenProgress?.updatedAt || 0) || now,
+        deleted_at: null,
       });
     }
     for (const n of b.notes || []) {
@@ -209,6 +218,14 @@ function applyRemoteToBooks(books, remoteRecords, localRecordsById, base) {
     if (rec.kind === 'progress' && !rec.deleted_at) {
       book.progress = { chapter: rec.payload.chapter, paragraph: rec.payload.paragraph, updatedAt: rec.updated_at };
       book.lastReadAt = Math.max(book.lastReadAt || 0, rec.updated_at);
+      if (rec.payload.listenChapter != null) {
+        book.listenProgress = {
+          chapter: rec.payload.listenChapter,
+          paragraph: rec.payload.listenParagraph || 0,
+          updatedAt: rec.updated_at,
+        };
+        book.lastListenAt = Math.max(book.lastListenAt || 0, rec.payload.lastListenAt || 0);
+      }
     } else if (rec.kind === 'note') {
       const noteId = rec.payload ? rec.payload.id : rec.id.split(':').slice(2).join(':');
       book.notes = book.notes.filter(n => n.id !== noteId);

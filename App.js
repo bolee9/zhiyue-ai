@@ -13,6 +13,7 @@ import ToolboxScreen from './src/screens/ToolboxScreen';
 import StatsScreen from './src/screens/StatsScreen';
 import NotesScreen from './src/screens/NotesScreen';
 import PlayerScreen from './src/screens/PlayerScreen';
+import ListenScreen from './src/screens/ListenScreen';
 import PodcastPlayerScreen from './src/screens/PodcastPlayerScreen';
 import { Audio } from 'expo-av';
 import { initAudioMode } from './src/core/tts';
@@ -22,14 +23,16 @@ import { syncNow, scheduleSync } from './src/core/sync';
 import MiniPlayer from './src/components/MiniPlayer';
 import {
   loadSettings, saveSettings, DEFAULT_SETTINGS, loadBookContent, recordReadingSeconds,
-  updateBook, loadPodcastProgress, savePodcastProgress,
+  updateBook, loadPodcastProgress, savePodcastProgress, saveProgress, saveListenProgress,
 } from './src/core/store';
+import { resolveReadStart, resolveListenStart, samePos } from './src/core/listen';
 import { Player } from './src/core/player';
 import { COLORS } from './src/theme';
 
 const TABS = [
   { key: 'shelf', label: '书架', icon: 'shelf' },
   { key: 'discover', label: '发现', icon: 'search' },
+  { key: 'listen', label: '听书', icon: 'headphone' },
   { key: 'reading', label: '阅读', icon: 'book' },
   { key: 'ai', label: 'AI助手', icon: 'ai' },
   { key: 'mine', label: '我的', icon: 'mine' },
@@ -41,8 +44,17 @@ export default function App() {
   const [showSources, setShowSources] = useState(false); // null | stats | notes | settings
   const [readerBookId, setReaderBookId] = useState(null);
   const [settings, setSettings] = useState(DEFAULT_SETTINGS);
-  const [session, setSession] = useState(null); // {book, content}
-  const [position, setPosition] = useState({ chapter: 0, paragraph: 0 });
+  // 语音播报独立成块：听书会话与阅读会话分开，进度互不覆盖
+  const [listenSession, setListenSession] = useState(null); // {book, content}
+  const [listenPosition, setListenPosition] = useState({ chapter: 0, paragraph: 0 });
+  const readPositionRef = useRef({ chapter: 0, paragraph: 0 });
+  const [readerSession, setReaderSession] = useState(null); // {book, content}
+  const [readPosition, setReadPositionState] = useState({ chapter: 0, paragraph: 0 });
+  const setReadPosition = pos => { readPositionRef.current = pos; setReadPositionState(pos); };
+  const listenSessionRef = useRef(null);
+  const readerSessionRef = useRef(null);
+  const readerBookIdRef = useRef(null);
+  const contentCacheRef = useRef(new Map());
   const [playing, setPlaying] = useState(false);
   const [showPlayer, setShowPlayer] = useState(false);
   // 全局统一播放器：播客状态在 App 层，切 Tab/切页面不中断，与听书互斥
@@ -78,12 +90,28 @@ export default function App() {
     return () => sub.remove();
   }, []);
   useEffect(() => {
-    if (session) scheduleSync(syncOptionsRef.current, 15000);
-  }, [position, session]);
+    if (listenSession || readerSession) scheduleSync(syncOptionsRef.current, 15000);
+  }, [listenPosition, readPosition, listenSession, readerSession]);
 
   const changeSettings = useCallback(s => {
+    const wasSync = !!settingsRef.current.syncReadListenProgress;
     setSettings(s);
     saveSettings(s);
+    // 刚开启「同步进度」：同一本书阅读/听书对齐到一处（播放中以听书为准，否则以阅读为准）
+    if (!wasSync && s.syncReadListenProgress) {
+      const ls = listenSessionRef.current; const rs = readerSessionRef.current;
+      if (ls && rs && ls.book.id === rs.book.id && playerRef.current) {
+        if (playerRef.current.playing) {
+          const pos = playerRef.current.position();
+          setReadPosition(pos);
+          saveProgress(rs.book.id, pos.chapter, pos.paragraph, true).catch(() => {});
+        } else {
+          const pos = readPositionRef.current;
+          playerRef.current.jump(pos.chapter, pos.paragraph);
+          saveListenProgress(ls.book.id, pos.chapter, pos.paragraph, true).catch(() => {});
+        }
+      }
+    }
     // 音色/配置/语速变更立即生效：播放中从当前段重合成，暂停中丢弃旧音频
     if (playerRef.current) playerRef.current.updateSettings(s);
   }, []);
@@ -103,7 +131,7 @@ export default function App() {
   }, [settings.sleepTimer, playing]);
 
   /** 阅读时长统计：阅读页前台或朗读中，每 10 秒记账 */
-  const inReader = !!readerBookId && session && session.book.id === readerBookId;
+  const inReader = !!readerBookId && readerSession && readerSession.book.id === readerBookId;
   const eyeCareStartRef = React.useRef(Date.now());
   useEffect(() => {
     if (!inReader && !playing) { eyeCareStartRef.current = Date.now(); return; }
@@ -120,51 +148,119 @@ export default function App() {
     return () => clearInterval(timer);
   }, [inReader, playing]);
 
-  /** 打开一本书：加载正文并建立/复用播放会话（阅读与听书共用进度） */
-  const openBook = useCallback(async (book, { listen = false, jumpTo = null } = {}) => {
-    if (book.syncedOnly) {
-      Alert.alert('正文未同步到本机',
-        '这本书的进度与笔记已同步，但书籍文件还没到这台设备。重新导入同一本书后会自动接上进度与笔记；开启书籍文件同步后可自动下载。');
-      return;
-    }
-    try {
-      if (!session || session.book.id !== book.id) {
-        if (playerRef.current) await playerRef.current.stop();
-        const content = await loadBookContent(book.id);
-        // 倍速按书记忆：本书有专属倍速则覆盖全局
-        const bookSettings = book.ttsSpeed
-          ? { ...settingsRef.current, ttsSpeed: book.ttsSpeed } : settingsRef.current;
-        if (book.ttsSpeed && book.ttsSpeed !== settingsRef.current.ttsSpeed) {
-          setSettings(bookSettings); saveSettings(bookSettings);
-        }
-        const player = new Player({
-          book, content, settings: bookSettings,
-          onPosition: pos => setPosition({ ...pos }),
-          onState: (state, err) => {
-            setPlaying(state === 'playing');
-            if (state === 'error') Alert.alert('朗读出错', String(err?.message || err));
-            if (state === 'finished') Alert.alert('已读完', '全书朗读完成');
-            if (state === 'sleep') Alert.alert('定时关闭', '本章已播完，朗读已暂停');
-          },
-        });
-        playerRef.current = player;
-        setSession({ book, content });
-        setPosition(player.position());
-        setPlaying(false);
-      } else {
-        setSession(s => ({ ...s, book }));
+  const loadContentCached = useCallback(async book => {
+    const cache = contentCacheRef.current;
+    if (!cache.has(book.id)) cache.set(book.id, await loadBookContent(book.id));
+    return cache.get(book.id);
+  }, []);
+
+  const syncedOnlyAlert = book => {
+    if (!book.syncedOnly) return false;
+    Alert.alert('正文未同步到本机',
+      '这本书的进度与笔记已同步，但书籍文件还没到这台设备。重新导入同一本书后会自动接上进度与笔记；开启书籍文件同步后可自动下载。');
+    return true;
+  };
+
+  /** 建立/复用听书会话：从独立听书进度起步（同步开关开时跟随阅读进度）。
+   *  不打开阅读页、不动阅读位置。 */
+  const ensureListenSession = useCallback(async (book, jumpTo) => {
+    const content = await loadContentCached(book);
+    if (!listenSessionRef.current || listenSessionRef.current.book.id !== book.id) {
+      if (playerRef.current) await playerRef.current.stop();
+      const bookSettings = book.ttsSpeed
+        ? { ...settingsRef.current, ttsSpeed: book.ttsSpeed } : settingsRef.current;
+      if (book.ttsSpeed && book.ttsSpeed !== settingsRef.current.ttsSpeed) {
+        setSettings(bookSettings); saveSettings(bookSettings);
       }
+      const player = new Player({
+        book, content, settings: bookSettings,
+        startPosition: jumpTo || resolveListenStart(book, !!bookSettings.syncReadListenProgress),
+        onPosition: pos => {
+          setListenPosition({ ...pos });
+          // 同步开关开且正打开同一本书阅读页时，阅读位置跟随听书
+          const rs = readerSessionRef.current;
+          if (settingsRef.current.syncReadListenProgress && rs &&
+              rs.book.id === book.id && readerBookIdRef.current === book.id) {
+            setReadPosition({ ...pos });
+          }
+        },
+        onState: (state, err) => {
+          setPlaying(state === 'playing');
+          if (state === 'error') Alert.alert('朗读出错', String(err?.message || err));
+          if (state === 'finished') Alert.alert('已读完', '全书朗读完成');
+          if (state === 'sleep') Alert.alert('定时关闭', '本章已播完，朗读已暂停');
+        },
+      });
+      playerRef.current = player;
+      const sess = { book, content };
+      listenSessionRef.current = sess;
+      setListenSession(sess);
+      setListenPosition(player.position());
+      setPlaying(false);
+    } else {
+      const sess = { ...listenSessionRef.current, book };
+      listenSessionRef.current = sess;
+      setListenSession(sess);
       if (jumpTo) await playerRef.current?.jump(jumpTo.chapter, jumpTo.paragraph);
-      setReaderBookId(book.id);
-      if (listen) {
-        await pausePodcast();
-        setShowPlayer(true);
-        playerRef.current?.play();
-      }
-    } catch (e) {
-      Alert.alert('打开失败', e.message);
     }
-  }, [session]); // pausePodcast 定义在下方，调用时已初始化
+  }, [loadContentCached]);
+
+  /** 打开阅读页：从阅读进度起步，不停听书、不动听书位置（同步开关开时对齐听书）。 */
+  const openReader = useCallback(async (book, jumpTo) => {
+    if (syncedOnlyAlert(book)) return;
+    try {
+      const content = await loadContentCached(book);
+      const sess = { book, content };
+      readerSessionRef.current = sess;
+      setReaderSession(sess);
+      let start = jumpTo || resolveReadStart(book);
+      const ls = listenSessionRef.current;
+      if (!jumpTo && settingsRef.current.syncReadListenProgress &&
+          ls && ls.book.id === book.id && playerRef.current) {
+        start = playerRef.current.position();
+      }
+      setReadPosition(start);
+      if (jumpTo) {
+        saveProgress(book.id, start.chapter, start.paragraph,
+          !!settingsRef.current.syncReadListenProgress).catch(() => {});
+      }
+      readerBookIdRef.current = book.id;
+      setReaderBookId(book.id);
+    } catch (e) { Alert.alert('打开失败', e.message); }
+  }, [loadContentCached]);
+
+  /** 开始听书：独立听书块，不打开阅读页、不改变阅读位置。 */
+  const startListen = useCallback(async (book, { jumpTo = null, showPlayer = true } = {}) => {
+    if (syncedOnlyAlert(book)) return;
+    try {
+      await ensureListenSession(book, jumpTo);
+      await pausePodcast();
+      if (showPlayer) setShowPlayer(true);
+      if (playerRef.current && !playerRef.current.playing) {
+        if (playerRef.current.pausedOnce && !jumpTo) await playerRef.current.resume();
+        else await playerRef.current.play();
+      }
+    } catch (e) { Alert.alert('打开失败', e.message); }
+  }, [ensureListenSession]); // pausePodcast 定义在下方，调用时已初始化
+
+  const openBook = useCallback(async (book, { listen = false, jumpTo = null } = {}) => {
+    if (listen) return startListen(book, { jumpTo });
+    return openReader(book, jumpTo);
+  }, [startListen, openReader]);
+
+  /** 阅读翻页/目录/搜索：只动阅读进度；同步开关开时听书跟随（同一本书）。 */
+  const handleReadPosition = useCallback(pos => {
+    setReadPosition(pos);
+    const rs = readerSessionRef.current;
+    if (!rs) return;
+    const syncOn = !!settingsRef.current.syncReadListenProgress;
+    saveProgress(rs.book.id, pos.chapter, pos.paragraph, syncOn).catch(() => {});
+    const ls = listenSessionRef.current;
+    if (syncOn && ls && ls.book.id === rs.book.id && playerRef.current &&
+        !samePos(playerRef.current.position(), pos)) {
+      playerRef.current.jump(pos.chapter, pos.paragraph);
+    }
+  }, []);
 
   const persistPodProgress = useCallback(next => {
     podcastProgressRef.current = next; setPodcastProgress(next);
@@ -254,10 +350,11 @@ export default function App() {
     }
   }, [playing, pausePodcast]);
 
-  const closeSession = useCallback(async () => {
+  const closeListenSession = useCallback(async () => {
     if (playerRef.current) await playerRef.current.stop();
     playerRef.current = null;
-    setSession(null);
+    listenSessionRef.current = null;
+    setListenSession(null);
     setPlaying(false);
     setShowPlayer(false);
     setRefreshKey(k => k + 1);
@@ -291,6 +388,20 @@ export default function App() {
           onImported={() => goTab('shelf')} onOpenSources={() => setShowSources(true)} />
       );
     }
+    if (tab === 'listen') {
+      return (
+        <ListenScreen settings={settings} onSettingsChange={changeSettings}
+          refreshKey={refreshKey}
+          listenSession={listenSession} listenPosition={listenPosition} playing={playing}
+          podcastNow={podcastNow} podcastProgress={podcastProgress}
+          onPlayEpisode={playPodcastEpisode}
+          onListenBook={book => startListen(book)}
+          onOpenPlayer={() => setShowPlayer(true)}
+          onTogglePlay={togglePlay}
+          onOpenPodcastPlayer={() => setShowPodcastPlayer(true)}
+          onGoShelf={() => goTab('shelf')} />
+      );
+    }
     if (tab === 'reading') {
       return (
         <ContinueScreen settings={settings} refreshKey={refreshKey}
@@ -301,7 +412,9 @@ export default function App() {
     if (tab === 'ai') {
       return (
         <AiScreen settings={settings}
-          book={session?.book || null} content={session?.content || null} position={position}
+          book={(readerSession || listenSession)?.book || null}
+          content={(readerSession || listenSession)?.content || null}
+          position={readerSession ? readPosition : listenPosition}
           pendingExplain={pendingExplain} onOpenSettings={openSettings} />
       );
     }
@@ -333,7 +446,7 @@ export default function App() {
     if (minePage === 'toolbox') {
       return (
         <ToolboxScreen settings={settings} onSettingsChange={changeSettings}
-          session={session} position={position}
+          session={listenSession || readerSession} position={listenSession ? listenPosition : readPosition}
           podcastNow={podcastNow} podcastProgress={podcastProgress}
           onPlayEpisode={playPodcastEpisode}
           onBack={() => setMinePage(null)} />
@@ -364,19 +477,37 @@ export default function App() {
       <View style={{ flex: 1 }}>
         {inReader ? (
           <ReaderScreen
-            book={session.book}
-            content={session.content}
+            book={readerSession.book}
+            content={readerSession.content}
             settings={settings}
-            position={position}
-            playing={playing}
-            playerRef={playerRef}
-            onBack={() => { setReaderBookId(null); setRefreshKey(k => k + 1); }}
-            onListen={async () => { await pausePodcast(); setShowPlayer(true); if (!playing) playerRef.current?.play(); }}
-            onTogglePlay={togglePlay}
+            position={readPosition}
+            listenPosition={listenSession && listenSession.book.id === readerSession.book.id
+              ? listenPosition : null}
+            playing={playing && !!listenSession && listenSession.book.id === readerSession.book.id}
+            onBack={() => {
+              readerBookIdRef.current = null;
+              setReaderBookId(null); setRefreshKey(k => k + 1);
+            }}
+            onListen={() => startListen(readerSession.book)}
+            onListenAt={(c, para) => startListen(readerSession.book,
+              { jumpTo: { chapter: c, paragraph: para }, showPlayer: false })}
+            onTogglePlay={async () => {
+              if (listenSessionRef.current &&
+                  listenSessionRef.current.book.id === readerSession.book.id) {
+                await togglePlay();
+              } else {
+                await startListen(readerSession.book, { showPlayer: false });
+              }
+            }}
+            onPositionChange={handleReadPosition}
             onSettingsChange={changeSettings}
-            onBookChange={book => setSession(s => (s ? { ...s, book } : s))}
+            onBookChange={book => {
+              const sess = { ...readerSessionRef.current, book };
+              readerSessionRef.current = sess; setReaderSession(sess);
+            }}
             onAiExplain={text => {
               setPendingExplain(text);
+              readerBookIdRef.current = null;
               setReaderBookId(null);
               goTab('ai');
             }}
@@ -384,7 +515,7 @@ export default function App() {
         ) : renderTab()}
       </View>
 
-      {!showPlayer && !showPodcastPlayer && (podcastNow || (session && !inReader)) && (
+      {!showPlayer && !showPodcastPlayer && (podcastNow || listenSession) && (
         podcastNow ? (
           <MiniPlayer
             title={podcastNow.ep.title}
@@ -397,12 +528,12 @@ export default function App() {
           />
         ) : (
           <MiniPlayer
-            book={session.book}
-            chapterTitle={session.content.chapters[position.chapter]?.title || ''}
+            book={listenSession.book}
+            chapterTitle={listenSession.content.chapters[listenPosition.chapter]?.title || ''}
             playing={playing}
             onOpen={() => setShowPlayer(true)}
             onToggle={togglePlay}
-            onClose={closeSession}
+            onClose={closeListenSession}
           />
         )
       )}
@@ -416,12 +547,12 @@ export default function App() {
         </View>
       )}
 
-      {session && (
+      {listenSession && (
         <PlayerScreen
           visible={showPlayer}
-          book={session.book}
-          content={session.content}
-          position={position}
+          book={listenSession.book}
+          content={listenSession.content}
+          position={listenPosition}
           playing={playing}
           settings={settings}
           onClose={() => setShowPlayer(false)}
@@ -430,13 +561,22 @@ export default function App() {
           onJumpChapter={i => playerRef.current?.jump(i, 0)}
           onNext={() => playerRef.current?.next()}
           onSettingsChange={changeSettings}
-          onRead={() => { setShowPlayer(false); setReaderBookId(session.book.id); }}
-          onBookChange={book => setSession(prev => (prev ? { ...prev, book } : prev))}
+          onRead={() => {
+            // 边听边看：打开阅读页（阅读进度处），播放不中断、不跳阅读位置
+            setShowPlayer(false);
+            openReader(listenSession.book);
+          }}
+          onBookChange={book => {
+            const sess = { ...listenSessionRef.current, book };
+            listenSessionRef.current = sess; setListenSession(sess);
+          }}
           onSpeedChange={speed => {
             changeSettings({ ...settings, ttsSpeed: speed });
-            if (session) {
-              updateBook(session.book.id, { ttsSpeed: speed }).catch(() => {});
-              setSession(prev => prev ? { ...prev, book: { ...prev.book, ttsSpeed: speed } } : prev);
+            if (listenSession) {
+              updateBook(listenSession.book.id, { ttsSpeed: speed }).catch(() => {});
+              const sess = { ...listenSessionRef.current,
+                book: { ...listenSessionRef.current.book, ttsSpeed: speed } };
+              listenSessionRef.current = sess; setListenSession(sess);
             }
           }}
         />
@@ -472,6 +612,12 @@ function TabButton({ label, active, onPress, icon }) {
           <View style={[styles.searchCircle, { borderColor: color }]} />
           <View style={[styles.searchHandle, { backgroundColor: color }]} />
         </View>
+      ) : icon === 'headphone' ? (
+        <View style={styles.headphoneWrap}>
+          <View style={[styles.headphoneBand, { borderColor: color }]} />
+          <View style={[styles.headphoneCupL, { backgroundColor: color }]} />
+          <View style={[styles.headphoneCupR, { backgroundColor: color }]} />
+        </View>
       ) : icon === 'book' ? (
         <View style={[styles.bookIcon, { borderColor: color }]}>
           <View style={[styles.bookSpine, { backgroundColor: color }]} />
@@ -506,6 +652,14 @@ const styles = StyleSheet.create({
   searchCircle: { width: 14, height: 14, borderRadius: 7, borderWidth: 2 },
   searchHandle: { position: 'absolute', right: 0, bottom: 1, width: 8, height: 2.5,
                   borderRadius: 2, transform: [{ rotate: '45deg' }] },
+  headphoneWrap: { width: 20, height: 20 },
+  headphoneBand: {
+    position: 'absolute', left: 2, right: 2, top: 1, height: 14,
+    borderWidth: 2, borderBottomWidth: 0,
+    borderTopLeftRadius: 8, borderTopRightRadius: 8,
+  },
+  headphoneCupL: { position: 'absolute', left: 0, bottom: 1, width: 5, height: 9, borderRadius: 2.5 },
+  headphoneCupR: { position: 'absolute', right: 0, bottom: 1, width: 5, height: 9, borderRadius: 2.5 },
   bookIcon: { width: 17, height: 20, borderWidth: 2, borderRadius: 2 },
   bookSpine: { position: 'absolute', left: 3, top: 0, bottom: 0, width: 1.5 },
   aiIcon: { width: 22, height: 20, borderWidth: 2, borderRadius: 6,

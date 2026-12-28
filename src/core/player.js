@@ -1,25 +1,29 @@
 import { speakParagraph, pauseCloud, resumeCloud, initAudioMode, prefetchParagraph } from './tts';
 import { playbackFingerprint, isSystemVoice } from './ttsConfig';
-import { saveProgress } from './store';
+import { saveListenProgress } from './store';
+import { resolveListenStart } from './listen';
 import { splitLongParagraph } from './textChunks';
 
 export { splitLongParagraph };
 
 /**
- * 朗读队列：以段落为单位连续朗读，阅读与朗读共用 {chapter, paragraph} 进度。
+ * 朗读队列：以段落为单位连续朗读。听书进度独立保存（listenProgress），
+ * 与阅读进度互不覆盖；仅 settings.syncReadListenProgress 开时才同步写阅读进度。
  * 长段自动按句切分（单次合成上限约 300 字），保证衔接与高亮粒度。
  * 听书细节：跳过章节标题开关（默认跳过=旧行为）、段落间停顿可调。
  */
 
 export class Player {
-  constructor({ book, content, settings, onPosition, onState }) {
+  constructor({ book, content, settings, onPosition, onState, startPosition }) {
     this.book = book;
     this.content = content;
     this.settings = settings;
     this.onPosition = onPosition || (() => {});
     this.onState = onState || (() => {});
-    this.chapter = book.progress?.chapter || 0;
-    this.paragraph = book.progress?.paragraph || 0;
+    const start = startPosition ||
+      resolveListenStart(book, !!(settings && settings.syncReadListenProgress));
+    this.chapter = start.chapter;
+    this.paragraph = start.paragraph;
     this.playing = false;
     this.pausedOnce = false;
     this.stopCurrent = null;
@@ -191,6 +195,14 @@ export class Player {
     this.persist();
   }
 
-  emitPosition() { this.onPosition(this.position()); }
-  persist() { saveProgress(this.book.id, this.chapter, this.paragraph).catch(() => {}); }
+  emitPosition() {
+    this.onPosition(this.position());
+    // 听书进度随段推进落盘（独立保存，不覆盖阅读进度）
+    const key = this.chapter + ':' + this.paragraph;
+    if (this._persistedKey !== key) { this._persistedKey = key; this.persist(); }
+  }
+  persist() {
+    saveListenProgress(this.book.id, this.chapter, this.paragraph,
+      !!(this.settings && this.settings.syncReadListenProgress)).catch(() => {});
+  }
 }

@@ -15,7 +15,7 @@ import {
   highlightRange, hitTestRects, menuPosition, toLocalPoint, handleDragPoint,
 } from '../core/selection';
 import { Clipboard } from 'react-native';
-import { saveProgress, updateBook, addNote, deleteNote, updateNote, loadVocab, saveVocab } from '../core/store';
+import { updateBook, addNote, deleteNote, updateNote, loadVocab, saveVocab } from '../core/store';
 import { lookupWord } from '../core/dict';
 import { addVocab, quoteCardSvg } from '../core/advanced';
 import { Share } from 'react-native';
@@ -32,9 +32,15 @@ function formatClock(d = new Date()) {
 }
 
 export default function ReaderScreen({
-  book, content, settings, position, playing, playerRef,
-  onBack, onListen, onTogglePlay, onSettingsChange, onBookChange, onAiExplain,
+  book, content, settings, position, listenPosition, playing,
+  onBack, onListen, onListenAt, onTogglePlay, onPositionChange,
+  onSettingsChange, onBookChange, onAiExplain,
 }) {
+  // 阅读位置独立于听书：position=阅读进度；listenPosition 仅用于朗读高亮，
+  // 翻页/目录/搜索只动阅读位置，不驱动播放器（同步开关开时由 App 层跟随）。
+  const syncOn = !!settings.syncReadListenProgress;
+  const listenPara = playing && listenPosition && listenPosition.chapter === position.chapter
+    ? listenPosition.paragraph : -1;
   const { chapter, paragraph } = position;
   const [showBars, setShowBars] = useState(false); // 进入阅读直接文字模式，点按中央才呼出工具栏
   const [panel, setPanel] = useState(null); // toc | settings | search | bookmarks | notes
@@ -178,9 +184,6 @@ export default function ReaderScreen({
   }, [content, chapter, paragraph]);
   const percent = totalParas ? Math.round((doneParas / totalParas) * 100) : 0;
 
-  useEffect(() => {
-    saveProgress(book.id, chapter, paragraph).catch(() => {});
-  }, [book.id, chapter, paragraph]);
 
   // 滚动定位：切章确定性重置（无动画），朗读跟随只在同章段落变化时平滑滚动。
   // 旧逻辑切章后对新章做 animated scrollToIndex，从旧 offset 长距离向上滚，体验很差。
@@ -199,13 +202,13 @@ export default function ReaderScreen({
           listRef.current?.scrollToIndex({ index: paragraph, animated: false, viewPosition: 0.1 });
         }
       });
-    } else if (playing && prev.paragraph !== paragraph) {
+    } else if (syncOn && playing && prev.paragraph !== paragraph) {
       programmaticRef.current = Date.now() + 400;
       listRef.current?.scrollToIndex({ index: paragraph, animated: true, viewPosition: 0.3 });
     }
-  }, [paragraph, chapter, playing, readMode]);
+  }, [paragraph, chapter, playing, readMode, syncOn]);
 
-  const jump = (c, p) => playerRef.current?.jump(c, p);
+  const jump = (c, p) => onPositionChange && onPositionChange({ chapter: c, paragraph: p });
   const prevChapter = () => chapter > 0 && jump(chapter - 1, 0);
   const nextChapter = () => chapter < content.chapters.length - 1 && jump(chapter + 1, 0);
 
@@ -491,8 +494,9 @@ export default function ReaderScreen({
     const range = selectionRef.current;
     if (!range) return;
     clearSelection();
-    await jump(chapter, range.startPara);
-    if (!playing) onTogglePlay && onTogglePlay();
+    // 「听当前」是明确动作：把听书位置移到选区段并播放，不动阅读位置
+    if (onListenAt) await onListenAt(chapter, range.startPara);
+    else { await jump(chapter, range.startPara); if (!playing) onTogglePlay && onTogglePlay(); }
   };
   // 手柄拖动：which='start'|'end'，拖动精确调整起止字（跨行跨段）
   const dragHandle = (which, x, y) => {
@@ -560,7 +564,7 @@ export default function ReaderScreen({
   // 当前段落不做块状高亮（用户明确不要「选中状态」）；仅朗读中以文字颜色轻量提示，
   // 自动翻页/滚动跟随保留。用户主动划线仍保留金色底纹，与当前段落提示区分。
   const paraTextStyle = index => [styles.para, {
-    color: playing && index === paragraph ? theme.accent : theme.text,
+    color: index === listenPara ? theme.accent : theme.text,
     fontSize: settings.fontSize,
     lineHeight: settings.fontSize * settings.lineHeight,
     fontFamily: fontFamilyOf(settings),
@@ -773,7 +777,7 @@ export default function ReaderScreen({
           ) : (
             <Text
               style={[styles.para, {
-                color: playing && index === paragraph ? theme.accent : theme.text,
+                color: index === listenPara ? theme.accent : theme.text,
                 fontSize: settings.fontSize,
                 lineHeight: settings.fontSize * settings.lineHeight,
                 fontFamily: fontFamilyOf(settings),

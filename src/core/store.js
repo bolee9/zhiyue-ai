@@ -5,6 +5,7 @@ import { addSeconds } from './stats';
 import { migrateSettings } from './sources';
 import { migrateTtsSettings } from './ttsConfig';
 import { migrateReaderLayout } from './pagination';
+import { listenProgressPatch, readProgressPatch } from './listen';
 
 const META_KEY = 'zhiyue.books.v1';
 const SETTINGS_KEY = 'zhiyue.settings.v1';
@@ -128,6 +129,7 @@ export async function importBook(uri, fileName) {
     category: '未分类', addedAt: Date.now(), lastReadAt: 0, coverFile,
     pinned: false, finished: false,
     progress: { chapter: 0, paragraph: 0, updatedAt: Date.now() },
+    listenProgress: null, lastListenAt: 0, // 听书独立进度（与阅读分开，v0.4.8）
     bookmarks: [], notes: [],
   };
   books.unshift(book);
@@ -176,11 +178,14 @@ export async function updateBooks(ids, patch) {
   return books;
 }
 
-export async function saveProgress(id, chapter, paragraph) {
-  return updateBook(id, {
-    progress: { chapter, paragraph, updatedAt: Date.now() },
-    lastReadAt: Date.now(),
-  });
+/** 阅读进度落盘。syncOn（同步进度开关）开时才同时写听书进度，默认互不覆盖。 */
+export async function saveProgress(id, chapter, paragraph, syncOn) {
+  return updateBook(id, readProgressPatch({ chapter, paragraph }, !!syncOn));
+}
+
+/** 听书进度落盘（独立于阅读）。syncOn 开时才同时写阅读进度。 */
+export async function saveListenProgress(id, chapter, paragraph, syncOn) {
+  return updateBook(id, listenProgressPatch({ chapter, paragraph }, !!syncOn));
 }
 
 /* ---------------- 笔记 / 划线（存书元数据 notes[]） ---------------- */
@@ -250,6 +255,7 @@ export const DEFAULT_SETTINGS = {
   // ttsConfigs/ttsActiveConfigId 由 migrateTtsSettings 生成（旧单代理自动迁移），
   // 不放默认值，否则会掩盖旧配置导致迁移不触发
   sleepTimer: 'off', // off | 15 | 30 | 60 | chapter
+  syncReadListenProgress: false, // 听书/阅读进度同步开关（默认关：独立保存互不覆盖）
   ttsSkipTitle: true, // 跳过章节标题朗读（默认跳过=旧行为，关掉则先读标题）
   ttsParaPauseMs: 0, // 段落间停顿毫秒（0/300/600/1000）
   // v0.4 高级功能可选模块（默认关，用户在设置/工具箱逐个开启）

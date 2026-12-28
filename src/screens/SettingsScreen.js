@@ -231,6 +231,11 @@ export default function SettingsScreen({ settings, onChange, onBack, onDataResto
             onChange={v => set({ ttsSkipTitle: v === 'skip' })}
             options={[{ value: 'skip', label: '跳过' }, { value: 'read', label: '朗读标题' }]} />
         </Row>
+        <Row label="同步阅读进度">
+          <Chips value={migrated.syncReadListenProgress ? 'on' : 'off'}
+            onChange={v => set({ syncReadListenProgress: v === 'on' })}
+            options={[{ value: 'off', label: '独立保存' }, { value: 'on', label: '互相跟随' }]} />
+        </Row>
         <Row label="段落间停顿" last>
           <Chips value={migrated.ttsParaPauseMs || 0} onChange={v => set({ ttsParaPauseMs: v })}
             options={[{ value: 0, label: '无' }, { value: 300, label: '0.3秒' },

@@ -209,4 +209,12 @@ const appJson = fs.readFileSync(path.join(__dirname, '..', 'app.json'), 'utf8');
 ok(appJson.includes('NSMicrophoneUsageDescription'), '麦克风权限描述已配置');
 ok(aiScreen.includes('aiFuncOpen') && aiScreen.includes('messages.length > 0'), '有对话自动折叠AI功能');
 ok(aiScreen.includes('fontSize: 16, lineHeight: 26'), 'AI正文16px行高1.6');
+// 思维导图修复
+const { parseMarkdown } = require('../src/core/markdown');
+const outline = parseMarkdown('- 根节点\n  - 子一\n    - 孙节点文字\n  - 子二');
+ok(outline.map(b => b.level).join(',') === '0,1,2,1', '嵌套列表层级保留');
+ok(outline[2].inline[0].text === '孙节点文字', '子节点文字不丢失');
+const mdSrc = fs.readFileSync(path.join(__dirname, '..', 'src/components/MarkdownText.js'), 'utf8');
+ok(mdSrc.includes('outlineCard') && mdSrc.includes('minWidth: 520') && mdSrc.includes('listNested'), '横滑导图卡片+竖线大纲');
+ok(aiScreen.includes('send(a.prompt, a.bookLevel, a.label)'), '快捷按钮气泡只显示动作名');
 console.log('v054 ok -', n, 'assertions');

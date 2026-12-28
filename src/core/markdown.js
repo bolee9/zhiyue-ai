@@ -33,10 +33,12 @@ function parseMarkdown(md) {
     const h = /^(#{1,6})\s+(.*)$/.exec(t);
     if (h) { flush(); blocks.push({ type: 'heading', level: h[1].length, inline: parseInline(h[2]) }); continue; }
     if (/^(-{3,}|\*{3,})$/.test(t)) { flush(); blocks.push({ type: 'hr' }); continue; }
+    const indent = line.match(/^[ \t]*/)[0].replace(/\t/g, '  ').length;
+    const level = Math.min(4, Math.floor(indent / 2));
     const ul = /^[-*•]\s+(.*)$/.exec(t);
-    if (ul) { flush(); blocks.push({ type: 'listItem', marker: '•', inline: parseInline(ul[1]) }); continue; }
+    if (ul) { flush(); blocks.push({ type: 'listItem', marker: '•', level, inline: parseInline(ul[1]) }); continue; }
     const ol = /^(\d+)[.、)]\s*(.*)$/.exec(t);
-    if (ol) { flush(); blocks.push({ type: 'listItem', marker: ol[1] + '.', inline: parseInline(ol[2]) }); continue; }
+    if (ol) { flush(); blocks.push({ type: 'listItem', marker: ol[1] + '.', level, inline: parseInline(ol[2]) }); continue; }
     if (/^>\s?/.test(t)) { flush(); blocks.push({ type: 'quote', inline: parseInline(t.replace(/^>\s?/, '')) }); continue; }
     para.push(t);
   }

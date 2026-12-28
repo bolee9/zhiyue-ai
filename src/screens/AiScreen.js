@@ -83,7 +83,7 @@ export default function AiScreen({ settings, book: propBook, content: propConten
   useEffect(() => {
     if (pendingAction && pendingAction.nonce !== sentActionRef.current) {
       sentActionRef.current = pendingAction.nonce;
-      send(pendingAction.prompt, pendingAction.bookLevel);
+      send(pendingAction.prompt, pendingAction.bookLevel, pendingAction.label);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pendingAction]);
@@ -209,7 +209,7 @@ export default function AiScreen({ settings, book: propBook, content: propConten
               style={[styles.quickChip, { flexBasis: quickActions.length <= 4 ? '48%' : '31.5%' }]}
               onPress={() => {
                 if (a.fn) { a.fn(); return; }
-                send(a.prompt, a.bookLevel);
+                send(a.prompt, a.bookLevel, a.label); // 气泡只显示动作名，隐藏内部 Prompt
               }}>
               <Text style={styles.quickText} numberOfLines={1}>{a.label}</Text>
             </TouchableOpacity>
@@ -331,8 +331,8 @@ const styles = StyleSheet.create({
                marginTop: 50, paddingHorizontal: 20 },
   bubbleWrap: { alignItems: 'flex-start', marginBottom: 14 },
   bubbleWrapUser: { alignItems: 'flex-end' },
-  bubble: { maxWidth: '86%', borderRadius: 16, paddingHorizontal: 16, paddingVertical: 12 },
-  bubbleAi: { backgroundColor: '#FFFDF7', borderWidth: 0.5, borderColor: COLORS.line },
+  bubble: { maxWidth: '92%', minWidth: 0, borderRadius: 16, paddingHorizontal: 16, paddingVertical: 12 },
+  bubbleAi: { width: '92%', backgroundColor: '#FFFDF7', borderWidth: 0.5, borderColor: COLORS.line },
   bubbleUser: { backgroundColor: COLORS.accent },
   bubbleText: { fontSize: 16, lineHeight: 26, color: COLORS.ink },
   bubbleTextUser: { color: '#fff' },

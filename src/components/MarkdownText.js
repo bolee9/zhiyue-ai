@@ -1,5 +1,5 @@
 import React from 'react';
-import { View, Text, StyleSheet, Linking } from 'react-native';
+import { View, Text, StyleSheet, Linking, ScrollView } from 'react-native';
 import { parseMarkdown } from '../core/markdown';
 import { COLORS } from '../theme';
 
@@ -15,8 +15,10 @@ export default function MarkdownText({ text, color }) {
       <Text key={i} style={styles.link} onPress={() => Linking.openURL(p.url).catch(() => {})}>{p.text}</Text>);
     return <Text key={i} style={extra}>{p.text}</Text>;
   });
-  return (
-    <View>
+  const nested = blocks.filter(b => b.type === 'listItem' && (b.level || 0) >= 1).length;
+  const isOutline = nested >= 3; // 思维导图式层级大纲：横滑卡片防子节点挤压丢失
+  const content = (
+    <View style={isOutline ? styles.outlineInner : styles.root}>
       {blocks.map((b, i) => {
         if (b.type === 'heading') return (
           <Text key={i} style={[styles.heading, b.level <= 2 ? styles.hBig : styles.hSmall, { color: base }]}>
@@ -25,9 +27,11 @@ export default function MarkdownText({ text, color }) {
         if (b.type === 'codeblock') return (
           <View key={i} style={styles.codeBlock}><Text style={styles.codeBlockText}>{b.text}</Text></View>);
         if (b.type === 'listItem') return (
-          <View key={i} style={styles.listRow}>
+          <View key={i} style={[styles.listRow,
+            { marginLeft: (b.level || 0) * 16 },
+            (b.level || 0) > 0 && styles.listNested]}>
             <Text style={[styles.marker, { color: COLORS.accent }]}>{b.marker}</Text>
-            <Text style={[styles.body, { color: base, flex: 1 }]}>{inline(b.inline)}</Text>
+            <Text style={[styles.body, styles.listText, { color: base }]}>{inline(b.inline)}</Text>
           </View>);
         if (b.type === 'quote') return (
           <View key={i} style={styles.quote}>
@@ -37,8 +41,20 @@ export default function MarkdownText({ text, color }) {
       })}
     </View>
   );
+  if (!isOutline) return content;
+  return (
+    <ScrollView horizontal showsHorizontalScrollIndicator style={styles.outlineCard}>
+      {content}
+    </ScrollView>
+  );
 }
 const styles = StyleSheet.create({
+  root: { width: '100%', minWidth: 0 },
+  outlineCard: { width: '100%', backgroundColor: '#FBF7EC', borderRadius: 12,
+    borderWidth: 0.5, borderColor: COLORS.line, padding: 12 },
+  outlineInner: { minWidth: 520, paddingRight: 16 },
+  listText: { flex: 1, minWidth: 0 },
+  listNested: { borderLeftWidth: 1.5, borderLeftColor: COLORS.accentSoft, paddingLeft: 8 },
   body: { fontSize: 16, lineHeight: 26 },
   para: { marginBottom: 8 },
   heading: { fontWeight: '700', color: COLORS.accent, marginTop: 10, marginBottom: 6 },

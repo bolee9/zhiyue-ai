@@ -152,4 +152,19 @@ ok(!reader.includes('saveColors') && reader.includes('confirmHex'), '色块实�
 ok(reader.includes('dragHandle') && reader.includes('定位当前章'), 'drag handle/目录定位');
 const themeSrc = fs.readFileSync(path.join(__dirname, '..', 'src/theme.js'), 'utf8');
 ok(themeSrc.includes("onAccent: '#10201A'") && themeSrc.includes("sub: '#9AA5A8'"), '夜间对比度修复');
+// 翻页体验/分页锚定
+const { anchorOfPage, pageOfAnchor, classifyPageGesture } = require('../src/core/pagination');
+ok(classifyPageGesture({ dx: 0, dy: 0, x0: 50, width: 400 }) === 'prev', '左30%上页');
+ok(classifyPageGesture({ dx: 0, dy: 0, x0: 200, width: 400 }) === 'bars', '中40%工具栏');
+ok(classifyPageGesture({ dx: 0, dy: 0, x0: 350, width: 400 }) === 'next', '右30%下页');
+const paras = Array.from({ length: 30 }, (_, i) => '第' + i + '段' + '字'.repeat(80));
+const pagesA = paginateChapter(paras, { charsPerLine: 18, linesPerPage: 20, firstPageLines: 18 });
+const anchor = anchorOfPage(pagesA, 2);
+const pagesB = paginateChapter(paras, { charsPerLine: 14, linesPerPage: 14, firstPageLines: 12 });
+const restored = pageOfAnchor(pagesB, anchor.para, anchor.offset);
+ok(pagesB[restored].items.some(it => it.para === anchor.para &&
+   anchor.offset >= it.start && anchor.offset < it.end), '改字号重分页按偏移锚定不跳章首');
+ok(reader.includes('pageCacheRef') && reader.includes('预加载上下章'), '上下章分页预加载');
+ok(reader.includes('nextChapterCard'), '滚动章末下一章卡片');
+ok(reader.includes('g.dx * 0.85'), '横滑跟手');
 console.log('v054 ok -', n, 'assertions');

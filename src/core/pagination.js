@@ -175,6 +175,24 @@ function resolvePageSync(pages, paragraph, currentPage, opts) {
   return Math.min(pages.length - 1, Math.max(0, pageOfParagraph(pages, paragraph)));
 }
 
+/** 页首锚点：段落+字符偏移（改字号/行距/边距/切模式后按锚点恢复，不跳章首） */
+function anchorOfPage(pages, pageIndex) {
+  const p = pages && pages[pageIndex];
+  if (!p || !p.items.length) return { para: 0, offset: 0 };
+  const it = p.items[0];
+  return { para: it.para, offset: it.start || 0 };
+}
+
+/** 锚点所在页：包含 para 且区间覆盖 offset 的页；找不到退化为段落开头页 */
+function pageOfAnchor(pages, para, offset) {
+  if (!pages || !pages.length) return 0;
+  for (let i = 0; i < pages.length; i++) {
+    if (pages[i].items.some(it => it.para === para &&
+        (offset || 0) >= (it.start || 0) && (offset || 0) < (it.end || 0))) return i;
+  }
+  return pageOfParagraph(pages, para);
+}
+
 /** 翻页目标：页内翻页 / 跨章 */
 function turnTarget(page, dir, pageCount) {
   const target = page + dir;
@@ -247,5 +265,5 @@ module.exports = {
   charWeight, textWidth, paraLines, paginateChapter, pageOfParagraph, firstParaOfPage,
   pageContainsParagraph, resolvePageSync, turnTarget, classifyPageGesture,
   READER_LAYOUT, pageCapacity, migrateReaderLayout,
-  adjustCut, headingLevel, isDupTitle,
+  adjustCut, headingLevel, isDupTitle, anchorOfPage, pageOfAnchor,
 };

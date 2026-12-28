@@ -6,6 +6,7 @@ import {
 import {
   paginateChapter, firstParaOfPage, resolvePageSync, turnTarget,
   classifyPageGesture, READER_LAYOUT, pageCapacity, headingLevel, isDupTitle,
+  anchorOfPage, pageOfAnchor,
 } from '../core/pagination';
 import { normalizeHex, contrastRatio } from '../core/colors';
 import { isImagePara, imageParaName } from '../core/parsers';
@@ -65,6 +66,8 @@ export default function ReaderScreen({
     setPageState(pageRef.current);
   };
   const syncChapterRef = useRef(null); // 上次同步的章节，切章时强制同步页码
+  const pageAnchorRef = useRef({ chapter: -1, para: 0, offset: 0 }); // 分页锚定
+  const pageCacheRef = useRef(new Map()); // 上下章分页预加载缓存
   // 颜色自定义草稿：选色/输入即时预览，点保存才生效（与全局保存模式一致）
   const [colorDraft, setColorDraft] = useState({ bg: '', text: '', bgHex: '', textHex: '' });
   const [colorMsg, setColorMsg] = useState('');
@@ -154,12 +157,26 @@ export default function ReaderScreen({
     // 占高 46pt 折算，页底留白控制在约 1.5 行内（见 READER_LAYOUT/pageCapacity）
     const { linesPerPage, firstPageLines } =
       pageCapacity(layout.h, settings.fontSize, settings.lineHeight);
-    return paginateChapter(ch.paragraphs, {
+    const opts = {
       charsPerLine, linesPerPage, firstPageLines,
       imageLines: Math.ceil(248 / linePx),
       paraGapLines: (settings.paraSpacing ?? READER_LAYOUT.defaultParaSpacing) / linePx,
-    });
-  }, [ch, layout, dualPage, settings.fontSize, settings.lineHeight, settings.marginH, settings.paraSpacing, settings.fontFamily]);
+    };
+    const sig = [charsPerLine, linesPerPage.toFixed(2), opts.paraGapLines.toFixed(2)].join('|');
+    const cache = pageCacheRef.current;
+    const getPages = idx => {
+      const k = idx + '|' + sig;
+      if (!cache.has(k)) {
+        if (cache.size > 12) cache.clear();
+        cache.set(k, paginateChapter(content.chapters[idx].paragraphs, opts));
+      }
+      return cache.get(k);
+    };
+    // 预加载上下章分页，跨章翻页无缝不卡顿
+    if (chapter > 0) getPages(chapter - 1);
+    if (chapter < content.chapters.length - 1) getPages(chapter + 1);
+    return getPages(chapter);
+  }, [ch, content, chapter, layout, dualPage, settings.fontSize, settings.lineHeight, settings.marginH, settings.paraSpacing, settings.fontFamily]);
 
   // 位置→页码同步：当前页已含位置段落（含跨页续段）则不动页码，
   // 否则手动翻到续段开头的页会被拉回上一页（「翻两次才生效」根因）；
@@ -172,6 +189,18 @@ export default function ReaderScreen({
     // setPage 为 ref 同步的稳定包装，不入依赖
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pages, paragraph, chapter, readMode]);
+
+  // 改字号/行距/边距/切模式重分页后按段落字符偏移锚定恢复，不跳章首
+  const prevPagesRef = useRef(null);
+  useEffect(() => {
+    if (readMode !== 'page') return;
+    const prev = prevPagesRef.current;
+    prevPagesRef.current = pages;
+    if (!prev || prev === pages) return;
+    const a = pageAnchorRef.current;
+    if (a.chapter === chapter) setPage(pageOfAnchor(pages, a.para, a.offset));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pages, chapter, readMode]);
 
   const pageItems = pages[page]?.items || [];
   const chapterHighlights = useMemo(
@@ -285,13 +314,17 @@ export default function ReaderScreen({
     }
   }, [paragraph, chapter, playing, readMode, syncOn]);
 
-  const jump = (c, p) => onPositionChange && onPositionChange({ chapter: c, paragraph: p });
+  const jump = (c, p) => {
+    pageAnchorRef.current = { chapter: c, para: p, offset: 0 };
+    onPositionChange && onPositionChange({ chapter: c, paragraph: p });
+  };
   const prevChapter = () => chapter > 0 && jump(chapter - 1, 0);
   const nextChapter = () => chapter < content.chapters.length - 1 && jump(chapter + 1, 0);
 
-  const animateTurn = dir => {
-    pageAnim.setValue(dir * 36);
-    pageAnim.stopAnimation(() => { pageAnim.setValue(dir * 36); Animated.timing(pageAnim, { toValue: 0, duration: 180, useNativeDriver: true }).start(({finished}) => { if (finished) pageAnim.setValue(0); }); });
+  const animateTurn = () => {
+    // 从跟手位移平滑回正，不跳变偏移（无重影闪烁）
+    Animated.timing(pageAnim, { toValue: 0, duration: 180, useNativeDriver: true })
+      .start(({ finished }) => { if (finished) pageAnim.setValue(0); });
   };
   const turnPage = (dir, opts = {}) => {
     if (!opts.keepSelection) clearSelection();
@@ -306,7 +339,9 @@ export default function ReaderScreen({
       : turnTarget(pageRef.current, dir, pages.length);
     if (target.kind === 'page') {
       setPage(target.page);
-      animateTurn(dir);
+      animateTurn();
+      const a = anchorOfPage(pages, target.page);
+      pageAnchorRef.current = { chapter, para: a.para, offset: a.offset };
       jump(chapter, firstParaOfPage(pages, target.page));
     } else if (target.kind === 'nextChapter') {
       nextChapter();
@@ -377,7 +412,7 @@ export default function ReaderScreen({
         if (longPressTimerRef.current) { clearTimeout(longPressTimerRef.current); longPressTimerRef.current = null; }
       }
       if (Math.abs(g.dx) > Math.abs(g.dy)) {
-        pageAnim.setValue(Math.max(-90, Math.min(90, g.dx * 0.55)));
+        pageAnim.setValue(Math.max(-140, Math.min(140, g.dx * 0.85))); // 横滑跟手
       }
     },
     onPanResponderRelease: (_, g) => {
@@ -881,15 +916,23 @@ export default function ReaderScreen({
             </View>
           }
           ListFooterComponent={
-            <View style={styles.chapterFoot}>
-              <TouchableOpacity style={[styles.footBtn, { borderColor: theme.line }]}
-                disabled={chapter === 0} onPress={prevChapter}>
-                <Text style={{ color: chapter === 0 ? theme.sub : theme.accent, fontSize: 15 }}>上一章</Text>
-              </TouchableOpacity>
-              <TouchableOpacity style={[styles.footBtn, { borderColor: theme.line }]}
-                disabled={chapter >= content.chapters.length - 1} onPress={nextChapter}>
-                <Text style={{ color: chapter >= content.chapters.length - 1 ? theme.sub : theme.accent, fontSize: 15 }}>下一章</Text>
-              </TouchableOpacity>
+            <View style={{ marginTop: 36 }}>
+              {chapter < content.chapters.length - 1 ? (
+                <TouchableOpacity onPress={nextChapter}
+                  style={[styles.nextChapterCard, { borderColor: theme.line, backgroundColor: theme.bar }]}>
+                  <Text style={{ color: theme.sub, fontSize: 12 }}>下一章</Text>
+                  <Text numberOfLines={1} style={{ color: theme.text, fontSize: 16, fontWeight: '700', marginTop: 4 }}>
+                    {content.chapters[chapter + 1].title} ›
+                  </Text>
+                </TouchableOpacity>
+              ) : (
+                <Text style={{ color: theme.sub, fontSize: 14, textAlign: 'center' }}>已读完本书</Text>
+              )}
+              {chapter > 0 && (
+                <TouchableOpacity onPress={prevChapter} style={{ alignItems: 'center', paddingVertical: 14 }}>
+                  <Text style={{ color: theme.accent, fontSize: 14 }}>‹ 上一章</Text>
+                </TouchableOpacity>
+              )}
             </View>
           }
           renderItem={({ item, index }) => (index === 0 && isDupTitle(item, ch.title)) ? null
@@ -1636,6 +1679,7 @@ const styles = StyleSheet.create({
   quoteBtnText: { color: '#fff', fontSize: 15, fontWeight: '700' },
   quoteBtnGhost: { borderWidth: 1, borderColor: '#fff', borderRadius: 22, paddingHorizontal: 24, paddingVertical: 12 },
   quoteBtnGhostText: { color: '#fff', fontSize: 15 },
+  nextChapterCard: { borderWidth: 0.5, borderRadius: 16, padding: 18 },
   chapterFoot: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 30 },
   footBtn: { borderWidth: 1, borderRadius: 22, paddingHorizontal: 34, paddingVertical: 12 },
   topBar: { position: 'absolute', top: 0, left: 0, right: 0, paddingTop: 54, paddingBottom: 12,

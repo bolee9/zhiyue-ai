@@ -18,6 +18,15 @@ import {
 } from '../core/selection';
 import { Clipboard } from 'react-native';
 import EdgeSwipeBack from '../components/EdgeSwipeBack';
+import { Ionicons } from '@expo/vector-icons';
+import BookCover from '../components/BookCover';
+import {
+  READER_TABS, panelHeight, sliderValue, sliderRatio, formatRemaining,
+  tocLevel, PAPER_TEXTURES, paperTexture, effectiveSettings, applyReaderSettings,
+  chapterAtRatio,
+} from '../core/readerChrome';
+import { loadStats } from '../core/store';
+import { summarize, formatDuration } from '../core/stats';
 import AiFab from '../components/AiFab';
 import { captureRef } from 'react-native-view-shot';
 import { isEdgeSwipeBack } from '../core/edgeSwipe';
@@ -39,18 +48,32 @@ function formatClock(d = new Date()) {
 }
 
 export default function ReaderScreen({
-  book, content, settings, position, listenPosition, playing,
+  book, content, settings: rawSettings, position, listenPosition, playing,
   onBack, onListen, onListenAt, onTogglePlay, onPositionChange,
   onSettingsChange, onBookChange, onAiExplain, onOpenAi,
 }) {
   // 阅读位置独立于听书：position=阅读进度；listenPosition 仅用于朗读高亮，
   // 翻页/目录/搜索只动阅读位置，不驱动播放器（同步开关开时由 App 层跟随）。
+  // v0.5.7 有效设置：全局 + 单书排版覆盖（仅当前书籍开关开时）
+  const settings = effectiveSettings(rawSettings, book.id);
+  const applySettings = next => onSettingsChange(applyReaderSettings(rawSettings, book.id, next));
   const syncOn = !!settings.syncReadListenProgress;
   const listenPara = playing && listenPosition && listenPosition.chapter === position.chapter
     ? listenPosition.paragraph : -1;
   const { chapter, paragraph } = position;
   const [showBars, setShowBars] = useState(false); // 进入阅读直接文字模式，点按中央才呼出工具栏
-  const [panel, setPanel] = useState(null); // toc | settings | search | bookmarks | notes
+  const [panel, setPanel] = useState(null); // toc | book | progress | brightness | aa
+  const [tocTab, setTocTab] = useState('toc'); // search | toc | outline
+  const [aaSub, setAaSub] = useState(null); // font | indent | flip | more
+  const [panelExpanded, setPanelExpanded] = useState(false);
+  const [progressPreview, setProgressPreview] = useState(null); // 拖动预览章节
+  const [noteQuery, setNoteQuery] = useState('');
+  const [readerStats, setReaderStats] = useState(null);
+  const toggleBars = () => setShowBars(v => { if (v) setPanel(null); return !v; });
+  const togglePanel = key => {
+    setPanelExpanded(false); setAaSub(null); setProgressPreview(null);
+    setPanel(prev => (prev === key ? null : key));
+  };
   const [query, setQuery] = useState('');
   const listRef = useRef(null);
   const offsetRef = useRef(0);
@@ -74,7 +97,6 @@ export default function ReaderScreen({
   // 颜色自定义草稿：选色/输入即时预览，点保存才生效（与全局保存模式一致）
   const [colorDraft, setColorDraft] = useState({ bg: '', text: '', bgHex: '', textHex: '' });
   const [colorMsg, setColorMsg] = useState('');
-  const [aaMore, setAaMore] = useState(false); // Aa 更多排版二级
   const tocRef = useRef(null);
   const [clock, setClock] = useState(() => formatClock());
   useEffect(() => {
@@ -82,7 +104,7 @@ export default function ReaderScreen({
     return () => clearInterval(timer);
   }, []);
   useEffect(() => {
-    if (panel === 'settings') {
+    if (panel === 'aa' || panel === 'brightness') {
       setColorDraft({
         bg: settings.bgCustom || '', text: settings.textCustom || '',
         bgHex: settings.bgCustom || '', textHex: settings.textCustom || '',
@@ -287,6 +309,20 @@ export default function ReaderScreen({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [page, chapter, layout.w, layout.h, settings.fontSize, settings.lineHeight,
       settings.marginH, settings.fontFamily, settings.fontWeight, readMode]);
+
+  useEffect(() => {
+    if (panel === 'progress' || panel === 'book') {
+      loadStats().then(setReaderStats).catch(() => {});
+    }
+  }, [panel]);
+  // 自动翻页：进度面板开启，间隔到自动下一页；面板/选区打开时暂停
+  useEffect(() => {
+    const sec = settings.autoFlipSec || 0;
+    if (!sec || readMode !== 'page' || panel || selection) return undefined;
+    const t = setInterval(() => turnRef.current(1), sec * 1000);
+    return () => clearInterval(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [settings.autoFlipSec, readMode, panel, selection]);
 
   const chapterChars = useMemo(
     () => content.chapters.map(c => c.paragraphs.reduce((n, p) => n + p.length, 0)),
@@ -524,7 +560,7 @@ export default function ReaderScreen({
       if (isEdgeSwipeBack(g)) { onBack && onBack(); resetPageAnim(200); }
       else if (action === 'next') turnRef.current(1); // turnPage 内已回正，不再叠加动画
       else if (action === 'prev') turnRef.current(-1);
-      else { if (action === 'bars') setShowBars(v => !v); resetPageAnim(200); }
+      else { if (action === 'bars') toggleBars(); resetPageAnim(200); }
     },
     onPanResponderTerminate: () => {
       if (longPressTimerRef.current) { clearTimeout(longPressTimerRef.current); longPressTimerRef.current = null; }
@@ -605,7 +641,7 @@ export default function ReaderScreen({
     } else if (x > SCREEN_W * 0.7) {
       listRef.current?.scrollToOffset({ offset: offsetRef.current + SCREEN_H * 0.8, animated: true });
     } else {
-      setShowBars(v => !v);
+      toggleBars();
     }
   };
   const onTouchCancel = () => {
@@ -674,10 +710,19 @@ export default function ReaderScreen({
   };
   const addSelectionToVocab = async hit => {
     const t = selectionText(ch.paragraphs, selection).trim();
+    if ([...t].length > 20) {
+      Alert.alert('选区太长', '超过 20 字的长句不适合进生词本，建议用划线笔记收藏整句。', [
+        { text: '划线笔记', onPress: promptSelectionNote },
+        { text: '关闭', style: 'cancel' },
+      ]);
+      return;
+    }
     const entry = hit || lookupWord(t) || { word: t, meaning: '' };
+    const paraText = ch.paragraphs[selection.startPara] || t;
     const list = addVocab(await loadVocab(), {
       word: entry.word, meaning: entry.meaning,
-      context: t, bookTitle: book.title,
+      context: paraText.slice(0, 160), bookTitle: book.title,
+      bookId: book.id, chapter, paragraph: selection.startPara,
     });
     await saveVocab(list);
     Alert.alert('已加入生词本', entry.word);
@@ -852,7 +897,8 @@ export default function ReaderScreen({
     // 色块点击实时生效并自动保存，不再有未保存/保存按钮
     setColorMsg('');
     setColorDraft(d => ({ ...d, [kind]: key, [kind + 'Hex']: key }));
-    onSettingsChange({ ...settings, [kind === 'bg' ? 'bgCustom' : 'textCustom']: key });
+    applySettings({ ...settings, [kind === 'bg' ? 'bgCustom' : 'textCustom']: key,
+      ...(kind === 'bg' ? { paperTexture: 'none' } : {}) });
   };
   const confirmHex = kind => {
     const v = normalizeHex(colorDraft[kind + 'Hex']);
@@ -881,8 +927,12 @@ export default function ReaderScreen({
       textAlign: 'justify',
     };
   };
-  const renderSegments = (rowKey, para, text, baseOffset) => (
+  const indentPx = (settings.firstLineIndent || 0) * settings.fontSize;
+  const renderSegments = (rowKey, para, text, baseOffset, first) => (
     <View key={rowKey} style={styles.segRow}>
+      {!!first && indentPx > 0 && !headingLevel(ch.paragraphs[para]) && (
+        <View style={{ width: indentPx, height: 1 }} />
+      )}
       {segmentText(text).map(seg => (
         <SegmentText key={rowKey + ':' + seg.start}
           text={seg.text} style={segStyle(para)}
@@ -914,7 +964,7 @@ export default function ReaderScreen({
         <Text key={'snap-' + i} style={[...paraTextStyleFor(snap.paragraphs, it.para), {
           marginTop: it.first && headingLevel(it.text) ? 18 : 0,
           marginBottom: it.last ? (settings.paraSpacing ?? READER_LAYOUT.defaultParaSpacing) : 0,
-        }]}>{it.text}</Text>
+        }]}>{(it.first && indentPx > 0 && !headingLevel(it.text) ? '\u3000'.repeat(settings.firstLineIndent || 0) : '') + it.text}</Text>
       ))}
       {!!snap.dualItems && (
         <View style={{ position: 'absolute', top: READER_LAYOUT.topPad,
@@ -936,12 +986,63 @@ export default function ReaderScreen({
       </View>
     </View>
   );
+  const bookmarkExists = (book.bookmarks || [])
+    .some(m => m.chapter === chapter && m.paragraph === paragraph);
+  const totalChars = chapterChars.reduce((n, c) => n + c, 0);
+  const chapterExcerpt = ch.paragraphs
+    .filter(t => !isImagePara(t)).join('\n').slice(0, 6000);
+  const shareCurrent = () => {
+    const excerpt = (ch.paragraphs[paragraph] || '').slice(0, 300);
+    Share.share({ title: book.title,
+      message: '《' + book.title + '》' + (book.author ? ' · ' + book.author : '') +
+        '\n' + ch.title + (excerpt ? '\n\n' + excerpt : '') }).catch(() => {});
+  };
+  const exportNotes = () => {
+    const lines = ['《' + book.title + '》笔记导出'];
+    (book.bookmarks || []).forEach(m => lines.push(
+      '\n【书签】' + (content.chapters[m.chapter]?.title || '') + '\n' + (m.excerpt || '')));
+    notes.forEach(n => lines.push('\n【' +
+      (n.kind === 'highlight' ? '划线' : '笔记') + '】' +
+      (content.chapters[n.chapter]?.title || '') +
+      (n.excerpt ? '\n' + n.excerpt : '') + (n.text ? '\n' + n.text : '')));
+    if (lines.length === 1) { Alert.alert('还没有笔记', '先划线或写笔记再导出'); return; }
+    Share.share({ title: '导出笔记', message: lines.join('\n') }).catch(() => {});
+  };
+  const moreMenu = () => {
+    Alert.alert(book.title, ch.title, [
+      { text: '书内搜索', onPress: () => { setTocTab('search'); setPanel('toc'); } },
+      { text: '我的书签', onPress: () => setPanel('book') },
+      { text: 'AI 助手', onPress: () => onOpenAi && onOpenAi() },
+      { text: playing ? '听书中' : '听书',
+        onPress: () => onListenAt ? onListenAt(chapter, paragraph) : onListen && onListen() },
+      { text: '取消', style: 'cancel' },
+    ]);
+  };
+  const noteItems = [
+    ...(book.bookmarks || []).map((m, i) =>
+      ({ ...m, id: 'mark-' + (m.at || i), kind: 'bookmark', markIndex: i })),
+    ...[...notes].reverse(),
+  ].filter(item => {
+    const q = noteQuery.trim();
+    if (!q) return true;
+    return (item.excerpt || '').includes(q) || (item.text || '').includes(q) ||
+      (content.chapters[item.chapter]?.title || '').includes(q);
+  });
+
   const peekSnap = readMode === 'page' && !flip && dragDir !== 0
     ? adjacentSnapshot(dragDir) : null;
 
   return (
     <View style={[styles.root, { backgroundColor: theme.bg }]}
       onLayout={e => setLayout({ w: e.nativeEvent.layout.width, h: e.nativeEvent.layout.height })}>
+      {!!paperTexture(settings.paperTexture).line && (
+        <View pointerEvents="none" style={styles.textureLayer}>
+          {Array.from({ length: 40 }).map((_, i) => (
+            <View key={i} style={{ height: 27, borderBottomWidth: 1,
+              borderBottomColor: paperTexture(settings.paperTexture).line }} />
+          ))}
+        </View>
+      )}
       {readMode === 'page' ? (
         <View style={{ flex: 1 }} ref={pageBoxRef} {...panResponder.panHandlers}
           onLayout={() => {
@@ -981,7 +1082,7 @@ export default function ReaderScreen({
                 style={{ marginTop: it.first && headingLevel(it.text) ? 18 : 0,
                   marginBottom: it.last
                   ? (settings.paraSpacing ?? READER_LAYOUT.defaultParaSpacing) : 0 }}>
-                {renderSegments('p' + page + ':' + i, it.para, it.text, it.start)}
+                {renderSegments('p' + page + ':' + i, it.para, it.text, it.start, it.first)}
               </View>
             ))}
             {dualPage && (
@@ -1015,8 +1116,16 @@ export default function ReaderScreen({
               backgroundColor: theme.bg,
               shadowColor: '#000', shadowOpacity: 0.18, shadowRadius: 12,
               shadowOffset: { width: flip.dir > 0 ? 4 : -4, height: 0 }, elevation: 6,
-              transform: [{ translateX: flipAnim.interpolate({
-                inputRange: [0, 1], outputRange: [flip.plan.startOut, flip.plan.endOut] }) }],
+              transform: [
+                { perspective: 1200 },
+                { translateX: flipAnim.interpolate({
+                  inputRange: [0, 1], outputRange: [flip.plan.startOut, flip.plan.endOut] }) },
+                ...(settings.pageFlipStyle === 'sim' ? [
+                  { rotateY: flipAnim.interpolate({ inputRange: [0, 1],
+                    outputRange: ['0deg', (flip.dir > 0 ? -38 : 38) + 'deg'] }) },
+                  { scaleX: flipAnim.interpolate({ inputRange: [0, 1], outputRange: [1, 0.92] }) },
+                ] : []),
+              ],
             }}>
               {renderPlainPage(flip.snap)}
             </Animated.View>
@@ -1095,7 +1204,7 @@ export default function ReaderScreen({
               style={{ marginTop: headingLevel(item) ? 18 : 0,
               marginBottom: settings.paraSpacing ?? READER_LAYOUT.defaultParaSpacing,
               backgroundColor: highlightedParas.has(index) ? 'rgba(196,154,76,0.18)' : 'transparent' }}>
-              {renderSegments('s' + index, index, item, 0)}
+              {renderSegments('s' + index, index, item, 0, true)}
             </View>
           )}
         />
@@ -1188,11 +1297,11 @@ export default function ReaderScreen({
 
       <EdgeSwipeBack onBack={onBack} />
       {/* AI 悬浮球：常驻可拖动贴边、位置记忆；工具栏收起时半透明不挡正文 */}
-      {!selMenu && !selection && !panel && (
+      {!selMenu && !selection && !panel && (showBars || settings.aiFabAlways) && (
         <AiFab width={layout.w || SCREEN_W} height={layout.h || SCREEN_H}
           saved={settings.aiFabPos}
-          translucent={!showBars && !settings.aiFabAlways}
-          onSave={p => onSettingsChange({ ...settings, aiFabPos: p })}
+          translucent={!showBars}
+          onSave={p => applySettings({ ...settings, aiFabPos: p })}
           onPress={() => onOpenAi && onOpenAi()} />
       )}
 
@@ -1268,442 +1377,709 @@ export default function ReaderScreen({
         </Text>
       </Animated.View>
 
-      <>
-          <Animated.View pointerEvents={showBars ? 'auto' : 'none'}
-            style={[styles.topBar, { backgroundColor: theme.bar, borderBottomColor: theme.line,
-              opacity: barAnim,
-              transform: [{ translateY: barAnim.interpolate({ inputRange: [0, 1], outputRange: [-110, 0] }) }] }]}>
-            <TouchableOpacity onPress={onBack} hitSlop={10}>
-              <Text style={[styles.topBtn, { color: theme.accent }]}>‹ 书架</Text>
-            </TouchableOpacity>
-            <Text style={[styles.topTitle, { color: theme.text }]} numberOfLines={1}>{book.title}</Text>
-            <View style={styles.topActions}>
-              <TouchableOpacity onPress={() => setPanel('search')} hitSlop={8}>
-                <Text style={[styles.topBtn, { color: theme.accent }]}>搜索</Text>
-              </TouchableOpacity>
-              <TouchableOpacity onPress={addBookmark} hitSlop={8}>
-                <Text style={[styles.topBtn, { color: theme.accent }]}>书签</Text>
-              </TouchableOpacity>
-            </View>
-          </Animated.View>
+      {(settings.readerBrightness ?? 1) < 1 && (
+        <View pointerEvents="none" style={[styles.brightnessLayer,
+          { opacity: (1 - (settings.readerBrightness ?? 1)) * 0.55 }]} />
+      )}
 
-          <Animated.View pointerEvents={showBars ? 'auto' : 'none'}
-            style={[styles.bottomBar, { backgroundColor: theme.bar, borderTopColor: theme.line,
-              opacity: barAnim,
-              transform: [{ translateY: barAnim.interpolate({ inputRange: [0, 1], outputRange: [170, 0] }) }] }]}>
-            <View style={styles.progressRow}>
-              <TouchableOpacity onPress={prevChapter} disabled={chapter === 0}>
-                <Text style={{ color: chapter === 0 ? theme.sub : theme.accent, fontSize: 13 }}>上一章</Text>
-              </TouchableOpacity>
-              <ChapterSlider
-                ratio={ch.paragraphs.length ? paragraph / ch.paragraphs.length : 0}
-                theme={theme}
-                onSeek={r => jump(chapter, Math.min(ch.paragraphs.length - 1,
-                  Math.floor(r * ch.paragraphs.length)))}
-              />
-              <TouchableOpacity onPress={nextChapter} disabled={chapter >= content.chapters.length - 1}>
-                <Text style={{ color: chapter >= content.chapters.length - 1 ? theme.sub : theme.accent, fontSize: 13 }}>下一章</Text>
-              </TouchableOpacity>
-            </View>
-            <Text style={[styles.percent, { color: theme.sub }]}>
-              {ch.title} · {readMode === 'page' ? `第 ${page + 1}/${pages.length} 页` : `第 ${paragraph + 1}/${ch.paragraphs.length} 段`} · 全书 {percent}%
-            </Text>
-            <View style={styles.actionRow}>
-              <BarAction icon="☰" label="目录" theme={theme} onPress={() => setPanel('toc')} />
-              <BarAction icon="✎" label="笔记" theme={theme} onPress={() => setPanel('notes')} />
-              <BarAction icon="Aa" label="设置" theme={theme} onPress={() => setPanel('settings')} />
-              <BarAction icon="▶" label={playing ? '听书中' : '听书'} theme={theme} onPress={onListen} />
-            </View>
-          </Animated.View>
-      </>
-
-      {/* 目录 */}
-      <Sheet visible={panel === 'toc'} theme={theme} title={`目录 · 共 ${content.chapters.length} 章`}
-        onClose={() => setPanel(null)}>
-        <TouchableOpacity hitSlop={8} style={{ alignSelf: 'flex-end', paddingHorizontal: 22, paddingBottom: 8 }}
-          onPress={() => tocRef.current?.scrollToIndex({ index: chapter, viewPosition: 0.3, animated: true })}>
-          <Text style={{ color: theme.accent, fontSize: 14, fontWeight: '600' }}>◎ 定位当前章</Text>
+      {/* v0.5.7 顶部极简栏：返回 + 书签/分享/更多（无章节标题） */}
+      <Animated.View pointerEvents={showBars ? 'auto' : 'none'}
+        style={[styles.topBar, { backgroundColor: theme.bar, borderBottomColor: theme.line,
+          opacity: barAnim,
+          transform: [{ translateY: barAnim.interpolate({ inputRange: [0, 1], outputRange: [-110, 0] }) }] }]}>
+        <TouchableOpacity onPress={onBack} hitSlop={12} style={styles.topIconBtn}>
+          <Ionicons name="chevron-back" size={26} color={theme.text} />
         </TouchableOpacity>
-        <FlatList
-          ref={tocRef}
-          data={content.chapters}
-          keyExtractor={(_, i) => String(i)}
-          initialScrollIndex={Math.max(0, chapter - 2)}
-          getItemLayout={(_, i) => ({ length: 54, offset: 54 * i, index: i })}
-          onScrollToIndexFailed={() => {}}
-          renderItem={({ item, index }) => (
-            <TouchableOpacity style={styles.tocItem}
-              onPress={() => { setPanel(null); jump(index, 0); }}>
-              <Text numberOfLines={1} style={{
-                flex: 1, fontSize: 15,
-                color: index === chapter ? theme.accent : index < chapter ? theme.sub : theme.text,
-                fontWeight: index === chapter ? '700' : '400',
-              }}>
-                {index === chapter ? '● ' : ''}{item.title}
-              </Text>
-              <Text style={{ color: theme.sub, fontSize: 12 }}>{formatChars(chapterChars[index])}</Text>
-            </TouchableOpacity>
-          )}
-        />
-      </Sheet>
+        <View style={{ flex: 1 }} />
+        <View style={styles.topActions}>
+          <TouchableOpacity onPress={addBookmark} hitSlop={8} style={styles.topIconBtn}>
+            <Ionicons name={bookmarkExists ? 'bookmark' : 'bookmark-outline'} size={22}
+              color={bookmarkExists ? theme.accent : theme.text} />
+          </TouchableOpacity>
+          <TouchableOpacity onPress={shareCurrent} hitSlop={8} style={styles.topIconBtn}>
+            <Ionicons name="share-outline" size={22} color={theme.text} />
+          </TouchableOpacity>
+          <TouchableOpacity onPress={moreMenu} hitSlop={8} style={styles.topIconBtn}>
+            <Ionicons name="ellipsis-horizontal" size={22} color={theme.text} />
+          </TouchableOpacity>
+        </View>
+      </Animated.View>
 
-      {/* 书内搜索 */}
-      <Sheet visible={panel === 'search'} theme={theme} title="书内搜索" onClose={() => setPanel(null)}>
-        <View style={[styles.searchWrap, { backgroundColor: theme.bg }]}>
-          <TextInput style={[styles.searchInput, { color: theme.text }]}
-            placeholder="输入关键词（至少 2 个字）" placeholderTextColor={theme.sub}
-            value={query} onChangeText={setQuery} autoFocus returnKeyType="search" />
-        </View>
-        <Text style={[styles.searchCount, { color: theme.sub }]}>
-          {query.trim().length >= 2 ? `共 ${searchResults.length} 处命中` : ''}
-        </Text>
-        <FlatList
-          data={searchResults}
-          keyExtractor={(r, i) => r.chapter + '-' + r.paragraph + '-' + i}
-          renderItem={({ item }) => (
-            <TouchableOpacity style={styles.resultItem}
-              onPress={() => { setPanel(null); jump(item.chapter, item.paragraph); }}>
-              <Text style={{ color: theme.accent, fontSize: 13, fontWeight: '600' }}>{item.chapterTitle}</Text>
-              <Text style={{ color: theme.text, fontSize: 14, lineHeight: 21, marginTop: 4 }}
-                numberOfLines={2}>{item.snippet}</Text>
-            </TouchableOpacity>
-          )}
-        />
-      </Sheet>
-
-      {/* 书签列表 */}
-      <Sheet visible={panel === 'bookmarks'} theme={theme} title="我的书签" onClose={() => setPanel(null)}>
-        {(book.bookmarks || []).length === 0 ? (
-          <Text style={[styles.emptyHint, { color: theme.sub }]}>
-            还没有书签。在阅读页点顶部「书签」即可添加。
-          </Text>
-        ) : (
-          <FlatList
-            data={book.bookmarks}
-            keyExtractor={(m, i) => String(m.at || i)}
-            renderItem={({ item, index }) => (
-              <View style={styles.resultItem}>
-                <TouchableOpacity style={{ flex: 1 }}
-                  onPress={() => { setPanel(null); jump(item.chapter, item.paragraph); }}>
-                  <Text style={{ color: theme.accent, fontSize: 13, fontWeight: '600' }}>
-                    {content.chapters[item.chapter]?.title || `第 ${item.chapter + 1} 章`} · 第 {item.paragraph + 1} 段
-                  </Text>
-                  {!!item.excerpt && (
-                    <Text style={{ color: theme.text, fontSize: 14, lineHeight: 21, marginTop: 4 }}
-                      numberOfLines={2}>{item.excerpt}…</Text>
-                  )}
-                </TouchableOpacity>
-                <TouchableOpacity onPress={() => copyNoteItem(item)} hitSlop={8}>
-                  <Text style={{ color: theme.accent, fontSize: 14, marginLeft: 12 }}>复制</Text>
-                </TouchableOpacity>
-                <TouchableOpacity onPress={() => deleteBookmark(index)} hitSlop={8}>
-                  <Text style={{ color: '#B3402E', fontSize: 14, marginLeft: 12 }}>删除</Text>
-                </TouchableOpacity>
-              </View>
-            )}
-          />
-        )}
-      </Sheet>
-
-      {/* 笔记与划线（含书签） */}
-      <Sheet visible={panel === 'notes'} theme={theme} title="笔记与书签" onClose={() => setPanel(null)}>
-        {notes.length === 0 && !(book.bookmarks || []).length ? (
-          <Text style={[styles.emptyHint, { color: theme.sub }]}>
-            还没有笔记。长按任意段落即可划线、写笔记或让 AI 解释；顶部「书签」可收藏当前位置。
-          </Text>
-        ) : (
-          <FlatList
-            data={[
-              ...(book.bookmarks || []).map((m, i) => ({ ...m, id: 'mark-' + (m.at || i), kind: 'bookmark', markIndex: i })),
-              ...[...notes].reverse(),
-            ]}
-            keyExtractor={n => n.id}
-            renderItem={({ item }) => item.kind === 'bookmark' ? (
-              <View style={styles.resultItem}>
-                <TouchableOpacity style={{ flex: 1 }}
-                  onPress={() => { setPanel(null); jump(item.chapter, item.paragraph); }}>
-                  <Text style={{ color: theme.accent, fontSize: 13, fontWeight: '600' }}>
-                    书签 · {content.chapters[item.chapter]?.title || '第 ' + (item.chapter + 1) + ' 章'} · 第 {item.paragraph + 1} 段
-                  </Text>
-                  {!!item.excerpt && (
-                    <Text style={{ color: theme.text, fontSize: 14, lineHeight: 21, marginTop: 4 }}
-                      numberOfLines={2}>{item.excerpt}…</Text>
-                  )}
-                </TouchableOpacity>
-                <TouchableOpacity onPress={() => copyNoteItem(item)} hitSlop={8}>
-                  <Text style={{ color: theme.accent, fontSize: 14, marginLeft: 12 }}>复制</Text>
-                </TouchableOpacity>
-                <TouchableOpacity onPress={() => deleteBookmark(item.markIndex)} hitSlop={8}>
-                  <Text style={{ color: '#B3402E', fontSize: 14, marginLeft: 12 }}>删除</Text>
-                </TouchableOpacity>
-              </View>
-            ) : (
-              <View style={styles.resultItem}>
-                <TouchableOpacity style={{ flex: 1 }}
-                  onPress={() => { setPanel(null); jump(item.chapter, item.paragraph); }}>
-                  <Text style={{ color: theme.accent, fontSize: 13, fontWeight: '600' }}>
-                    {item.kind === 'highlight' ? '划线' : item.kind === 'ai' ? 'AI 笔记' : '笔记'}
-                    {' · '}{content.chapters[item.chapter]?.title || '第 ' + (item.chapter + 1) + ' 章'}
-                  </Text>
-                  {!!item.excerpt && (
-                    <Text style={{ color: theme.sub, fontSize: 13, lineHeight: 20, marginTop: 4 }}
-                      numberOfLines={2}>{item.excerpt}…</Text>
-                  )}
-                  {!!item.text && (
-                    <Text style={{ color: theme.text, fontSize: 14, lineHeight: 21, marginTop: 4 }}>
-                      {item.text}
-                    </Text>
-                  )}
-                </TouchableOpacity>
-                <TouchableOpacity onPress={() => copyNoteItem(item)} hitSlop={8}>
-                  <Text style={{ color: theme.accent, fontSize: 14, marginLeft: 12 }}>复制</Text>
-                </TouchableOpacity>
-                <TouchableOpacity hitSlop={8}
-                  onPress={async () => { const u = await deleteNote(book.id, item.id); if (u) onBookChange(u); }}>
-                  <Text style={{ color: '#B3402E', fontSize: 14, marginLeft: 12 }}>删除</Text>
-                </TouchableOpacity>
-              </View>
-            )}
-          />
-        )}
-      </Sheet>
-
-      {/* 阅读设置面板 */}
-      <Sheet visible={panel === 'settings'} theme={theme} title={aaMore ? '更多排版' : '阅读设置'} onClose={() => setPanel(null)} compact={!aaMore}>
-        <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 8 }}>
-        <View style={styles.settingRow}>
-          <Text style={[styles.settingLabel, { color: theme.text }]}>翻页方式</Text>
-          <View style={styles.chips}>
-            {[{ v: 'page', l: '滑动翻页' }, { v: 'scroll', l: '上下滚动' }].map(o => (
-              <TouchableOpacity key={o.v}
-                onPress={() => onSettingsChange({ ...settings, readMode: o.v })}
-                style={[styles.chip, { borderColor: theme.line },
-                  readMode === o.v && { backgroundColor: theme.accent, borderColor: theme.accent }]}>
-                <Text style={{ color: readMode === o.v ? (theme.onAccent || '#fff') : theme.text, fontSize: 14, lineHeight: 20 }}>{o.l}</Text>
-              </TouchableOpacity>
-            ))}
-          </View>
-        </View>
-        <View style={styles.settingRow}>
-          <Text style={[styles.settingLabel, { color: theme.text }]}>字号</Text>
-          <View style={styles.stepper}>
-            <TouchableOpacity style={[styles.stepBtn, { borderColor: theme.line }]}
-              onPress={() => onSettingsChange({ ...settings, fontSize: Math.max(14, settings.fontSize - 1) })}>
-              <Text style={{ color: theme.text, fontSize: 15 }}>A−</Text>
-            </TouchableOpacity>
-            <Text style={[styles.stepValue, { color: theme.text }]}>{settings.fontSize}</Text>
-            <TouchableOpacity style={[styles.stepBtn, { borderColor: theme.line }]}
-              onPress={() => onSettingsChange({ ...settings, fontSize: Math.min(28, settings.fontSize + 1) })}>
-              <Text style={{ color: theme.text, fontSize: 18 }}>A＋</Text>
-            </TouchableOpacity>
-          </View>
-        </View>
-        <View style={styles.settingRow}>
-          <Text style={[styles.settingLabel, { color: theme.text }]}>行距</Text>
-          <View style={styles.chips}>
-            {[{ v: 1.6, l: '紧凑' }, { v: 1.75, l: '标准' }, { v: 1.9, l: '宽松' }].map(o => (
-              <TouchableOpacity key={o.l}
-                onPress={() => onSettingsChange({ ...settings, lineHeight: o.v })}
-                style={[styles.chip, { borderColor: theme.line },
-                  settings.lineHeight === o.v && { backgroundColor: theme.accent, borderColor: theme.accent }]}>
-                <Text style={{ color: settings.lineHeight === o.v ? (theme.onAccent || '#fff') : theme.text, fontSize: 14 }}>{o.l}</Text>
-              </TouchableOpacity>
-            ))}
-          </View>
-        </View>
-        <View style={styles.settingRow}>
-          <Text style={[styles.settingLabel, { color: theme.text }]}>主题</Text>
-          <View style={styles.chips}>
-            {Object.values(THEMES).map(t => (
-              <TouchableOpacity key={t.key}
-                onPress={() => onSettingsChange({ ...settings, theme: t.key, bgCustom: '', textCustom: '' })}
-                style={[styles.swatch, { backgroundColor: t.bg, borderColor: theme.line },
-                  settings.theme === t.key && { borderColor: theme.accent, borderWidth: 2 }]}>
-                <Text style={{ color: t.text, fontSize: 13 }}>{t.name}</Text>
-              </TouchableOpacity>
-            ))}
-          </View>
-        </View>
-        <TouchableOpacity style={styles.settingRow} onPress={() => setAaMore(v => !v)}>
-          <Text style={[styles.settingLabel, { color: theme.text }]}>更多排版</Text>
-          <Text style={{ color: theme.accent, fontSize: 15 }}>{aaMore ? '收起 ▾' : '字体/字重/段距/边距/颜色 ›'}</Text>
+      {/* 右下「听」圆钮：随工具栏显隐，一键切听书并联动当前阅读位置；
+          AI 圆钮为可拖悬浮球（AiFab，默认右下、拖动贴边记忆），不重复渲染 */}
+      {showBars && !panel && !selMenu && !selection && (
+        <TouchableOpacity style={styles.listenFab} hitSlop={6}
+          onPress={() => onListenAt ? onListenAt(chapter, paragraph) : onListen && onListen()}>
+          <Text style={styles.listenFabText}>{playing ? '听中' : '听'}</Text>
         </TouchableOpacity>
-        {aaMore && (<>
-        <View style={styles.settingRow}>
-          <Text style={[styles.settingLabel, { color: theme.text }]}>字体</Text>
-          <View style={styles.chips}>
-            {FONT_OPTIONS.map(o => (
-              <TouchableOpacity key={o.key}
-                onPress={() => onSettingsChange({ ...settings, fontFamily: o.key })}
-                style={[styles.chip, { borderColor: theme.line },
-                  settings.fontFamily === o.key && { backgroundColor: theme.accent, borderColor: theme.accent }]}>
-                <Text style={{ color: settings.fontFamily === o.key ? (theme.onAccent || '#fff') : theme.text, fontSize: 14 }}>{o.label}</Text>
-              </TouchableOpacity>
-            ))}
-          </View>
-        </View>
-        <View style={styles.settingRow}>
-          <Text style={[styles.settingLabel, { color: theme.text }]}>字重</Text>
-          <View style={styles.chips}>
-            {[{ v: '400', l: '常规' }, { v: '500', l: '中等' }, { v: '700', l: '加粗' }].map(o => (
-              <TouchableOpacity key={o.v}
-                onPress={() => onSettingsChange({ ...settings, fontWeight: o.v })}
-                style={[styles.chip, { borderColor: theme.line },
-                  settings.fontWeight === o.v && { backgroundColor: theme.accent, borderColor: theme.accent }]}>
-                <Text style={{ color: settings.fontWeight === o.v ? (theme.onAccent || '#fff') : theme.text, fontSize: 14 }}>{o.l}</Text>
-              </TouchableOpacity>
-            ))}
-          </View>
-        </View>
-        <View style={styles.settingRow}>
-          <Text style={[styles.settingLabel, { color: theme.text }]}>段落间距</Text>
-          <View style={styles.chips}>
-            {[{ v: 8, l: '紧凑' }, { v: 14, l: '标准' }, { v: 24, l: '宽松' }].map(o => (
-              <TouchableOpacity key={o.l}
-                onPress={() => onSettingsChange({ ...settings, paraSpacing: o.v })}
-                style={[styles.chip, { borderColor: theme.line },
-                  settings.paraSpacing === o.v && { backgroundColor: theme.accent, borderColor: theme.accent }]}>
-                <Text style={{ color: settings.paraSpacing === o.v ? (theme.onAccent || '#fff') : theme.text, fontSize: 14 }}>{o.l}</Text>
-              </TouchableOpacity>
-            ))}
-          </View>
-        </View>
-        <View style={styles.settingRow}>
-          <Text style={[styles.settingLabel, { color: theme.text }]}>页面边距</Text>
-          <View style={styles.chips}>
-            {[{ v: 18, l: '窄18' }, { v: 20, l: '20' }, { v: 22, l: '标准22' }, { v: 24, l: '24' }, { v: 30, l: '宽30' }].map(o => (
-              <TouchableOpacity key={o.l}
-                onPress={() => onSettingsChange({ ...settings, marginH: o.v })}
-                style={[styles.chip, { borderColor: theme.line },
-                  settings.marginH === o.v && { backgroundColor: theme.accent, borderColor: theme.accent }]}>
-                <Text style={{ color: settings.marginH === o.v ? (theme.onAccent || '#fff') : theme.text, fontSize: 14 }}>{o.l}</Text>
-              </TouchableOpacity>
-            ))}
-          </View>
-        </View>
-        <View style={styles.settingRow}>
-          <Text style={[styles.settingLabel, { color: theme.text }]}>AI 按钮常驻</Text>
-          <View style={styles.chips}>
-            {[{ v: false, l: '随工具栏' }, { v: true, l: '半透明贴边' }].map(o => (
-              <TouchableOpacity key={o.l}
-                onPress={() => onSettingsChange({ ...settings, aiFabAlways: o.v })}
-                style={[styles.chip, { borderColor: theme.line },
-                  !!settings.aiFabAlways === o.v && { backgroundColor: theme.accent, borderColor: theme.accent }]}>
-                <Text style={{ color: !!settings.aiFabAlways === o.v ? (theme.onAccent || '#fff') : theme.text, fontSize: 14 }}>{o.l}</Text>
-              </TouchableOpacity>
-            ))}
-          </View>
-        </View>
-        <View style={styles.settingRow}>
-          <Text style={[styles.settingLabel, { color: theme.text }]}>横屏双页</Text>
-          <View style={styles.chips}>
-            {[{ v: true, l: '开启' }, { v: false, l: '关闭' }].map(o => (
-              <TouchableOpacity key={o.l}
-                onPress={() => onSettingsChange({ ...settings, featDualPage: o.v })}
-                style={[styles.chip, { borderColor: theme.line },
-                  !!settings.featDualPage === o.v && { backgroundColor: theme.accent, borderColor: theme.accent }]}>
-                <Text style={{ color: !!settings.featDualPage === o.v ? (theme.onAccent || '#fff') : theme.text, fontSize: 14 }}>{o.l}</Text>
-              </TouchableOpacity>
-            ))}
-          </View>
-        </View>
-        <View style={styles.settingRow}>
-          <Text style={[styles.settingLabel, { color: theme.text }]}>护眼提醒</Text>
-          <View style={styles.chips}>
-            {[{ v: false, l: '关闭' }, { v: 20, l: '20分钟' }, { v: 30, l: '30分钟' }, { v: 45, l: '45分钟' }].map(o => {
-              const on = o.v === false ? !settings.featEyeCare
-                : !!settings.featEyeCare && (settings.eyeCareMin || 30) === o.v;
-              return (
-                <TouchableOpacity key={o.l}
-                  onPress={() => onSettingsChange({ ...settings,
-                    featEyeCare: o.v !== false, eyeCareMin: o.v || settings.eyeCareMin || 30 })}
-                  style={[styles.chip, { borderColor: theme.line },
-                    on && { backgroundColor: theme.accent, borderColor: theme.accent }]}>
-                  <Text style={{ color: on ? (theme.onAccent || '#fff') : theme.text, fontSize: 14 }}>{o.l}</Text>
-                </TouchableOpacity>
-              );
-            })}
-          </View>
-        </View>
-        <View style={styles.colorSection}>
-          <View style={styles.colorHeader}>
-            <Text style={[styles.settingLabel, { color: theme.text }]}>背景色</Text>
-          </View>
-          <View style={styles.colorSwatches}>
-            {BG_PRESETS.map(o => (
-              <TouchableOpacity key={o.key || 'theme'}
-                onPress={() => pickColor('bg', o.key)}
-                style={[styles.colorSwatch, { borderColor: theme.line,
-                    backgroundColor: o.bg || baseTheme.bg },
-                  (normalizeHex(colorDraft.bg) || '') === o.key &&
-                    { borderColor: theme.accent, borderWidth: 2 }]}>
-                <Text style={{ color: o.bg && contrastRatio(o.bg, '#26221C') < 3 ? '#F7F3EA' : '#26221C',
-                  fontSize: 11, lineHeight: 16 }}>{o.label}</Text>
-              </TouchableOpacity>
-            ))}
-          </View>
-          <View style={styles.hexRow}>
-            <Text style={[styles.hexLabel, { color: theme.sub }]}>自定义</Text>
-            <TextInput style={[styles.hexInput, { color: theme.text, borderColor: theme.line,
-                backgroundColor: theme.bg }]}
-              value={colorDraft.bgHex} onChangeText={v => typeColorHex('bg', v)}
-              placeholder="#F7F3EA（留空跟随主题）" placeholderTextColor={theme.sub}
-              autoCapitalize="characters" autoCorrect={false} maxLength={7} />
-            <TouchableOpacity onPress={() => confirmHex('bg')} hitSlop={8}>
-              <Text style={{ color: theme.accent, fontSize: 14, fontWeight: '700' }}>确认</Text>
-            </TouchableOpacity>
-          </View>
+      )}
 
-          <View style={[styles.colorHeader, { marginTop: 18 }]}>
-            <Text style={[styles.settingLabel, { color: theme.text }]}>文字颜色</Text>
-          </View>
-          <View style={styles.colorSwatches}>
-            {TEXT_PRESETS.map(o => (
-              <TouchableOpacity key={o.key || 'theme'}
-                onPress={() => pickColor('text', o.key)}
-                style={[styles.colorSwatch, { borderColor: theme.line,
-                    backgroundColor: previewBg },
-                  (normalizeHex(colorDraft.text) || '') === o.key &&
-                    { borderColor: theme.accent, borderWidth: 2 }]}>
-                <Text style={{ color: o.color || baseTheme.text, fontSize: 13, lineHeight: 18,
-                  fontWeight: '700' }}>字</Text>
-                <Text style={{ color: o.color || baseTheme.text, fontSize: 10, lineHeight: 14 }}>
-                  {o.label}
+      {/* 底部半屏面板（非 Modal：上半屏正文实时可见，调样式即时预览） */}
+      {!!panel && (
+        <View style={[styles.readerPanel, {
+          height: panelHeight(layout.h || SCREEN_H, panelExpanded),
+          backgroundColor: theme.bar, borderTopColor: theme.line,
+        }]}>
+          <TouchableOpacity hitSlop={10} style={styles.panelHandleWrap}
+            onPress={() => (panel === 'toc' || panel === 'book') &&
+              setPanelExpanded(v => !v)}>
+            <View style={[styles.dragHandle, { backgroundColor: theme.line }]} />
+          </TouchableOpacity>
+          {panel === 'toc' && (
+            <View style={{ flex: 1 }}>
+              <View style={[styles.segmented, { backgroundColor: theme.bg }]}>
+                {[{ k: 'search', l: '搜本书' }, { k: 'toc', l: '目录' },
+                  { k: 'outline', l: 'AI 大纲' }].map(t => (
+                  <TouchableOpacity key={t.k} onPress={() => setTocTab(t.k)}
+                    style={[styles.segment, tocTab === t.k &&
+                      { backgroundColor: theme.accent }]}>
+                    <Text style={{ fontSize: 14, lineHeight: 20, fontWeight: '600',
+                      color: tocTab === t.k ? (theme.onAccent || '#fff') : theme.sub }}>
+                      {t.l}</Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+              {tocTab === 'search' && (
+                <View style={{ flex: 1 }}>
+                  <View style={[styles.searchWrap, { backgroundColor: theme.bg }]}>
+                    <TextInput style={[styles.searchInput, { color: theme.text }]}
+                      placeholder="输入关键词（至少 2 个字）" placeholderTextColor={theme.sub}
+                      value={query} onChangeText={setQuery} returnKeyType="search" />
+                  </View>
+                  <Text style={[styles.searchCount, { color: theme.sub }]}>
+                    {query.trim().length >= 2 ? `共 ${searchResults.length} 处命中` : ''}
+                  </Text>
+                  <FlatList data={searchResults}
+                    keyExtractor={(r, i) => r.chapter + '-' + r.paragraph + '-' + i}
+                    renderItem={({ item }) => (
+                      <TouchableOpacity style={styles.resultItem}
+                        onPress={() => { setPanel(null); jump(item.chapter, item.paragraph); }}>
+                        <View style={{ flex: 1 }}>
+                          <Text style={{ color: theme.accent, fontSize: 13, fontWeight: '600' }}>
+                            {item.chapterTitle}</Text>
+                          <Text style={{ color: theme.text, fontSize: 14, lineHeight: 21, marginTop: 4 }}
+                            numberOfLines={2}>{item.snippet}</Text>
+                        </View>
+                      </TouchableOpacity>
+                    )} />
+                </View>
+              )}
+              {tocTab === 'outline' && (
+                <View style={{ paddingHorizontal: 22, paddingTop: 18 }}>
+                  <Text style={{ color: theme.sub, fontSize: 14, lineHeight: 22 }}>
+                    用 AI 把本章整理成结构化大纲（结合原文，不编造）。生成在 AI 助手里完成，可继续追问或保存为笔记。
+                  </Text>
+                  <TouchableOpacity style={[styles.panelPrimaryBtn, { backgroundColor: theme.accent }]}
+                    onPress={() => { setPanel(null);
+                      onAiExplain && onAiExplain(chapterExcerpt, 'outline'); }}>
+                    <Text style={{ color: theme.onAccent || '#fff', fontSize: 15, fontWeight: '700' }}>
+                      生成本章 AI 大纲</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity style={[styles.panelGhostBtn, { borderColor: theme.line }]}
+                    onPress={() => { setPanel(null);
+                      onAiExplain && onAiExplain(chapterExcerpt, 'mindmap'); }}>
+                    <Text style={{ color: theme.accent, fontSize: 15, fontWeight: '600' }}>
+                      生成本章思维导图</Text>
+                  </TouchableOpacity>
+                </View>
+              )}
+              {tocTab === 'toc' && (
+                <View style={{ flex: 1 }}>
+                  <FlatList ref={tocRef} data={content.chapters}
+                    keyExtractor={(_, i) => String(i)}
+                    initialScrollIndex={Math.max(0, chapter - 2)}
+                    getItemLayout={(_, i) => ({ length: 54, offset: 54 * i, index: i })}
+                    onScrollToIndexFailed={() => {}}
+                    contentContainerStyle={{ paddingBottom: 64 }}
+                    renderItem={({ item, index }) => (
+                      <TouchableOpacity style={[styles.tocItem,
+                        { paddingLeft: 22 + tocLevel(item.title) * 18 }]}
+                        onPress={() => { setPanel(null); jump(index, 0); }}>
+                        <Text numberOfLines={1} style={{
+                          flex: 1, fontSize: tocLevel(item.title) === 0 ? 16 : 15,
+                          color: index === chapter ? theme.accent
+                            : index < chapter ? theme.sub : theme.text,
+                          fontWeight: index === chapter || tocLevel(item.title) === 0
+                            ? '700' : '400',
+                        }}>
+                          {item.title}
+                        </Text>
+                        {index === chapter && (
+                          <Text style={{ color: theme.accent, fontSize: 12, fontWeight: '700' }}>
+                            当前读到</Text>
+                        )}
+                        {index === chapter && (
+                          <TouchableOpacity hitSlop={8} onPress={addBookmark}>
+                            <Ionicons name={bookmarkExists ? 'bookmark' : 'bookmark-outline'}
+                              size={18} color={theme.accent} />
+                          </TouchableOpacity>
+                        )}
+                        <Text style={{ color: theme.sub, fontSize: 12, minWidth: 52,
+                          textAlign: 'right' }}>{formatChars(chapterChars[index])}</Text>
+                      </TouchableOpacity>
+                    )} />
+                  <View style={styles.tocFloatRow}>
+                    <TouchableOpacity style={[styles.tocFloatBtn,
+                      { backgroundColor: theme.bg, borderColor: theme.line }]}
+                      onPress={() => tocRef.current?.scrollToIndex({
+                        index: chapter, viewPosition: 0.3, animated: true })}>
+                      <Text style={{ color: theme.accent, fontSize: 13, fontWeight: '700' }}>
+                        ◎ 定位当前章</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity style={[styles.tocFloatBtn,
+                      { backgroundColor: theme.bg, borderColor: theme.line }]}
+                      onPress={() => tocRef.current?.scrollToEnd({ animated: true })}>
+                      <Text style={{ color: theme.accent, fontSize: 13, fontWeight: '700' }}>
+                        去底部 ↓</Text>
+                    </TouchableOpacity>
+                  </View>
+                </View>
+              )}
+            </View>
+          )}
+
+          {panel === 'book' && (
+            <View style={{ flex: 1 }}>
+              <View style={styles.bookCard}>
+                <View style={{ flex: 1, marginRight: 14 }}>
+                  <Text numberOfLines={2} style={{ color: theme.text, fontSize: 18,
+                    lineHeight: 25, fontWeight: '700' }}>{book.title}</Text>
+                  {!!book.author && (
+                    <Text numberOfLines={1} style={{ color: theme.sub, fontSize: 13,
+                      lineHeight: 19, marginTop: 4 }}>{book.author}</Text>
+                  )}
+                  <Text style={{ color: theme.sub, fontSize: 13, lineHeight: 19, marginTop: 8 }}>
+                    已读 {percent}% · 累计阅读 {formatDuration(readerStats ? summarize(readerStats).total : 0)}
+                    {' · '}{notes.length} 条笔记
+                  </Text>
+                </View>
+                <BookCover book={book} size="small" showProgress={false} />
+              </View>
+              <View style={styles.quickRow}>
+                {[
+                  { icon: 'git-network-outline', label: '思维导图',
+                    fn: () => { setPanel(null); onAiExplain && onAiExplain(chapterExcerpt, 'mindmap'); } },
+                  { icon: 'scale-outline', label: '反方律师',
+                    fn: () => { setPanel(null); onAiExplain && onAiExplain(chapterExcerpt, 'counter'); } },
+                  { icon: 'search-outline', label: '搜索笔记',
+                    fn: () => setPanelExpanded(true) },
+                  { icon: 'download-outline', label: '导出笔记', fn: exportNotes },
+                ].map(q => (
+                  <TouchableOpacity key={q.label} style={styles.quickItem} onPress={q.fn}>
+                    <View style={[styles.quickIcon, { backgroundColor: theme.bg }]}>
+                      <Ionicons name={q.icon} size={21} color={theme.accent} />
+                    </View>
+                    <Text style={{ color: theme.text, fontSize: 12, lineHeight: 17, marginTop: 5 }}>
+                      {q.label}</Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+              <View style={[styles.searchWrap, { backgroundColor: theme.bg, marginTop: 6 }]}>
+                <TextInput style={[styles.searchInput, { color: theme.text }]}
+                  placeholder="搜索本书笔记 / 划线 / 书签" placeholderTextColor={theme.sub}
+                  value={noteQuery} onChangeText={setNoteQuery} returnKeyType="search" />
+              </View>
+              {noteItems.length === 0 ? (
+                <Text style={[styles.emptyHint, { color: theme.sub }]}>
+                  {noteQuery ? '没有匹配的笔记，换个关键词试试。'
+                    : '还没有想法、划线或书签。长按正文即可划线写笔记，顶部书签图标可收藏当前位置。'}
                 </Text>
-              </TouchableOpacity>
-            ))}
-          </View>
-          <View style={styles.hexRow}>
-            <Text style={[styles.hexLabel, { color: theme.sub }]}>自定义</Text>
-            <TextInput style={[styles.hexInput, { color: theme.text, borderColor: theme.line,
-                backgroundColor: theme.bg }]}
-              value={colorDraft.textHex} onChangeText={v => typeColorHex('text', v)}
-              placeholder="#26221C（留空跟随主题）" placeholderTextColor={theme.sub}
-              autoCapitalize="characters" autoCorrect={false} maxLength={7} />
-            <TouchableOpacity onPress={() => confirmHex('text')} hitSlop={8}>
-              <Text style={{ color: theme.accent, fontSize: 14, fontWeight: '700' }}>确认</Text>
-            </TouchableOpacity>
-          </View>
-
-          <View style={[styles.colorPreview, { backgroundColor: previewBg, borderColor: theme.line }]}>
-            <Text style={{ color: previewText, fontSize: 16, lineHeight: 27 }}>
-              预览：读书使人充实，讨论使人机敏。
-            </Text>
-            <Text style={{ color: previewText, fontSize: 12, lineHeight: 18, opacity: 0.65, marginTop: 4 }}>
-              背景 {previewBg} · 文字 {previewText}
-            </Text>
-          </View>
-          {previewContrast != null && previewContrast < 3 && (
-            <Text style={styles.colorWarn}>提醒：背景与文字对比度较低，可能看不清，请确认预览效果。</Text>
+              ) : (
+                <FlatList data={noteItems} keyExtractor={n => n.id}
+                  contentContainerStyle={{ paddingBottom: 20 }}
+                  renderItem={({ item }) => (
+                    <View style={styles.resultItem}>
+                      <TouchableOpacity style={{ flex: 1 }}
+                        onPress={() => { setPanel(null); jump(item.chapter, item.paragraph); }}>
+                        <Text style={{ color: theme.accent, fontSize: 13, fontWeight: '600' }}>
+                          {item.kind === 'bookmark' ? '书签'
+                            : item.kind === 'highlight' ? '划线'
+                            : item.kind === 'ai' ? 'AI 笔记' : '笔记'}
+                          {' · '}{content.chapters[item.chapter]?.title ||
+                            '第 ' + (item.chapter + 1) + ' 章'}
+                        </Text>
+                        {!!item.excerpt && (
+                          <Text style={{ color: theme.sub, fontSize: 13, lineHeight: 20, marginTop: 4 }}
+                            numberOfLines={2}>{item.excerpt}…</Text>
+                        )}
+                        {!!item.text && (
+                          <Text style={{ color: theme.text, fontSize: 14, lineHeight: 21, marginTop: 4 }}>
+                            {item.text}</Text>
+                        )}
+                      </TouchableOpacity>
+                      <TouchableOpacity onPress={() => copyNoteItem(item)} hitSlop={8}>
+                        <Text style={{ color: theme.accent, fontSize: 14, marginLeft: 12 }}>复制</Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity hitSlop={8} onPress={async () => {
+                        if (item.kind === 'bookmark') await deleteBookmark(item.markIndex);
+                        else { const u = await deleteNote(book.id, item.id);
+                          if (u) onBookChange(u); }
+                      }}>
+                        <Text style={{ color: '#B3402E', fontSize: 14, marginLeft: 12 }}>删除</Text>
+                      </TouchableOpacity>
+                    </View>
+                  )} />
+              )}
+            </View>
           )}
-          {!!colorMsg && (
-            <Text style={[styles.colorMsg,
-              { color: colorMsg.startsWith('✓') ? theme.accent : '#B3402E' }]}>{colorMsg}</Text>
+
+          {panel === 'progress' && (
+            <View style={{ paddingHorizontal: 22, paddingTop: 8 }}>
+              <View style={styles.statRow}>
+                <View style={styles.statCol}>
+                  <Text style={[styles.statNum, { color: theme.text }]}>{percent}%</Text>
+                  <Text style={[styles.statLabel, { color: theme.sub }]}>
+                    {formatRemaining(totalChars, percent / 100)}</Text>
+                </View>
+                <View style={styles.statCol}>
+                  <Text style={[styles.statNum, { color: theme.text }]}>
+                    {formatDuration(readerStats ? summarize(readerStats).today : 0)}</Text>
+                  <Text style={[styles.statLabel, { color: theme.sub }]}>今日阅读时长</Text>
+                </View>
+                <View style={styles.statCol}>
+                  <Text style={[styles.statNum, { color: theme.text }]}>{notes.length} 条</Text>
+                  <Text style={[styles.statLabel, { color: theme.sub }]}>笔记 / 划线</Text>
+                </View>
+              </View>
+              <Text numberOfLines={1} style={{ color: theme.text, fontSize: 14,
+                lineHeight: 20, textAlign: 'center', marginTop: 18 }}>
+                {progressPreview != null
+                  ? content.chapters[progressPreview]?.title
+                  : ch.title}
+                {progressPreview != null && progressPreview !== chapter ? '（松手跳转）' : ''}
+              </Text>
+              <ReaderSlider theme={theme}
+                ratio={progressPreview != null
+                  ? (content.chapters.length > 1
+                      ? progressPreview / (content.chapters.length - 1) : 0)
+                  : (content.chapters.length > 1
+                      ? chapter / (content.chapters.length - 1) : 0)}
+                onChange={r => setProgressPreview(chapterAtRatio(r, content.chapters.length))}
+                onRelease={r => {
+                  const target = chapterAtRatio(r, content.chapters.length);
+                  setProgressPreview(null);
+                  if (target !== chapter) jump(target, 0);
+                }} />
+              <View style={styles.progressBtnRow}>
+                <TouchableOpacity style={[styles.panelGhostBtn, { borderColor: theme.line, flex: 1 }]}
+                  onPress={() => { setPanel('book'); setPanelExpanded(true); }}>
+                  <Text style={{ color: theme.accent, fontSize: 15, fontWeight: '600' }}>
+                    阅读明细</Text>
+                </TouchableOpacity>
+                <TouchableOpacity style={[styles.panelGhostBtn, { flex: 1,
+                    borderColor: settings.autoFlipSec ? theme.accent : theme.line,
+                    backgroundColor: settings.autoFlipSec ? theme.accent : 'transparent' }]}
+                  onPress={() => applySettings({ ...settings,
+                    autoFlipSec: settings.autoFlipSec ? 0 : 15 })}>
+                  <Text style={{ fontSize: 15, fontWeight: '600',
+                    color: settings.autoFlipSec ? (theme.onAccent || '#fff') : theme.accent }}>
+                    {settings.autoFlipSec ? '自动翻页中 · 15秒/页' : '开启自动翻页'}</Text>
+                </TouchableOpacity>
+              </View>
+              <View style={[styles.progressBtnRow, { marginTop: 4 }]}>
+                <TouchableOpacity onPress={prevChapter} disabled={chapter === 0} hitSlop={8}>
+                  <Text style={{ color: chapter === 0 ? theme.sub : theme.accent, fontSize: 14 }}>
+                    ‹ 上一章</Text>
+                </TouchableOpacity>
+                <Text style={{ color: theme.sub, fontSize: 12 }}>
+                  {readMode === 'page' ? `第 ${page + 1}/${pages.length} 页`
+                    : `第 ${paragraph + 1}/${ch.paragraphs.length} 段`}
+                  {' · '}第 {chapter + 1}/{content.chapters.length} 章</Text>
+                <TouchableOpacity onPress={nextChapter}
+                  disabled={chapter >= content.chapters.length - 1} hitSlop={8}>
+                  <Text style={{ fontSize: 14,
+                    color: chapter >= content.chapters.length - 1 ? theme.sub : theme.accent }}>
+                    下一章 ›</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          )}
+
+          {panel === 'brightness' && (
+            <ScrollView showsVerticalScrollIndicator={false}
+              contentContainerStyle={{ paddingHorizontal: 22, paddingTop: 6, paddingBottom: 20 }}>
+              <View style={styles.sliderRow}>
+                <Ionicons name="sunny-outline" size={18} color={theme.sub} />
+                <View style={{ flex: 1 }}>
+                  <ReaderSlider theme={theme}
+                    ratio={sliderRatio(settings.readerBrightness ?? 1, 0.3, 1)}
+                    onChange={r => applySettings({ ...settings,
+                      readerBrightness: sliderValue(r, 0.3, 1, 0.01) })} />
+                </View>
+                <Ionicons name="sunny" size={22} color={theme.accent} />
+              </View>
+              <Text style={[styles.panelSectionLabel, { color: theme.sub }]}>颜色</Text>
+              <View style={styles.themeBlockRow}>
+                {['white', 'paper', 'eye', 'night'].map(k => {
+                  const t = THEMES[k];
+                  const on = settings.theme === k && !settings.bgCustom;
+                  return (
+                    <TouchableOpacity key={k} style={[styles.themeBlock,
+                      { backgroundColor: t.bg, borderColor: on ? theme.accent : theme.line,
+                        borderWidth: on ? 2 : 1 }]}
+                      onPress={() => applySettings({ ...settings, theme: k,
+                        bgCustom: '', textCustom: '', paperTexture: 'none' })}>
+                      <Text style={{ color: t.text, fontSize: 14, fontWeight: '600' }}>
+                        {t.name === '护眼' ? '护眼绿' : t.name}</Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+              <Text style={[styles.panelSectionLabel, { color: theme.sub }]}>背景</Text>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+                <View style={{ flexDirection: 'row', gap: 10, paddingRight: 8 }}>
+                  {PAPER_TEXTURES.map(t => {
+                    const on = (settings.paperTexture || 'none') === t.key;
+                    return (
+                      <TouchableOpacity key={t.key} style={[styles.textureBlock,
+                        { backgroundColor: t.bg || theme.bg,
+                          borderColor: on ? theme.accent : theme.line,
+                          borderWidth: on ? 2 : 1 }]}
+                        onPress={() => applySettings({ ...settings,
+                          paperTexture: t.key, bgCustom: t.bg })}>
+                        {!!t.line && [0, 1, 2].map(i => (
+                          <View key={i} style={{ height: 1, backgroundColor: t.line,
+                            marginVertical: 5, alignSelf: 'stretch' }} />
+                        ))}
+                        <Text style={{ fontSize: 12, lineHeight: 17,
+                          color: t.key === 'night' ? '#D7DEE0' : '#2B2620' }}>{t.label}</Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+              </ScrollView>
+              <Text style={{ color: theme.sub, fontSize: 12, lineHeight: 18, marginTop: 12 }}>
+                点选立刻生效并自动保存。更多自定义颜色在「A 排版 → 更多排版」里。
+              </Text>
+            </ScrollView>
+          )}
+
+          {panel === 'aa' && (
+            <ScrollView showsVerticalScrollIndicator={false}
+              contentContainerStyle={{ paddingHorizontal: 22, paddingTop: 6, paddingBottom: 20 }}>
+              {!aaSub && (<>
+                <View style={styles.aaHeadRow}>
+                  <Text style={{ color: theme.text, fontSize: 16, fontWeight: '600' }}>
+                    字体大小</Text>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                    <Text style={{ color: theme.sub, fontSize: 13 }}>仅应用到当前书籍</Text>
+                    <TouchableOpacity hitSlop={8}
+                      onPress={() => onSettingsChange({ ...rawSettings,
+                        readerPerBook: !rawSettings.readerPerBook })}
+                      style={[styles.miniSwitch,
+                        { backgroundColor: rawSettings.readerPerBook ? theme.accent : theme.line }]}>
+                      <View style={[styles.miniSwitchDot,
+                        { alignSelf: rawSettings.readerPerBook ? 'flex-end' : 'flex-start' }]} />
+                    </TouchableOpacity>
+                  </View>
+                </View>
+                <View style={styles.sliderRow}>
+                  <Text style={{ color: theme.sub, fontSize: 14 }}>A</Text>
+                  <View style={{ flex: 1 }}>
+                    <ReaderSlider theme={theme} centerLabel={String(settings.fontSize)}
+                      ratio={sliderRatio(settings.fontSize, 14, 28)}
+                      onChange={r => applySettings({ ...settings,
+                        fontSize: sliderValue(r, 14, 28, 1) })} />
+                  </View>
+                  <Text style={{ color: theme.text, fontSize: 20, fontWeight: '600' }}>A</Text>
+                </View>
+                <View style={styles.dualSliderRow}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={[styles.panelSectionLabel, { color: theme.sub }]}>边距</Text>
+                    <View style={styles.sliderRow}>
+                      <Text style={{ color: theme.sub, fontSize: 12 }}>小</Text>
+                      <View style={{ flex: 1 }}>
+                        <ReaderSlider theme={theme}
+                          ratio={sliderRatio(settings.marginH ?? 22, 14, 34)}
+                          onChange={r => applySettings({ ...settings,
+                            marginH: sliderValue(r, 14, 34, 1) })} />
+                      </View>
+                      <Text style={{ color: theme.sub, fontSize: 12 }}>大</Text>
+                    </View>
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={[styles.panelSectionLabel, { color: theme.sub }]}>行距</Text>
+                    <View style={styles.sliderRow}>
+                      <Text style={{ color: theme.sub, fontSize: 12 }}>紧</Text>
+                      <View style={{ flex: 1 }}>
+                        <ReaderSlider theme={theme}
+                          ratio={sliderRatio(settings.lineHeight, 1.5, 2.1)}
+                          onChange={r => applySettings({ ...settings,
+                            lineHeight: sliderValue(r, 1.5, 2.1, 0.05) })} />
+                      </View>
+                      <Text style={{ color: theme.sub, fontSize: 12 }}>松</Text>
+                    </View>
+                  </View>
+                </View>
+                <View style={styles.capsuleRow}>
+                  {[
+                    { k: 'font', l: '字体样式' },
+                    { k: 'indent', l: '首行缩进' },
+                    { k: 'flip', l: '翻页方式' },
+                  ].map(c => (
+                    <TouchableOpacity key={c.k} style={[styles.capsuleBtn,
+                      { borderColor: theme.line }]} onPress={() => setAaSub(c.k)}>
+                      <Text style={{ color: theme.text, fontSize: 14, fontWeight: '600' }}>
+                        {c.l} ›</Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+                <TouchableOpacity style={[styles.panelGhostBtn, { borderColor: theme.line }]}
+                  onPress={() => setAaSub('more')}>
+                  <Text style={{ color: theme.accent, fontSize: 14, fontWeight: '600' }}>
+                    更多排版（字重 / 段距 / 双页 / 护眼 / 自定义颜色）›</Text>
+                </TouchableOpacity>
+              </>)}
+              {!!aaSub && (
+                <TouchableOpacity hitSlop={8} style={{ paddingVertical: 6 }}
+                  onPress={() => setAaSub(null)}>
+                  <Text style={{ color: theme.accent, fontSize: 15, fontWeight: '600' }}>
+                    ‹ 返回排版</Text>
+                </TouchableOpacity>
+              )}
+              {aaSub === 'font' && (<>
+                <View style={styles.settingRow}>
+                  <Text style={[styles.settingLabel, { color: theme.text }]}>字体</Text>
+                  <View style={styles.chips}>
+                    {FONT_OPTIONS.map(o => (
+                      <TouchableOpacity key={o.key}
+                        onPress={() => applySettings({ ...settings, fontFamily: o.key })}
+                        style={[styles.chip, { borderColor: theme.line },
+                          settings.fontFamily === o.key &&
+                            { backgroundColor: theme.accent, borderColor: theme.accent }]}>
+                        <Text style={{ fontSize: 14,
+                          color: settings.fontFamily === o.key
+                            ? (theme.onAccent || '#fff') : theme.text }}>{o.label}</Text>
+                      </TouchableOpacity>
+                    ))}
+                  </View>
+                </View>
+                <View style={styles.settingRow}>
+                  <Text style={[styles.settingLabel, { color: theme.text }]}>字重</Text>
+                  <View style={styles.chips}>
+                    {[{ v: '400', l: '常规' }, { v: '500', l: '中等' },
+                      { v: '700', l: '加粗' }].map(o => (
+                      <TouchableOpacity key={o.v}
+                        onPress={() => applySettings({ ...settings, fontWeight: o.v })}
+                        style={[styles.chip, { borderColor: theme.line },
+                          settings.fontWeight === o.v &&
+                            { backgroundColor: theme.accent, borderColor: theme.accent }]}>
+                        <Text style={{ fontSize: 14,
+                          color: settings.fontWeight === o.v
+                            ? (theme.onAccent || '#fff') : theme.text }}>{o.l}</Text>
+                      </TouchableOpacity>
+                    ))}
+                  </View>
+                </View>
+              </>)}
+              {aaSub === 'indent' && (
+                <View style={styles.settingRow}>
+                  <Text style={[styles.settingLabel, { color: theme.text }]}>首行缩进</Text>
+                  <View style={styles.chips}>
+                    {[{ v: 0, l: '无缩进' }, { v: 2, l: '缩进 2 字' }].map(o => (
+                      <TouchableOpacity key={o.l}
+                        onPress={() => applySettings({ ...settings, firstLineIndent: o.v })}
+                        style={[styles.chip, { borderColor: theme.line },
+                          (settings.firstLineIndent || 0) === o.v &&
+                            { backgroundColor: theme.accent, borderColor: theme.accent }]}>
+                        <Text style={{ fontSize: 14,
+                          color: (settings.firstLineIndent || 0) === o.v
+                            ? (theme.onAccent || '#fff') : theme.text }}>{o.l}</Text>
+                      </TouchableOpacity>
+                    ))}
+                  </View>
+                </View>
+              )}
+              {aaSub === 'flip' && (
+                <View style={styles.settingRow}>
+                  <Text style={[styles.settingLabel, { color: theme.text }]}>翻页方式</Text>
+                  <View style={styles.chips}>
+                    {[
+                      { l: '滑动', on: readMode === 'page' && settings.pageFlipStyle !== 'sim',
+                        fn: () => applySettings({ ...settings, readMode: 'page', pageFlipStyle: 'slide' }) },
+                      { l: '滚动', on: readMode === 'scroll',
+                        fn: () => applySettings({ ...settings, readMode: 'scroll' }) },
+                      { l: '仿真', on: readMode === 'page' && settings.pageFlipStyle === 'sim',
+                        fn: () => applySettings({ ...settings, readMode: 'page', pageFlipStyle: 'sim' }) },
+                    ].map(o => (
+                      <TouchableOpacity key={o.l} onPress={o.fn}
+                        style={[styles.chip, { borderColor: theme.line },
+                          o.on && { backgroundColor: theme.accent, borderColor: theme.accent }]}>
+                        <Text style={{ fontSize: 14,
+                          color: o.on ? (theme.onAccent || '#fff') : theme.text }}>{o.l}</Text>
+                      </TouchableOpacity>
+                    ))}
+                  </View>
+                </View>
+              )}
+              {aaSub === 'more' && (<>
+                <View style={styles.settingRow}>
+                  <Text style={[styles.settingLabel, { color: theme.text }]}>段落间距</Text>
+                  <View style={styles.chips}>
+                    {[{ v: 8, l: '紧凑' }, { v: 14, l: '标准' }, { v: 24, l: '宽松' }].map(o => (
+                      <TouchableOpacity key={o.l}
+                        onPress={() => applySettings({ ...settings, paraSpacing: o.v })}
+                        style={[styles.chip, { borderColor: theme.line },
+                          settings.paraSpacing === o.v &&
+                            { backgroundColor: theme.accent, borderColor: theme.accent }]}>
+                        <Text style={{ fontSize: 14,
+                          color: settings.paraSpacing === o.v
+                            ? (theme.onAccent || '#fff') : theme.text }}>{o.l}</Text>
+                      </TouchableOpacity>
+                    ))}
+                  </View>
+                </View>
+                <View style={styles.settingRow}>
+                  <Text style={[styles.settingLabel, { color: theme.text }]}>AI 按钮常驻</Text>
+                  <View style={styles.chips}>
+                    {[{ v: false, l: '随工具栏' }, { v: true, l: '半透明贴边' }].map(o => (
+                      <TouchableOpacity key={o.l}
+                        onPress={() => applySettings({ ...settings, aiFabAlways: o.v })}
+                        style={[styles.chip, { borderColor: theme.line },
+                          !!settings.aiFabAlways === o.v &&
+                            { backgroundColor: theme.accent, borderColor: theme.accent }]}>
+                        <Text style={{ fontSize: 14,
+                          color: !!settings.aiFabAlways === o.v
+                            ? (theme.onAccent || '#fff') : theme.text }}>{o.l}</Text>
+                      </TouchableOpacity>
+                    ))}
+                  </View>
+                </View>
+                <View style={styles.settingRow}>
+                  <Text style={[styles.settingLabel, { color: theme.text }]}>横屏双页</Text>
+                  <View style={styles.chips}>
+                    {[{ v: true, l: '开启' }, { v: false, l: '关闭' }].map(o => (
+                      <TouchableOpacity key={o.l}
+                        onPress={() => applySettings({ ...settings, featDualPage: o.v })}
+                        style={[styles.chip, { borderColor: theme.line },
+                          !!settings.featDualPage === o.v &&
+                            { backgroundColor: theme.accent, borderColor: theme.accent }]}>
+                        <Text style={{ fontSize: 14,
+                          color: !!settings.featDualPage === o.v
+                            ? (theme.onAccent || '#fff') : theme.text }}>{o.l}</Text>
+                      </TouchableOpacity>
+                    ))}
+                  </View>
+                </View>
+                <View style={styles.settingRow}>
+                  <Text style={[styles.settingLabel, { color: theme.text }]}>护眼提醒</Text>
+                  <View style={styles.chips}>
+                    {[{ v: false, l: '关闭' }, { v: 20, l: '20分钟' },
+                      { v: 30, l: '30分钟' }, { v: 45, l: '45分钟' }].map(o => {
+                      const on = o.v === false ? !settings.featEyeCare
+                        : !!settings.featEyeCare && (settings.eyeCareMin || 30) === o.v;
+                      return (
+                        <TouchableOpacity key={o.l}
+                          onPress={() => applySettings({ ...settings,
+                            featEyeCare: o.v !== false,
+                            eyeCareMin: o.v || settings.eyeCareMin || 30 })}
+                          style={[styles.chip, { borderColor: theme.line },
+                            on && { backgroundColor: theme.accent, borderColor: theme.accent }]}>
+                          <Text style={{ fontSize: 14,
+                            color: on ? (theme.onAccent || '#fff') : theme.text }}>{o.l}</Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
+                </View>
+                <View style={[styles.colorSection, { paddingHorizontal: 0 }]}>
+                  <Text style={[styles.settingLabel, { color: theme.text }]}>背景色</Text>
+                  <View style={styles.colorSwatches}>
+                    {BG_PRESETS.map(o => (
+                      <TouchableOpacity key={o.key || 'theme'}
+                        onPress={() => pickColor('bg', o.key)}
+                        style={[styles.colorSwatch, { borderColor: theme.line,
+                            backgroundColor: o.bg || baseTheme.bg },
+                          (normalizeHex(colorDraft.bg) || '') === o.key &&
+                            { borderColor: theme.accent, borderWidth: 2 }]}>
+                        <Text style={{ fontSize: 11, lineHeight: 16,
+                          color: o.bg && contrastRatio(o.bg, '#26221C') < 3
+                            ? '#F7F3EA' : '#26221C' }}>{o.label}</Text>
+                      </TouchableOpacity>
+                    ))}
+                  </View>
+                  <View style={styles.hexRow}>
+                    <Text style={[styles.hexLabel, { color: theme.sub }]}>自定义</Text>
+                    <TextInput style={[styles.hexInput, { color: theme.text,
+                        borderColor: theme.line, backgroundColor: theme.bg }]}
+                      value={colorDraft.bgHex} onChangeText={v => typeColorHex('bg', v)}
+                      placeholder="#F7F3EA（留空跟随主题）" placeholderTextColor={theme.sub}
+                      autoCapitalize="characters" autoCorrect={false} maxLength={7} />
+                    <TouchableOpacity onPress={() => confirmHex('bg')} hitSlop={8}>
+                      <Text style={{ color: theme.accent, fontSize: 14, fontWeight: '700' }}>
+                        确认</Text>
+                    </TouchableOpacity>
+                  </View>
+                  <Text style={[styles.settingLabel, { color: theme.text, marginTop: 18 }]}>
+                    文字颜色</Text>
+                  <View style={styles.colorSwatches}>
+                    {TEXT_PRESETS.map(o => (
+                      <TouchableOpacity key={o.key || 'theme'}
+                        onPress={() => pickColor('text', o.key)}
+                        style={[styles.colorSwatch, { borderColor: theme.line,
+                            backgroundColor: previewBg },
+                          (normalizeHex(colorDraft.text) || '') === o.key &&
+                            { borderColor: theme.accent, borderWidth: 2 }]}>
+                        <Text style={{ color: o.color || baseTheme.text, fontSize: 13,
+                          lineHeight: 18, fontWeight: '700' }}>字</Text>
+                        <Text style={{ color: o.color || baseTheme.text, fontSize: 10,
+                          lineHeight: 14 }}>{o.label}</Text>
+                      </TouchableOpacity>
+                    ))}
+                  </View>
+                  <View style={styles.hexRow}>
+                    <Text style={[styles.hexLabel, { color: theme.sub }]}>自定义</Text>
+                    <TextInput style={[styles.hexInput, { color: theme.text,
+                        borderColor: theme.line, backgroundColor: theme.bg }]}
+                      value={colorDraft.textHex} onChangeText={v => typeColorHex('text', v)}
+                      placeholder="#26221C（留空跟随主题）" placeholderTextColor={theme.sub}
+                      autoCapitalize="characters" autoCorrect={false} maxLength={7} />
+                    <TouchableOpacity onPress={() => confirmHex('text')} hitSlop={8}>
+                      <Text style={{ color: theme.accent, fontSize: 14, fontWeight: '700' }}>
+                        确认</Text>
+                    </TouchableOpacity>
+                  </View>
+                  <View style={[styles.colorPreview,
+                    { backgroundColor: previewBg, borderColor: theme.line }]}>
+                    <Text style={{ color: previewText, fontSize: 16, lineHeight: 27 }}>
+                      预览：读书使人充实，讨论使人机敏。</Text>
+                  </View>
+                  {previewContrast != null && previewContrast < 3 && (
+                    <Text style={styles.colorWarn}>
+                      提醒：背景与文字对比度较低，可能看不清，请确认预览效果。</Text>
+                  )}
+                  {!!colorMsg && (
+                    <Text style={[styles.colorMsg,
+                      { color: colorMsg.startsWith('✓') ? theme.accent : '#B3402E' }]}>
+                      {colorMsg}</Text>
+                  )}
+                </View>
+              </>)}
+            </ScrollView>
           )}
         </View>
-        </>)}
-        </ScrollView>
-      </Sheet>
+      )}
+
+      {/* 底部极简 5 图标栏（无文字，选中高亮，点按切换半屏面板） */}
+      <Animated.View pointerEvents={showBars ? 'auto' : 'none'}
+        style={[styles.bottomBar, { backgroundColor: theme.bar, borderTopColor: theme.line,
+          opacity: barAnim,
+          transform: [{ translateY: barAnim.interpolate({ inputRange: [0, 1], outputRange: [170, 0] }) }] }]}>
+        <View style={styles.iconBarRow}>
+          {READER_TABS.map(t => {
+            const on = panel === t.key;
+            return (
+              <TouchableOpacity key={t.key} hitSlop={8} style={styles.iconBarItem}
+                onPress={() => togglePanel(t.key)}>
+                <Ionicons name={t.icon} size={25}
+                  color={on ? theme.accent : theme.sub} />
+                <View style={[styles.iconBarDot,
+                  { backgroundColor: on ? theme.accent : 'transparent' }]} />
+              </TouchableOpacity>
+            );
+          })}
+        </View>
+      </Animated.View>
     </View>
   );
 }
@@ -1790,6 +2166,50 @@ function ChapterSlider({ ratio, theme, onSeek }) {
   );
 }
 
+/** 全宽滑杆：拖动/点按映射比例，centerLabel 显示当前值（如字号） */
+function ReaderSlider({ theme, ratio, onChange, onRelease, centerLabel }) {
+  const [width, setWidth] = useState(0);
+  const cbRef = useRef({});
+  cbRef.current = { onChange, onRelease, width };
+  const responder = useMemo(() => PanResponder.create({
+    onStartShouldSetPanResponder: () => true,
+    onMoveShouldSetPanResponder: () => true,
+    onPanResponderTerminationRequest: () => false,
+    onPanResponderGrant: e => {
+      const w = cbRef.current.width;
+      if (w > 0) cbRef.current.onChange(
+        Math.min(1, Math.max(0, e.nativeEvent.locationX / w)));
+    },
+    onPanResponderMove: e => {
+      const w = cbRef.current.width;
+      if (w > 0) cbRef.current.onChange(
+        Math.min(1, Math.max(0, e.nativeEvent.locationX / w)));
+    },
+    onPanResponderRelease: e => {
+      const w = cbRef.current.width;
+      if (w > 0 && cbRef.current.onRelease) cbRef.current.onRelease(
+        Math.min(1, Math.max(0, e.nativeEvent.locationX / w)));
+    },
+  }), []);
+  const r = Math.min(1, Math.max(0, ratio || 0));
+  return (
+    <View {...responder.panHandlers} style={styles.readerSlider}
+      onLayout={e => setWidth(e.nativeEvent.layout.width)}>
+      <View pointerEvents="none" style={[styles.sliderTrack, { backgroundColor: theme.line }]}>
+        <View style={[styles.sliderFill,
+          { backgroundColor: theme.accent, width: Math.round(r * 100) + '%' }]} />
+      </View>
+      <View pointerEvents="none" style={[styles.readerSliderThumb,
+        { backgroundColor: theme.accent, left: Math.max(0, r * width - 11) }]}>
+        {!!centerLabel && (
+          <Text style={{ color: theme.onAccent || '#fff', fontSize: 10,
+            lineHeight: 13, fontWeight: '700' }}>{centerLabel}</Text>
+        )}
+      </View>
+    </View>
+  );
+}
+
 function Sheet({ visible, theme, title, onClose, compact, children }) {
   return (
     <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
@@ -1837,14 +2257,14 @@ const styles = StyleSheet.create({
   nextChapterCard: { borderWidth: 0.5, borderRadius: 16, padding: 18 },
   chapterFoot: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 30 },
   footBtn: { borderWidth: 1, borderRadius: 22, paddingHorizontal: 34, paddingVertical: 12 },
-  topBar: { position: 'absolute', top: 0, left: 0, right: 0, paddingTop: 54, paddingBottom: 12,
+  topBar: { position: 'absolute', top: 0, left: 0, right: 0, zIndex: 8, paddingTop: 54, paddingBottom: 12,
             paddingHorizontal: 18, flexDirection: 'row', alignItems: 'center',
             borderBottomWidth: 0.5 },
   topBtn: { fontSize: 15, lineHeight: 21 },
   topTitle: { flex: 1, flexShrink: 1, textAlign: 'center', fontSize: 16, lineHeight: 22, fontWeight: '600', marginHorizontal: 16 },
   topActions: { flexDirection: 'row', gap: 20, flexShrink: 0, marginLeft: 8, marginRight: 4 },
-  bottomBar: { position: 'absolute', bottom: 0, left: 0, right: 0, paddingHorizontal: 20,
-               paddingTop: 14, paddingBottom: 30, borderTopWidth: 0.5 },
+  bottomBar: { position: 'absolute', bottom: 0, left: 0, right: 0, zIndex: 8, paddingHorizontal: 20,
+               paddingTop: 10, paddingBottom: 26, borderTopWidth: 0.5 },
   progressRow: { flexDirection: 'row', alignItems: 'center', gap: 14 },
   slider: { flex: 1, height: 24, justifyContent: 'center' },
   sliderTrack: { height: 3, borderRadius: 2, overflow: 'hidden' },
@@ -1869,7 +2289,7 @@ const styles = StyleSheet.create({
   resultItem: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 22, paddingVertical: 13 },
   emptyHint: { fontSize: 14, lineHeight: 22, paddingHorizontal: 22, paddingTop: 20 },
   settingRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',
-                paddingHorizontal: 22, paddingVertical: 10 },
+                paddingHorizontal: 0, paddingVertical: 10 },
   settingLabel: { fontSize: 16, lineHeight: 22 },
   stepper: { flexDirection: 'row', alignItems: 'center', gap: 16 },
   stepBtn: { borderWidth: 1, borderRadius: 19, width: 56, height: 40,
@@ -1935,6 +2355,65 @@ const styles = StyleSheet.create({
                  transform: [{ rotate: '45deg' }] },
   selBarArrowDown: { bottom: -6 },
   selBarArrowUp: { top: -6 },
+  topIconBtn: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
+  listenFab: { position: 'absolute', right: 16, bottom: 92, width: 50, height: 50,
+    borderRadius: 25, backgroundColor: 'rgba(26,60,52,0.88)', alignItems: 'center',
+    justifyContent: 'center', shadowColor: '#000', shadowOpacity: 0.22, shadowRadius: 6,
+    shadowOffset: { width: 0, height: 3 }, elevation: 4, zIndex: 6 },
+  listenFabText: { color: '#F7F3EA', fontSize: 15, lineHeight: 20, fontWeight: '800' },
+  brightnessLayer: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0,
+    backgroundColor: '#000', zIndex: 3 },
+  textureLayer: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 1 },
+  readerPanel: { position: 'absolute', left: 0, right: 0, bottom: 72, zIndex: 7,
+    borderTopWidth: 0.5, borderTopLeftRadius: 20, borderTopRightRadius: 20,
+    shadowColor: '#000', shadowOpacity: 0.12, shadowRadius: 12,
+    shadowOffset: { width: 0, height: -3 }, elevation: 8 },
+  panelHandleWrap: { alignItems: 'center', paddingVertical: 4 },
+  segmented: { flexDirection: 'row', marginHorizontal: 22, borderRadius: 12, padding: 3 },
+  segment: { flex: 1, alignItems: 'center', paddingVertical: 7, borderRadius: 9 },
+  tocFloatRow: { position: 'absolute', bottom: 14, left: 0, right: 0,
+    flexDirection: 'row', justifyContent: 'center', gap: 12 },
+  tocFloatBtn: { borderWidth: 0.5, borderRadius: 17, paddingHorizontal: 16,
+    paddingVertical: 8 },
+  bookCard: { flexDirection: 'row', alignItems: 'flex-start',
+    paddingHorizontal: 22, paddingTop: 10 },
+  quickRow: { flexDirection: 'row', justifyContent: 'space-around',
+    paddingHorizontal: 16, paddingTop: 16, paddingBottom: 8 },
+  quickItem: { alignItems: 'center', minWidth: 64 },
+  quickIcon: { width: 46, height: 46, borderRadius: 23, alignItems: 'center',
+    justifyContent: 'center' },
+  statRow: { flexDirection: 'row' },
+  statCol: { flex: 1, alignItems: 'center' },
+  statNum: { fontSize: 21, lineHeight: 28, fontWeight: '700' },
+  statLabel: { fontSize: 12, lineHeight: 17, marginTop: 3, textAlign: 'center' },
+  progressBtnRow: { flexDirection: 'row', gap: 12, marginTop: 16,
+    alignItems: 'center', justifyContent: 'space-between' },
+  panelPrimaryBtn: { borderRadius: 22, paddingVertical: 13, alignItems: 'center',
+    marginTop: 18 },
+  panelGhostBtn: { borderWidth: 1, borderRadius: 22, paddingVertical: 12,
+    alignItems: 'center', marginTop: 12, paddingHorizontal: 14 },
+  panelSectionLabel: { fontSize: 13, lineHeight: 18, marginTop: 16, marginBottom: 10 },
+  sliderRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  dualSliderRow: { flexDirection: 'row', gap: 22 },
+  readerSlider: { height: 36, justifyContent: 'center' },
+  readerSliderThumb: { position: 'absolute', width: 22, height: 22, borderRadius: 11,
+    alignItems: 'center', justifyContent: 'center' },
+  themeBlockRow: { flexDirection: 'row', gap: 10 },
+  themeBlock: { flex: 1, height: 52, borderRadius: 12, alignItems: 'center',
+    justifyContent: 'center' },
+  textureBlock: { width: 76, height: 64, borderRadius: 12, alignItems: 'center',
+    justifyContent: 'center', paddingHorizontal: 8 },
+  aaHeadRow: { flexDirection: 'row', justifyContent: 'space-between',
+    alignItems: 'center', paddingVertical: 4 },
+  miniSwitch: { width: 46, height: 27, borderRadius: 14, padding: 2.5,
+    justifyContent: 'center' },
+  miniSwitchDot: { width: 22, height: 22, borderRadius: 11, backgroundColor: '#fff' },
+  capsuleRow: { flexDirection: 'row', gap: 10, marginTop: 14 },
+  capsuleBtn: { flex: 1, borderWidth: 1, borderRadius: 20, paddingVertical: 12,
+    alignItems: 'center' },
+  iconBarRow: { flexDirection: 'row', justifyContent: 'space-around', alignItems: 'center' },
+  iconBarItem: { alignItems: 'center', minWidth: 52, paddingVertical: 2 },
+  iconBarDot: { width: 5, height: 5, borderRadius: 2.5, marginTop: 3 },
   selMenu: { position: 'absolute', left: 22, right: 22, bottom: 86, borderWidth: 0.5,
              borderRadius: 16, paddingHorizontal: 18, paddingVertical: 14,
              shadowColor: '#000', shadowOpacity: 0.14, shadowRadius: 12,

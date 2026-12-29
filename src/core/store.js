@@ -279,6 +279,13 @@ export const DEFAULT_SETTINGS = {
   ttsDialogueVoice: false, ttsAdaptiveSpeed: false,
   aiBaseUrl: '', aiApiKey: '', aiModel: '',
   readMode: 'page', // page 滑动翻页 | scroll 上下滚动
+  pageFlipStyle: 'slide', // slide 滑动 | sim 仿真（v0.5.7）
+  firstLineIndent: 0, // 首行缩进字数 0 | 2（v0.5.7）
+  readerBrightness: 1, // 阅读页亮度 0.3~1（页内遮罩，不改系统亮度）
+  paperTexture: 'none', // 纸张纹理预设 key（core/readerChrome）
+  readerPerBook: false, // 排版仅应用到当前书籍
+  bookReaderSettings: {}, // bookId -> 排版覆盖（readerPerBook 开时生效）
+  autoFlipSec: 0, // 自动翻页间隔秒 0=关
   sourcesEnabled: {}, // 无内置书源：全部由用户在书源中心手动添加
   customSources: [], sourceStatus: {}, sourceOrder: [],
   dailyGoalMin: 30,

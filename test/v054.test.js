@@ -35,7 +35,7 @@ ok(ai.includes('通用阅读问答') && ai.includes('GENERAL_ACTIONS'), '无书�
 ok(ai.includes('换一本书') && ai.includes('改为通用问答'), '选书后可换/退回通用');
 
 const app = JSON.parse(readSrc('app.json')).expo;
-ok(app.version === '0.5.6', 'version 0.5.6');
+ok(app.version === '0.5.7', 'version 0.5.7');
 
 const brain = readSrc('src/screens/BrainScreen.js');
 ok(!brain.includes('家人音色克隆') && !brain.includes('本版不做'), '删家人音色克隆评估文案');
@@ -146,8 +146,8 @@ ok(reader.includes("captureRef") && reader.includes("format: 'png'") && reader.i
 ok(reader.includes('选区太长') && reader.includes('showSelMore'), '词典超长提示/菜单更多折叠');
 ok(!reader.includes('dragPoint && selection'), '去重复黑气泡');
 // Aa 面板优化
-ok(reader.includes('aaMore') && reader.includes('更多排版'), 'Aa 更多排版二级');
-ok(reader.includes("height: '44%'"), 'Aa 主面板 44% 屏高');
+ok(reader.includes("aaSub === 'more'") && reader.includes('更多排版'), 'Aa 更多排版二级(v0.5.7 aaSub)');
+ok(require('../src/core/readerChrome').PANEL_RATIO === 0.44, 'Aa 主面板 44% 屏高');
 ok(!reader.includes('saveColors') && reader.includes('confirmHex'), '色块实时保存/Hex确认');
 ok(reader.includes('dragHandle') && reader.includes('定位当前章'), 'drag handle/目录定位');
 const themeSrc = fs.readFileSync(path.join(__dirname, '..', 'src/theme.js'), 'utf8');

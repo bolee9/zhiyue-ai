@@ -93,6 +93,20 @@ function buildSelectionAction(book, chapterTitle, text, kind) {
         (chapterTitle ? '「' + chapterTitle + '」' : '') + '选段）：\n' + t,
     };
   }
+  if (kind === 'outline') {
+    return {
+      display: '生成本章 AI 大纲',
+      prompt: '请为本章生成结构化大纲：Markdown 层级列表呈现逻辑结构，' +
+        '每节点一句话并标注关键论据，不要编造原文没有的内容。\n\n本章原文节选：\n' + t,
+    };
+  }
+  if (kind === 'mindmap') {
+    return {
+      display: '生成本章思维导图',
+      prompt: '请为本章生成思维导图：只输出 Markdown 层级列表（- 与两个空格缩进），' +
+        '根节点是本章主题，最多 4 层、每层不超过 6 个节点，节点文字简短。\n\n本章原文节选：\n' + t,
+    };
+  }
   if (kind === 'translate') {
     return {
       display: '对照翻译：「' + brief + '」',

@@ -28,7 +28,7 @@ import AccountScreen from './src/screens/AccountScreen';
 import { syncNow, scheduleSync } from './src/core/sync';
 import MiniPlayer from './src/components/MiniPlayer';
 import {
-  loadSettings, saveSettings, DEFAULT_SETTINGS, loadBookContent, recordReadingSeconds,
+  loadSettings, saveSettings, DEFAULT_SETTINGS, loadBookContent, recordReadingSeconds, listBooks,
   updateBook, loadPodcastProgress, savePodcastProgress, saveProgress, saveListenProgress,
 } from './src/core/store';
 import { resolveReadStart, resolveListenStart, samePos, shouldShowMiniPlayer } from './src/core/listen';
@@ -533,7 +533,16 @@ export default function App() {
       );
     }
     if (minePage === 'vocab') {
-      return <VocabScreen onBack={() => setMinePage(null)} />;
+      return (
+        <VocabScreen settings={settings} onBack={() => setMinePage(null)}
+          onOpenSource={async v => {
+            const books = await listBooks().catch(() => []);
+            const book = books.find(b => b.id === v.bookId) ||
+              books.find(b => b.title === v.bookTitle);
+            if (!book) { Alert.alert('找不到原书', '《' + (v.bookTitle || '') + '》不在书架里，可能已删除。'); return; }
+            openBook(book, { jumpTo: { chapter: v.chapter || 0, paragraph: v.paragraph || 0 } });
+          }} />
+      );
     }
     if (minePage === 'settings') {
       return (

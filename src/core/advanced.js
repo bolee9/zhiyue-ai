@@ -10,17 +10,25 @@ const { normalizeSourceUrl, autoTagSource } = require('./sources');
 /* ---------------- 生词本（SM-2 简化复习） ---------------- */
 function addVocab(list, entry, now) {
   const word = String(entry.word || '').trim();
-  if (!word) return list;
+  if (!word || [...word].length > 20) return list; // 超20字长句不入库，用划线笔记
   const exists = (list || []).find(v => v.word.toLowerCase() === word.toLowerCase());
   if (exists) {
     return list.map(v => v === exists
-      ? { ...v, meaning: entry.meaning || v.meaning, context: entry.context || v.context }
+      ? { ...v, meaning: entry.meaning || v.meaning, context: entry.context || v.context,
+          phonetic: entry.phonetic || v.phonetic || '', usage: entry.usage || v.usage || '',
+          bookId: entry.bookId || v.bookId || '', bookTitle: entry.bookTitle || v.bookTitle || '',
+          chapter: entry.chapter != null ? entry.chapter : v.chapter,
+          paragraph: entry.paragraph != null ? entry.paragraph : v.paragraph }
       : v);
   }
   return [...(list || []), {
     id: 'vocab_' + (now || Date.now()).toString(36) + '_' + word.length,
     word, meaning: entry.meaning || '', context: entry.context || '',
-    bookTitle: entry.bookTitle || '', addedAt: now || Date.now(),
+    phonetic: entry.phonetic || '', usage: entry.usage || '',
+    bookTitle: entry.bookTitle || '', bookId: entry.bookId || '',
+    chapter: entry.chapter != null ? entry.chapter : null,
+    paragraph: entry.paragraph != null ? entry.paragraph : null,
+    mastered: false, addedAt: now || Date.now(),
     intervalDays: 0, ease: 2.5, reps: 0, dueAt: now || Date.now(),
   }];
 }
@@ -41,7 +49,7 @@ function reviewVocab(item, grade, now) {
 
 function dueVocab(list, now) {
   const t = now || Date.now();
-  return (list || []).filter(v => (v.dueAt || 0) <= t)
+  return (list || []).filter(v => !v.mastered && (v.dueAt || 0) <= t)
     .sort((a, b) => (a.dueAt || 0) - (b.dueAt || 0));
 }
 

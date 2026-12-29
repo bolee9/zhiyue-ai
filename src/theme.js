@@ -17,6 +17,8 @@ export const COLORS = {
 };
 
 export const THEMES = {
+  white: { key: 'white', name: '纯白', bg: '#FFFFFF', text: '#26221C', sub: '#8A8378',
+           bar: '#FFFFFF', accent: '#1A3C34', onAccent: '#FFFFFF', highlight: 'rgba(196,154,76,0.22)', line: '#E7E2D6' },
   paper: { key: 'paper', name: '米白', bg: '#F7F3EA', text: '#2B2620', sub: '#8A8378',
            bar: '#FFFDF7', accent: '#1A3C34', onAccent: '#FFFFFF', highlight: 'rgba(196,154,76,0.22)', line: '#E9E2D2' },
   eye: { key: 'eye', name: '护眼', bg: '#DCE8D4', text: '#2E3B2E', sub: '#71806E',

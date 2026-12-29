@@ -6,6 +6,7 @@ import {
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as FileSystem from 'expo-file-system';
 import { Audio } from 'expo-av';
+import { initAudioMode } from '../core/tts';
 import { COLORS } from '../theme';
 import { loadStats, listBooks } from '../core/store';
 import { askAi, isAiConfigured, chapterContext, bookContext } from '../core/ai';
@@ -203,6 +204,7 @@ export default function BrainScreen({ settings, onSettingsChange, onBack, sessio
       const uri = FileSystem.cacheDirectory + 'brain-ambience-' + result.sound + '.wav';
       await FileSystem.writeAsStringAsync(uri, bytesToBase64(wav),
         { encoding: FileSystem.EncodingType.Base64 });
+      await initAudioMode(); // 播放模式走扬声器，防录音后听筒残留
       const { sound } = await Audio.Sound.createAsync(
         { uri }, { shouldPlay: true, isLooping: true, volume: 0.6 });
       soundRef.current = sound;

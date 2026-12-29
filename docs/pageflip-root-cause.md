@@ -64,3 +64,13 @@
 无真机，无法提供测试录屏。替代证明：`test/v059.test.js` 状态序列单测
 （正向/反向/连翻队列串行/跨章落点/页脚模型/源码级 clipping 与单层页脚锁定），
 `npm test` 全过 + 云编译双平台。手感与录屏待用户真机确认。
+
+## 附：听筒模式播放根因（v0.5.9 追加）
+iOS `allowsRecordingIOS=true`（PlayAndRecord）默认输出路由到听筒 receiver，
+expo-av 文档明示录音后须设回 false 才恢复扬声器。旧代码 `PlayerScreen.toggleRecording`
+停止录音后只在 askCompanion 成功路径 `initAudioMode`，识别失败/超时/异常不恢复，
+且播客恢复播放、脑洞氛围音播放前不重置会话，听筒模式残留到后续所有播放。
+修复：`core/audioMode` 集中播放/录音模式（播放：allowsRecordingIOS=false、
+playsInSilentModeIOS、staysActiveInBackground、playThroughEarpieceAndroid=false、
+Android ducking）；录音停止立即恢复、catch 也恢复；播客恢复/氛围音播放前 init。
+不强制路由：蓝牙/耳机连接时系统仍走外设。真机验证待用户（录音陪读后听书音量）。

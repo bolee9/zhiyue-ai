@@ -14,6 +14,7 @@ import { voicesForPlatform, resolveActiveConfig } from '../core/ttsConfig';
 import {
   chapterCacheStatus, cacheChapterAudio, exportEpisodeMp3, setTtsVolume,
   speakParagraph, speakWithVoice, transcribeAudio, initAudioMode,
+  initRecordingAudioMode, restorePlaybackAudioMode,
 } from '../core/tts';
 import { askAi, isAiConfigured, chapterContext } from '../core/ai';
 import { updateBook, addNote } from '../core/store';
@@ -223,6 +224,7 @@ export default function PlayerScreen({
         await withTimeout(recordingRef.current.stopAndUnloadAsync(), 10000, '停止录音');
         const uri = recordingRef.current.getURI();
         recordingRef.current = null;
+        await restorePlaybackAudioMode(); // 录音一结束立即恢复扬声器，不等识别/AI
         setAdvMsg('识别中…');
         const text = await withTimeout(transcribeAudio(settings, uri), 60000, '语音识别');
         setCompanionText(text);
@@ -233,7 +235,7 @@ export default function PlayerScreen({
           setAdvMsg('未获得麦克风权限：请在系统设置里允许知阅 AI 使用麦克风，或用下方文字提问');
           return;
         }
-        await Audio.setAudioModeAsync({ allowsRecordingIOS: true, playsInSilentModeIOS: true });
+        await initRecordingAudioMode(); // 仅录音期间 PlayAndRecord，结束必恢复
         const { recording: rec } = await withTimeout(Audio.Recording.createAsync(
           Audio.RecordingOptionsPresets.HIGH_QUALITY), 10000, '启动录音');
         recordingRef.current = rec;
@@ -243,6 +245,7 @@ export default function PlayerScreen({
     } catch (e) {
       setRecording(false);
       recordingRef.current = null;
+      await restorePlaybackAudioMode(); // 失败/超时也恢复，防听筒残留
       setAdvMsg('语音陪读失败：' + e.message + '（可改用下方文字提问）');
     }
   };

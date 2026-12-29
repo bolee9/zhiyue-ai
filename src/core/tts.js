@@ -7,6 +7,7 @@ import {
 import { chapterChunks } from './textChunks';
 import { normalizeSpeechText } from './speechText';
 import { planChunk } from './smartSpeech';
+import { PLAYBACK_AUDIO_MODE, RECORDING_AUDIO_MODE } from './audioMode';
 
 /**
  * TTS 多平台：
@@ -21,12 +22,15 @@ let sound = null;
 let playToken = 0;
 
 export async function initAudioMode() {
-  await Audio.setAudioModeAsync({
-    allowsRecordingIOS: false,
-    playsInSilentModeIOS: true,
-    staysActiveInBackground: true,
-    shouldDuckAndroid: true,
-  });
+  // 播放模式：allowsRecordingIOS=false 走扬声器（蓝牙/耳机仍走外设，不强制路由）
+  await Audio.setAudioModeAsync(PLAYBACK_AUDIO_MODE);
+}
+/** 录音结束/失败/取消后恢复播放模式，杜绝听筒模式残留（见 core/audioMode） */
+export async function restorePlaybackAudioMode() {
+  try { await Audio.setAudioModeAsync(PLAYBACK_AUDIO_MODE); } catch (e) {}
+}
+export async function initRecordingAudioMode() {
+  await Audio.setAudioModeAsync(RECORDING_AUDIO_MODE);
 }
 
 /** 云端合成超时：超时降级系统语音读该段，不卡队列（见 speakParagraph） */

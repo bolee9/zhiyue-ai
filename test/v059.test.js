@@ -76,3 +76,18 @@ ok(reader.includes('crossChapterPage(1, 1, dualPage)'), '跨章显式落点');
 ok(!reader.includes('setFlip({ dir, snap'), '死状态 flip.snap 已删');
 ok(fs.existsSync(__dirname + '/../docs/pageflip-root-cause.md'), '定位报告存在');
 console.log('v059 ok', n);
+
+// --- 听筒模式修复 ---
+const am = require('../src/core/audioMode');
+ok(am.PLAYBACK_AUDIO_MODE.allowsRecordingIOS === false, '播放模式走扬声器');
+ok(am.PLAYBACK_AUDIO_MODE.playsInSilentModeIOS === true, '静音模式可播');
+ok(am.PLAYBACK_AUDIO_MODE.staysActiveInBackground === true, '后台播放');
+ok(am.PLAYBACK_AUDIO_MODE.playThroughEarpieceAndroid === false, 'Android不走听筒');
+ok(am.PLAYBACK_AUDIO_MODE.shouldDuckAndroid === true, 'Android ducking');
+ok(am.RECORDING_AUDIO_MODE.allowsRecordingIOS === true, '录音模式仅录音期');
+const player = fs.readFileSync(__dirname + '/../src/screens/PlayerScreen.js', 'utf8');
+ok((player.match(/restorePlaybackAudioMode/g) || []).length >= 3, '录音停止+失败均恢复播放模式');
+ok(!player.includes('allowsRecordingIOS: true'), '录音模式集中管理不散写');
+const app = fs.readFileSync(__dirname + '/../App.js', 'utf8');
+ok(app.includes('恢复播放前重置会话'), '播客恢复播放重置会话');
+console.log('v059 audio ok');

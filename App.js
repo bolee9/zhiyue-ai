@@ -372,6 +372,7 @@ export default function App() {
         if (podcastNow.playing) await pausePodcast();
         else {
           if (playerRef.current && playing) await playerRef.current.pause();
+          await initAudioMode(); // 恢复播放前重置会话，防录音后听筒残留
           await podcastSoundRef.current.playAsync();
         }
         return;

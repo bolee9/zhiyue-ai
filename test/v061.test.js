@@ -35,8 +35,8 @@ console.log('v061 ok', n);
 const listen = fs.readFileSync(__dirname + '/../src/screens/ListenScreen.js', 'utf8');
 ok(listen.includes('styles.nowRow') && listen.includes('flexShrink: 0'), '右侧圆形播放按钮固定不被挤出');
 ok(listen.includes('allowFontScaling={false}>{timeText}'), '已听/剩余完整文案整行显示不截断');
-ok(listen.includes('styles.historyBtn') && listen.includes('podcastGenRow'), '顶栏固定历史|⋯，AI生成移入播客视图');
-ok(listen.indexOf('AI 生成') > listen.indexOf('podcastGenRow'), 'AI生成不在标题栏');
+ok(listen.includes('styles.historyBtn') && listen.includes('AI 生成播客'), '顶栏固定历史|⋯，AI生成在⋯菜单');
+ok(!listen.includes('podcastGenRow'), '播客视图内无单独AI生成按钮');
 console.log('v061 listen ok');
 // 追加2：活跃音源/播客常驻/数字读法
 const app = fs.readFileSync(__dirname + '/../App.js', 'utf8');

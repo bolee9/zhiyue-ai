@@ -220,6 +220,16 @@ export default function ListenScreen({
 
           {menuOpen && (
             <View style={styles.menuCard}>
+              {!!onPodcastGen && (
+                <TouchableOpacity style={styles.menuRow} activeOpacity={0.7}
+                  onPress={() => { setMenuOpen(false); onPodcastGen(null, null); }}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.menuTitle}>AI 生成播客</Text>
+                    <Text style={styles.menuSub}>用 AI 生成一期双人对话播客</Text>
+                  </View>
+                  <Text style={styles.countText}>›</Text>
+                </TouchableOpacity>
+              )}
               <View style={styles.menuRow}>
                 <View style={{ flex: 1 }}>
                   <Text style={styles.menuTitle}>同步阅读进度</Text>
@@ -284,14 +294,6 @@ export default function ListenScreen({
       </View>
       <View style={[styles.flex, hideChrome && styles.detailWrap,
         view !== 'podcast' && styles.hiddenView]}>
-          {!hideChrome && !!onPodcastGen && (
-            <View style={styles.podcastGenRow}>
-              <TouchableOpacity activeOpacity={0.7} hitSlop={8}
-                onPress={() => onPodcastGen(null, null)} style={styles.podcastGenBtn}>
-                <Text style={{ color: '#fff', fontSize: 13, fontWeight: '700' }}>AI 生成</Text>
-              </TouchableOpacity>
-            </View>
-          )}
           <PodcastCenter podcastNow={podcastNow} podcastProgress={podcastProgress}
             remoteConfig={remoteConfig}
             onPlayEpisode={onPlayEpisode} onDetailChange={setPodcastDetail}
@@ -357,10 +359,6 @@ const styles = StyleSheet.create({
   nowRow: { flexDirection: 'row', alignItems: 'center' },
   nowMeta: { flex: 1, minWidth: 0, marginLeft: 14, marginRight: 10 },
   historyBtn: { width: 52, height: 44, alignItems: 'center', justifyContent: 'center' },
-  podcastGenRow: { flexDirection: 'row', justifyContent: 'flex-end',
-    paddingHorizontal: LISTEN_UI.pagePadding, paddingTop: 12 },
-  podcastGenBtn: { backgroundColor: COLORS.accent, borderRadius: 16,
-    paddingHorizontal: 14, paddingVertical: 7 },
   nowStatus: { fontSize: 12, lineHeight: 17, fontWeight: '700', color: COLORS.accent },
   nowTitle: {
     fontSize: LISTEN_UI.nowTitleSize, lineHeight: 24, fontWeight: '800',

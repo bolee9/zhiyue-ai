@@ -170,8 +170,11 @@ class NowPlayingModule : Module() {
     Function("clearNowPlaying") {
       val ctx = appContext.reactContext ?: return@Function null
       val intent = Intent(ctx, NowPlayingService::class.java).setAction("CLEAR")
-      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) ctx.startForegroundService(intent)
-      else ctx.startService(intent)
+      // 绝不能用 startForegroundService 发 CLEAR：服务 CLEAR 分支直接 stopSelf
+      // 不调 startForeground，系统约5秒后抛 ForegroundServiceDidNotStartInTimeException
+      // 杀进程（v0.6.4 启动闪退根因，模拟器 logcat 实证）。普通 startService 即可，
+      // 调用时 App 在前台；后台被拒时服务本就随进程状态处理，吞异常防崩。
+      try { ctx.startService(intent) } catch (e: Exception) { /* 后台启动限制，忽略 */ }
     }
   }
 }

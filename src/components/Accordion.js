@@ -55,7 +55,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row', alignItems: 'center', minHeight: 56,
     paddingHorizontal: 18, paddingVertical: 12,
   },
-  iconBox: { width: 28, alignItems: 'center', justifyContent: 'center', marginRight: 8 },
+  iconBox: { width: 28, alignItems: 'center', justifyContent: 'center', marginRight: 14 },
   title: { flex: 1, fontSize: 16, lineHeight: 22, fontWeight: '700' },
   count: { fontSize: 12, lineHeight: 17, marginRight: 10 },
   arrow: {

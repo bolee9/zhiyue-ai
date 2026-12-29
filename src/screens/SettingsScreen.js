@@ -813,7 +813,7 @@ const styles = StyleSheet.create({
   version: { fontSize: 15, lineHeight: 21, color: COLORS.sub },
   menuGroup: { marginTop: 26, marginHorizontal: 20, backgroundColor: '#FFFDF7',
                borderRadius: 16, borderWidth: 0.5, borderColor: COLORS.line, overflow: 'hidden' },
-  menuRow: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingVertical: 15 },
+  menuRow: { flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 16, paddingVertical: 15 },
   menuIcon: { width: 34, height: 34, borderRadius: 10, backgroundColor: '#E3EDE6', alignItems: 'center', justifyContent: 'center' },
   menuIconText: { fontSize: 14, lineHeight: 19, fontWeight: '700', color: COLORS.accent },
   menuLabel: { flex: 1, fontSize: 16, lineHeight: 22, color: COLORS.ink },

@@ -97,3 +97,45 @@ ok(pkg.version === '0.6.0' && pkg.dependencies['expo-auth-session'] &&
   pkg.dependencies['expo-network'], '依赖与版本');
 
 console.log('v060 ok (' + n + ' assertions)');
+
+/* ---- 听书/播客历史记录（同版追加） ---- */
+const ph = require('../src/core/playHistory');
+let h = ph.upsertHistory(null, { type: 'book', bookId: 'b1', fingerprint: 'fp1', title: '书A', chapter: 2, paragraph: 5 }, 1000);
+ok(h.entries.length === 1 && h.entries[0].key === 'book:fp1', '历史记录听书');
+h = ph.upsertHistory(h, { type: 'podcast', epId: 'e1', epUrl: 'https://x/a.mp3', title: '节目1', subName: '播客X', posSec: 65 }, 2000);
+ok(h.entries[0].type === 'podcast' && h.entries.length === 2, '最近在前');
+h = ph.upsertHistory(h, { type: 'book', bookId: 'b1', fingerprint: 'fp1', title: '书A', chapter: 3, paragraph: 1 }, 3000);
+ok(h.entries.length === 2 && h.entries[0].chapter === 3, '同书覆盖续播位置置顶');
+ok(ph.historySubtitle(h.entries[1]).includes('1:05'), '播客副标题位置');
+const h2 = ph.removeHistory(h, 'podcast:e1', 4000);
+ok(h2.entries.length === 1 && h2.deleted['podcast:e1'] === 4000, '删单条留墓碑');
+const merged = ph.mergeHistory(h2, h); // 旧设备还有被删条目
+ok(!merged.entries.some(e => e.key === 'podcast:e1'), '墓碑防同步复活');
+const replayed = ph.upsertHistory(merged, { type: 'podcast', epId: 'e1', epUrl: 'https://x/a.mp3', title: '节目1', posSec: 10 }, 5000);
+ok(replayed.entries.some(e => e.key === 'podcast:e1') && !replayed.deleted['podcast:e1'], '重新播放清墓碑');
+const cleared = ph.clearHistory(replayed, 6000);
+ok(cleared.entries.length === 0 && Object.keys(cleared.deleted).length >= 2, '清空全部留墓碑');
+let many = null;
+for (let i = 0; i < 60; i++) many = ph.upsertHistory(many, { type: 'book', bookId: 'b' + i, title: '书' + i }, 10000 + i);
+ok(many.entries.length === 50, '上限 50 条');
+// 同步记录（旧引擎 playhistory + v1 settings 载荷）
+const { buildRecords, applyRemoteToBooks } = require('../src/core/syncCore');
+const recs = buildRecords([], { fontSize: 19 }, 7000, { playHistory: replayed });
+const phRec = recs.find(r => r.kind === 'playhistory');
+ok(!!phRec && phRec.payload.entries.length === 2, '旧引擎历史同步记录');
+const applied = applyRemoteToBooks([], [phRec], {}, {});
+ok(applied.playHistoryPatch && applied.playHistoryPatch.entries.length === 2, '旧引擎应用历史');
+const { buildChanges, applyChangesToBooks } = require('../src/core/syncV1Core');
+const changes = buildChanges([], { fontSize: 19 }, { playHistory: replayed }, 7000);
+const setChange = changes.find(c => c.table === 'user_settings');
+ok(setChange.payload.playHistory.entries.length === 2, 'v1 历史随 settings 载荷');
+const appliedV1 = applyChangesToBooks([], [setChange], {}, {}, {});
+ok(appliedV1.extrasPatch.playHistory.entries.length === 2 &&
+  !('playHistory' in appliedV1.settingsPatch), 'v1 应用历史且不污染 settings');
+const listenSrc = fs.readFileSync(path.join(root, 'src/screens/ListenScreen.js'), 'utf8');
+ok(/最近播放/.test(listenSrc) && /清空/.test(listenSrc) && /onResumeHistory/.test(listenSrc),
+  '听书页历史区（续播/删/清空）');
+const appSrc = fs.readFileSync(path.join(root, 'App.js'), 'utf8');
+ok(/recordHistory\(\{ type: 'book'/.test(appSrc) && /recordHistory\(\{ type: 'podcast'/.test(appSrc),
+  '听书播客都记录历史');
+console.log('v060 history ok');

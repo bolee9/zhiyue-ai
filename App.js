@@ -28,6 +28,8 @@ import { saveProgress as savePodProgress, resumePosition, formatTime } from './s
 import AccountScreen from './src/screens/AccountScreen';
 import { syncNow, scheduleSync } from './src/core/sync';
 import { maybeAutoBackup } from './src/core/drive';
+import { upsertHistory } from './src/core/playHistory';
+import { loadPlayHistory, savePlayHistory } from './src/core/store';
 import MiniPlayer from './src/components/MiniPlayer';
 import {
   loadSettings, saveSettings, DEFAULT_SETTINGS, loadBookContent, recordReadingSeconds, listBooks,
@@ -254,6 +256,15 @@ export default function App() {
     return true;
   };
 
+  /** 听书/播客历史记录（最近播放+续播位置，同步走 playhistory 记录） */
+  const historySaveRef = useRef(0);
+  const recordHistory = useCallback(async entry => {
+    try {
+      const cur = await loadPlayHistory();
+      await savePlayHistory(upsertHistory(cur, entry, Date.now()));
+    } catch (e) { /* 历史记录失败不影响播放 */ }
+  }, []);
+
   /** 建立/复用听书会话：从独立听书进度起步（同步开关开时跟随阅读进度）。
    *  不打开阅读页、不动阅读位置。 */
   const ensureListenSession = useCallback(async (book, jumpTo) => {
@@ -270,6 +281,13 @@ export default function App() {
         startPosition: jumpTo || resolveListenStart(book, !!bookSettings.syncReadListenProgress),
         onPosition: pos => {
           setListenPosition({ ...pos });
+          if (Date.now() - historySaveRef.current > 15000) {
+            historySaveRef.current = Date.now();
+            recordHistory({ type: 'book', bookId: book.id, fingerprint: book.fingerprint,
+              title: book.title, subtitle: book.author || '',
+              chapter: pos.chapter || 0, paragraph: pos.paragraph || 0,
+              chapterTitle: content.chapters?.[pos.chapter || 0]?.title || '' });
+          }
           // 同步开关开且正打开同一本书阅读页时，阅读位置跟随听书
           const rs = readerSessionRef.current;
           if (settingsRef.current.syncReadListenProgress && rs &&
@@ -328,6 +346,11 @@ export default function App() {
     if (syncedOnlyAlert(book)) return;
     try {
       await ensureListenSession(book, jumpTo);
+      const pos = playerRef.current ? playerRef.current.position() : (jumpTo || {});
+      recordHistory({ type: 'book', bookId: book.id, fingerprint: book.fingerprint,
+        title: book.title, subtitle: book.author || '',
+        chapter: pos.chapter || 0, paragraph: pos.paragraph || 0,
+        chapterTitle: listenSessionRef.current?.content?.chapters?.[pos.chapter || 0]?.title || '' });
       await pausePodcast();
       if (showPlayer) setShowPlayer(true);
       if (playerRef.current && !playerRef.current.playing) {
@@ -335,7 +358,7 @@ export default function App() {
         else await playerRef.current.play();
       }
     } catch (e) { Alert.alert('打开失败', e.message); }
-  }, [ensureListenSession]); // pausePodcast 定义在下方，调用时已初始化
+  }, [ensureListenSession, recordHistory]); // pausePodcast 定义在下方，调用时已初始化
 
   const openBook = useCallback(async (book, { listen = false, jumpTo = null } = {}) => {
     if (listen) return startListen(book, { jumpTo });
@@ -395,6 +418,9 @@ export default function App() {
       const { sound } = await Audio.Sound.createAsync(
         { uri: ep.url }, { shouldPlay: true, positionMillis: resume * 1000 });
       podcastSoundRef.current = sound;
+      recordHistory({ type: 'podcast', epId: ep.id, epUrl: ep.url,
+        title: ep.title || '未命名节目', subName: sub.name || '',
+        posSec: resume, durSec: ep.durationSec || 0, epDate: ep.date || '' });
       const list = episodes && episodes.length ? episodes : [ep];
       setPodcastNow({ ep, subName: sub.name, episodes: list,
         index: Math.max(0, list.findIndex(e => e.id === ep.id)),
@@ -408,10 +434,13 @@ export default function App() {
         if (Date.now() - podcastSaveRef.current > 5000 || st.didJustFinish) {
           podcastSaveRef.current = Date.now();
           persistPodProgress(savePodProgress(podcastProgressRef.current, ep.id, posSec, durSec));
+          recordHistory({ type: 'podcast', epId: ep.id, epUrl: ep.url,
+            title: ep.title || '未命名节目', subName: sub.name || '',
+            posSec, durSec, epDate: ep.date || '' });
         }
       });
     } catch (e) { Alert.alert('播放失败', e.message); }
-  }, [podcastNow, playing, pausePodcast, persistPodProgress]);
+  }, [podcastNow, playing, pausePodcast, persistPodProgress, recordHistory]);
   const podcastSeekBy = useCallback(async sec => {
     if (!podcastSoundRef.current || !podcastNow) return;
     await podcastSoundRef.current
@@ -514,6 +543,28 @@ export default function App() {
 
   const openSettings = section => { setSettingsSection(section || null); setTab('mine'); setMinePage('settings'); };
 
+  /** 历史续播：听书跳回章节段落，播客按记录位置续播 */
+  const resumeHistory = useCallback(async entry => {
+    if (!entry) return;
+    if (entry.type === 'podcast') {
+      if (!entry.epUrl) { Alert.alert('无法续播', '这条历史缺少音频地址'); return; }
+      const ep = { id: entry.epId, url: entry.epUrl, title: entry.title,
+        durationSec: entry.durSec || 0, date: entry.epDate || '' };
+      if (entry.posSec) {
+        persistPodProgress(savePodProgress(
+          podcastProgressRef.current, ep.id, entry.posSec, entry.durSec || 0));
+      }
+      playPodcastEpisode({ name: entry.subName || '' }, ep, [ep]);
+      setShowPodcastPlayer(true);
+      return;
+    }
+    const books = await listBooks();
+    const book = books.find(b => b.id === entry.bookId) ||
+      books.find(b => entry.fingerprint && b.fingerprint === entry.fingerprint);
+    if (!book) { Alert.alert('无法续播', '这本书已不在书架'); return; }
+    startListen(book, { jumpTo: { chapter: entry.chapter || 0, paragraph: entry.paragraph || 0 } });
+  }, [playPodcastEpisode, persistPodProgress, startListen]);
+
   const renderTab = () => {
     if (tab === 'shelf') {
       return (
@@ -556,7 +607,8 @@ export default function App() {
             playPodcastEpisode({ name: podcastNow.subName }, podcastNow.ep, podcastNow.episodes)}
           miniPlayerVisible={miniVisible}
           onGoShelf={() => goTab('shelf')}
-          onPodcastGen={(book, content) => setPodcastGen({ book, content })} />
+          onPodcastGen={(book, content) => setPodcastGen({ book, content })}
+          onResumeHistory={resumeHistory} />
       );
     }
     if (tab === 'reading') {

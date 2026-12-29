@@ -4,7 +4,7 @@ import {
   listBooks, saveBooksMeta, loadSettings, saveSettings,
   loadVocab, saveVocab, loadPodcastSubs, savePodcastSubs,
   loadPodcastProgress, savePodcastProgress, loadStats, saveStats,
-  loadAiChats, saveAiChats,
+  loadAiChats, saveAiChats, loadPlayHistory, savePlayHistory,
 } from './store';
 import { buildRecords, diffLocal, applyRemoteToBooks, visibleTrashItems } from './syncCore';
 import {
@@ -176,7 +176,8 @@ async function syncNowLegacy(state, { onSettingsApplied } = {}) {
   try {
     const settings = await loadSettings();
     let books = await listBooks();
-    const localRecords = buildRecords(books, settings, Date.now());
+    let playHistory = await loadPlayHistory().catch(() => ({ entries: [], deleted: {} }));
+    const localRecords = buildRecords(books, settings, Date.now(), { playHistory });
     const localById = {};
     for (const r of localRecords) localById[r.id] = r;
     for (const [id, deletedAt] of Object.entries(state.tombstones)) {
@@ -203,10 +204,14 @@ async function syncNowLegacy(state, { onSettingsApplied } = {}) {
       if (onSettingsApplied) onSettingsApplied(merged);
     }
     state.orphans = applied.orphans;
+    if (applied.playHistoryPatch) {
+      playHistory = applied.playHistoryPatch;
+      await savePlayHistory(playHistory).catch(() => {});
+    }
 
     const currentSettings = applied.settingsPatch
       ? { ...settings, ...applied.settingsPatch } : settings;
-    const current = buildRecords(books, currentSettings, Date.now());
+    const current = buildRecords(books, currentSettings, Date.now(), { playHistory });
     const { toPush, tombstones } = diffLocal(
       state.base, current, state.tombstones, Date.now(), state.basePayloads);
     const pushRecords = [...toPush, ...tombstones];
@@ -246,6 +251,7 @@ async function syncNowV1(state, { onSettingsApplied, remoteConfig } = {}) {
     podcastProgress: await loadPodcastProgress().catch(() => ({})),
     stats: await loadStats().catch(() => ({ days: {} })),
     aiChats: await loadAiChats().catch(() => ({})),
+    playHistory: await loadPlayHistory().catch(() => ({ entries: [], deleted: {} })),
     aiChatSync,
   });
   // 1) 待同步队列先重试
@@ -295,6 +301,7 @@ async function syncNowV1(state, { onSettingsApplied, remoteConfig } = {}) {
   if (ep.podcastSubs) await savePodcastSubs(ep.podcastSubs).catch(() => {});
   if (ep.podcastProgress) await savePodcastProgress(ep.podcastProgress).catch(() => {});
   if (ep.aiChats) await saveAiChats(ep.aiChats).catch(() => {});
+  if (ep.playHistory) await savePlayHistory(ep.playHistory).catch(() => {});
   if (applied.settingsPatch) {
     const merged = { ...settings, ...applied.settingsPatch };
     await saveSettings(merged);

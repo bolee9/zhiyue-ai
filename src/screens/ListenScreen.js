@@ -3,7 +3,9 @@ import {
   View, Text, TouchableOpacity, StyleSheet, ScrollView, Switch, RefreshControl,
   useWindowDimensions, LayoutAnimation,
 } from 'react-native';
-import { listBooks } from '../core/store';
+import { Alert } from 'react-native';
+import { listBooks, loadPlayHistory, savePlayHistory } from '../core/store';
+import { normalizeHistory, removeHistory, clearHistory, historySubtitle } from '../core/playHistory';
 import { listenProgressRatio } from '../core/listen';
 import {
   LISTEN_UI, LISTEN_V053, nowProgressText, listenCenterBottomPadding,
@@ -32,7 +34,7 @@ export default function ListenScreen({
   listenSession, listenPosition, playing,
   podcastNow, podcastProgress, onPlayEpisode,
   onListenBook, onOpenPlayer, onTogglePlay,
-  onGoShelf, miniPlayerVisible, remoteConfig, onPodcastGen,
+  onGoShelf, miniPlayerVisible, remoteConfig, onPodcastGen, onResumeHistory,
 }) {
   const [books, setBooks] = useState([]);
   const [view, setView] = useState('listen'); // listen | podcast
@@ -40,7 +42,11 @@ export default function ListenScreen({
   const [menuOpen, setMenuOpen] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const { width: screenWidth } = useWindowDimensions();
-  const refresh = useCallback(async () => setBooks(await listBooks()), []);
+  const [history, setHistory] = useState([]);
+  const refresh = useCallback(async () => {
+    setBooks(await listBooks());
+    setHistory(normalizeHistory(await loadPlayHistory().catch(() => null)).entries);
+  }, []);
   useEffect(() => { refresh(); }, [refresh, refreshKey]);
 
   const syncOn = !!settings.syncReadListenProgress;
@@ -196,6 +202,42 @@ export default function ListenScreen({
               <View style={styles.grid}>{grid.map(gridItem)}</View>
             </View>
           )}
+          {history.length > 0 && (
+            <View style={styles.shelfSection}>
+              <View style={styles.headerRow}>
+                <Text style={styles.sectionTitle}>最近播放</Text>
+                <TouchableOpacity hitSlop={8} onPress={() => Alert.alert('清空历史记录？',
+                  '将清除全部听书与播客播放历史，续播位置不受影响。', [
+                    { text: '清空', style: 'destructive', onPress: async () => {
+                        const cur = await loadPlayHistory();
+                        await savePlayHistory(clearHistory(cur, Date.now()));
+                        setHistory([]);
+                      } },
+                    { text: '取消', style: 'cancel' },
+                  ])}>
+                  <Text style={styles.countText}>清空</Text>
+                </TouchableOpacity>
+              </View>
+              {history.map(e => (
+                <TouchableOpacity key={e.key} style={styles.historyRow} activeOpacity={0.8}
+                  onPress={() => onResumeHistory && onResumeHistory(e)}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.historyTitle} numberOfLines={1}>
+                      {(e.type === 'podcast' ? '播客 · ' : '听书 · ') + e.title}</Text>
+                    <Text style={styles.historySub} numberOfLines={1}>{historySubtitle(e)}</Text>
+                  </View>
+                  <TouchableOpacity hitSlop={10} onPress={async () => {
+                      const cur = await loadPlayHistory();
+                      const next = removeHistory(cur, e.key, Date.now());
+                      await savePlayHistory(next);
+                      setHistory(next.entries);
+                    }}>
+                    <Text style={styles.historyDel}>✕</Text>
+                  </TouchableOpacity>
+                </TouchableOpacity>
+              ))}
+            </View>
+          )}
           {grid.length === 0 && !mainBook && (
             <TouchableOpacity style={[styles.emptyCard, styles.shelfSection]}
               activeOpacity={0.85} onPress={onGoShelf}>
@@ -292,6 +334,11 @@ const styles = StyleSheet.create({
 
   // 听书书架 3 列网格
   shelfSection: { marginTop: LISTEN_UI.sectionGap },
+  historyRow: { flexDirection: 'row', alignItems: 'center', gap: 12,
+    paddingVertical: 11, borderBottomWidth: 0.5, borderBottomColor: COLORS.line },
+  historyTitle: { fontSize: 15, fontWeight: '600', color: COLORS.ink },
+  historySub: { fontSize: 12.5, color: COLORS.sub, marginTop: 2 },
+  historyDel: { fontSize: 15, color: COLORS.faint, paddingHorizontal: 4 },
   headerRow: {
     flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
     minHeight: 36, marginBottom: LISTEN_UI.titleGap - 4,

@@ -31,7 +31,13 @@ function bookmarkId(fp, m) {
 }
 
 /** 本地状态 -> 同步记录数组。now 仅用于无时间戳字段的兜底 */
-function buildRecords(books, settings, now) {
+const { mergeHistory, normalizeHistory } = require('./playHistory');
+function historyUpdatedAt(h) {
+  const n = normalizeHistory(h);
+  return Math.max(0, ...n.entries.map(e => e.updatedAt || 0),
+    ...Object.values(n.deleted).map(t => t || 0));
+}
+function buildRecords(books, settings, now, extras) {
   const records = [];
   for (const b of books || []) {
     if (!b.fingerprint) continue;
@@ -82,6 +88,15 @@ function buildRecords(books, settings, now) {
       id: 'settings', kind: 'settings', payload: settingsPayload(settings),
       updated_at: settings.settingsUpdatedAt || now, deleted_at: null,
     });
+  }
+  if (extras && extras.playHistory) {
+    const h = normalizeHistory(extras.playHistory);
+    if (h.entries.length || Object.keys(h.deleted).length) {
+      records.push({
+        id: 'playhistory', kind: 'playhistory', payload: h,
+        updated_at: historyUpdatedAt(h) || now, deleted_at: null,
+      });
+    }
   }
   return records;
 }
@@ -162,6 +177,7 @@ function applyRemoteToBooks(books, remoteRecords, localRecordsById, base) {
   let result = (books || []).map(b => ({ ...b, notes: [...(b.notes || [])], bookmarks: [...(b.bookmarks || [])] }));
   const byFp = () => new Map(result.map(b => [b.fingerprint, b]));
   let settingsPatch = null;
+  let playHistoryPatch = null;
   const orphans = [];
   const deletedBookFps = [];
 
@@ -180,6 +196,12 @@ function applyRemoteToBooks(books, remoteRecords, localRecordsById, base) {
 
     if (rec.kind === 'settings') {
       if (!rec.deleted_at) settingsPatch = { ...rec.payload, settingsUpdatedAt: rec.updated_at };
+      continue;
+    }
+    if (rec.kind === 'playhistory') {
+      if (!rec.deleted_at && rec.payload) {
+        playHistoryPatch = mergeHistory(local && local.payload, rec.payload);
+      }
       continue;
     }
     if (rec.kind === 'book') {
@@ -244,7 +266,7 @@ function applyRemoteToBooks(books, remoteRecords, localRecordsById, base) {
       }
     }
   }
-  return { books: result, settingsPatch, orphans, deletedBookFps };
+  return { books: result, settingsPatch, orphans, deletedBookFps, playHistoryPatch };
 }
 
 const TRASH_RETENTION_MS = 30 * 24 * 3600 * 1000;

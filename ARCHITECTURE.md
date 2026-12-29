@@ -229,3 +229,8 @@ layoutRef.current=layout 在第 104 行；Babel 转译后 var 提升为 undefine
 修复：layoutRef 声明移到 layout state 后、赋值前；全仓审计顶层 ref 赋值
 无同类问题。回归 test/v0510。热修复包从 v0.5.9 分支 hotfix-0.5.10 出，
 Drive 备份顺延 v0.6.0（main 已含同一修复）。
+历史记录（同版追加）：听书/播客最近播放（core/playHistory，上限50，
+同书/同期覆盖续播位置置顶），听书页「最近播放」区点按续播（听书跳章节
+段落、播客按秒续播）、删单条/清空（墓碑防同步复活）；记录时机：开始
+听书/播放播客+位置节流更新；同步：旧引擎 playhistory 记录合并、v1 随
+user_settings 载荷；备份含 playHistory。

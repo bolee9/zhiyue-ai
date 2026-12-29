@@ -6,6 +6,7 @@
  * 见 docs/client-sync-migration.md 步骤 1。
  */
 const { settingsPayload, bookmarkId } = require('./syncCore');
+const { mergeHistory, normalizeHistory } = require('./playHistory');
 
 const changeKey = c => c.table + ':' + c.id;
 
@@ -88,9 +89,19 @@ function buildChanges(books, settings, extras, now) {
     }
   }
   if (settings) {
+    const payload = settingsPayload(settings);
+    let updatedAt = settings.settingsUpdatedAt || now;
+    if (ex.playHistory) {
+      const h = normalizeHistory(ex.playHistory);
+      if (h.entries.length || Object.keys(h.deleted).length) {
+        payload.playHistory = h;
+        updatedAt = Math.max(updatedAt, ...h.entries.map(e => e.updatedAt || 0),
+          ...Object.values(h.deleted).map(t => t || 0));
+      }
+    }
     changes.push({
-      table: 'user_settings', id: 'settings', payload: settingsPayload(settings),
-      updated_at: settings.settingsUpdatedAt || now, deleted_at: null,
+      table: 'user_settings', id: 'settings', payload,
+      updated_at: updatedAt, deleted_at: null,
     });
   }
   for (const v of ex.vocab || []) {
@@ -247,7 +258,9 @@ function applyChangesToBooks(books, changes, localByKey, base, localExtras) {
 
     if (c.table === 'user_settings') {
       if (!c.deleted_at && c.payload) {
-        settingsPatch = { ...c.payload, settingsUpdatedAt: c.updated_at };
+        const { playHistory, ...rest } = c.payload;
+        settingsPatch = { ...rest, settingsUpdatedAt: c.updated_at };
+        if (playHistory) extrasPatch.playHistory = mergeHistory(ex.playHistory, playHistory);
       }
       continue;
     }

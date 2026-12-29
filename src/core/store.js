@@ -19,6 +19,7 @@ const VOCAB_KEY = 'zhiyue.vocab.v1';
 const PODCAST_SUBS_KEY = 'zhiyue.podcastSubs.v1';
 const PODCAST_PROGRESS_KEY = 'zhiyue.podcastProgress.v1';
 const GENERATED_PODCASTS_KEY = 'zhiyue.generatedPodcasts.v1';
+const PLAY_HISTORY_KEY = 'zhiyue.playHistory.v1';
 const BOOK_DIR = FileSystem.documentDirectory + 'books/';
 const COVER_DIR = FileSystem.documentDirectory + 'covers/';
 const IMAGE_DIR = FileSystem.documentDirectory + 'images/';
@@ -241,6 +242,8 @@ export const loadStats = () => getJson(STATS_KEY, { days: {} });
 export const loadVocab = () => getJson(VOCAB_KEY, []);
 export const saveVocab = list => setJson(VOCAB_KEY, list);
 export const saveStats = stats => setJson(STATS_KEY, stats);
+export const loadPlayHistory = () => getJson(PLAY_HISTORY_KEY, { entries: [], deleted: {} });
+export const savePlayHistory = h => setJson(PLAY_HISTORY_KEY, h);
 
 export async function recordReadingSeconds(seconds, mode) {
   const stats = addSeconds(await loadStats(), seconds, Date.now(), mode);
@@ -367,6 +370,7 @@ export async function exportBackup() {
     podcastSubs: await loadPodcastSubs(),
     podcastProgress: await loadPodcastProgress(),
     generatedPodcasts: await loadGeneratedPodcasts(),
+    playHistory: await loadPlayHistory(),
   });
 }
 
@@ -409,6 +413,7 @@ export async function importBackup(jsonText) {
   if (data.podcastSubs) await savePodcastSubs(data.podcastSubs);
   if (data.podcastProgress) await savePodcastProgress(data.podcastProgress);
   if (Array.isArray(data.generatedPodcasts)) await saveGeneratedPodcasts(data.generatedPodcasts);
+  if (data.playHistory) await savePlayHistory(data.playHistory);
   return data.books.length;
 }
 

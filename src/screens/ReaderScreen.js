@@ -30,8 +30,9 @@ import { summarize, formatDuration } from '../core/stats';
 import AiFab from '../components/AiFab';
 import { captureRef } from 'react-native-view-shot';
 import { isEdgeSwipeBack } from '../core/edgeSwipe';
-import { dragOffset, flipPlan, stripFlipStart, stripRest, fabPairBottom,
-  createFlipQueue, footerModel, crossChapterPage } from '../core/pageFlip';
+import { dragOffset, stripFlipRange, fabPairBottom,
+  createFlipQueue, footerModel, crossChapterPage,
+  createSnapshotCache, snapKey } from '../core/pageFlip';
 import { StatusBar } from 'expo-status-bar';
 import { readerTextStyles } from '../core/readerTextStyle';
 import { updateBook, addNote, deleteNote, updateNote, loadVocab, saveVocab } from '../core/store';
@@ -137,17 +138,23 @@ export default function ReaderScreen({
     // 只在打开设置面板时载入草稿，避免保存后被外部 settings 变化覆盖编辑中内容
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [panel]);
-  const pageAnim = useRef(new Animated.Value(0)).current;
+  // v0.6.3 单一 stripAnim：静止 -w，拖动 setValue(-w+off)，松手对同一值起
+  // native timing 到 -2w/0。旧版 pageAnim(拖动)/flipAnim(动画) 双值切换，
+  // 交接帧要重建 interpolate 并等 React 提交新 transform，滑到中间松手必顿一下。
+  const stripAnim = useRef(new Animated.Value(-SCREEN_W)).current;
   const barAnim = useRef(new Animated.Value(0)).current; // 工具栏滑入滑出
-  // v0.5.6 翻页过渡：旧页快照层滑出 + 新页视差滑入（flipAnim 0→1）
-  const flipAnim = useRef(new Animated.Value(0)).current;
   const [flip, setFlip] = useState(null); // {dir, snap, plan, key}
   const flipKeyRef = useRef(0);
   const dragOffsetRef = useRef(0); // 横滑跟手当前偏移（松手吸附继承）
   const flipRef = useRef(false); // 翻页动画中：延迟选区帧布局更新，保动画帧率
   // v0.5.9 动画锁+队列：同一时刻只跑一翻，连点入队串行执行，杜绝多 timing 并行
   const flipQueueRef = useRef(createFlipQueue(4));
-  const flipAnimRef = useRef(null); // flipAnim 单一动画所有者，可 stop
+  const flipAnimRef = useRef(null); // stripAnim 动画单一所有者，可 stop
+  const snapCacheRef = useRef(createSnapshotCache()); // 快照身份缓存（跨翻页同引用）
+  const pendingTurnRef = useRef(null); // 落定才执行的换页（动画中不 setPage）
+  const [neighborsReady, setNeighborsReady] = useState(true); // 落定后邻页 idle 挂载
+  const [interactiveReady, setInteractiveReady] = useState(true); // 落定后选区片段 idle 挂载
+  const landTimersRef = useRef([]);
   const footerAnim = useRef(new Animated.Value(1)).current; // 页脚翻页淡出/落定淡入
   // v0.4.8 选区重构：正文按字形簇逐片段渲染，每片段 onLayout 记录真实矩形，
   // 落点/手柄/高亮全部查真实帧（旧版行矩形+字宽估算推列，混排必然漂移）。
@@ -392,7 +399,8 @@ export default function ReaderScreen({
     }
   }, [paragraph, chapter, playing, readMode, syncOn]);
 
-  useEffect(() => { pageAnim.setValue(0); }, [chapter, readMode]); // 切章/切模式偏移清零
+  useEffect(() => { if (!flipRef.current) stripAnim.setValue(-(layoutRef.current.w || SCREEN_W)); }, [chapter, readMode, layout.w, stripAnim]); // 切章/切模式/旋转条带回静止位
+  useEffect(() => () => { landTimersRef.current.forEach(clearTimeout); }, []);
   const jump = (c, p) => {
     pageAnchorRef.current = { chapter: c, para: p, offset: 0 };
     onPositionChange && onPositionChange({ chapter: c, paragraph: p });
@@ -402,23 +410,26 @@ export default function ReaderScreen({
 
   const pageAnimRef = useRef(null);
   const resetPageAnim = (duration = 200) => {
-    // 单一动画所有者：先停旧动画再回正，回调无论完成/被打断都精确归零，
-    // 杜绝双 timing 竞争导致页面偏左卡在中间偏移（v0.5.5 彻底修复）
+    // 单一动画所有者：先停旧动画再回静止位 -w，回调精确归位，
+    // 杜绝双 timing 竞争导致页面卡在中间偏移（v0.5.5 彻底修复）
     if (pageAnimRef.current) pageAnimRef.current.stop();
-    const anim = Animated.timing(pageAnim,
-      { toValue: 0, duration, easing: Easing.out(Easing.cubic), useNativeDriver: true });
+    const rest = -(layoutRef.current.w || SCREEN_W);
+    const anim = Animated.timing(stripAnim,
+      { toValue: rest, duration, easing: Easing.out(Easing.cubic), useNativeDriver: true });
     pageAnimRef.current = anim;
     anim.start(() => {
-      pageAnim.setValue(0); dragOffsetRef.current = 0;
+      stripAnim.setValue(rest); dragOffsetRef.current = 0;
       if (pageAnimRef.current === anim) pageAnimRef.current = null;
     });
   };
   // 纯文本页快照（不注册选区帧）：v0.5.9 不再自带页脚——页脚全屏只渲染一层
   // （外层 displayFooter），旧版三页各一份+外层一份共四份叠加是重影根因。
-  const snapshotOf = (title, paragraphs, pg, items, dualItems, total) => ({
-    title, paragraphs, page: pg, items, dualItems, total,
-  });
-  const currentSnapshot = () => snapshotOf(ch.title, ch.paragraphs, pageRef.current,
+  const snapshotOf = (chapterIdx, title, paragraphs, pg, items, dualItems, total) =>
+    snapCacheRef.current.get(snapKey(chapterIdx, pg, !!dualItems), () => ({
+      key: snapKey(chapterIdx, pg, !!dualItems), chapterIdx,
+      title, paragraphs, page: pg, items, dualItems, total,
+    }));
+  const currentSnapshot = () => snapshotOf(chapter, ch.title, ch.paragraphs, pageRef.current,
     pages[pageRef.current]?.items || [],
     dualPage ? (pages[pageRef.current + 1]?.items || []) : null, pages.length);
   // 相邻页快照（横滑窥视层）：同章取相邻页，跨章用同一分页参数算首/末页
@@ -426,7 +437,7 @@ export default function ReaderScreen({
     const step = dualPage ? 2 : 1;
     const target = basePage + dir * step;
     if (target >= 0 && target < pages.length) {
-      return snapshotOf(ch.title, ch.paragraphs, target, pages[target]?.items || [],
+      return snapshotOf(chapter, ch.title, ch.paragraphs, target, pages[target]?.items || [],
         dualPage ? (pages[target + 1]?.items || []) : null, pages.length);
     }
     const ci = chapter + dir;
@@ -437,7 +448,7 @@ export default function ReaderScreen({
     if (!cache.has(k)) cache.set(k, paginateChapter(content.chapters[ci].paragraphs, opts));
     const other = cache.get(k);
     const pg = dir > 0 ? 0 : Math.max(0, other.length - (dualPage ? 2 : 1));
-    return snapshotOf(content.chapters[ci].title, content.chapters[ci].paragraphs,
+    return snapshotOf(ci, content.chapters[ci].title, content.chapters[ci].paragraphs,
       pg, other[pg]?.items || [],
       dualPage ? (other[pg + 1]?.items || []) : null, other.length);
   };
@@ -470,12 +481,16 @@ export default function ReaderScreen({
     if (next !== null && executeTurnRef.current) executeTurnRef.current(next);
   };
   const startFlip = dir => {
-    // 动画锁已保证串行：此处只起一条 timing，flipAnim 单一所有者
+    // v0.6.3 交接零重活：动画开始时不 setPage、不换槽位、不挂载任何页面。
+    // 条带三页（prev/当前交互页/next）原样保留，只对拖动中的同一 stripAnim
+    // 起 native timing；换页（setPage/跨章 jump）延后到落定回调 pendingTurn。
+    // 旧版松手帧 setPage+setFlip 同批：三页快照全换新对象、当前交互页卸载、
+    // 目标页+下下页数百字形簇同步挂载，JS 占满交接帧——滑到中间顿一下的根因。
     if (pageAnimRef.current) pageAnimRef.current.stop();
     if (flipAnimRef.current) flipAnimRef.current.stop();
+    landTimersRef.current.forEach(clearTimeout); landTimersRef.current = [];
     const w = layoutRef.current.w || SCREEN_W;
-    const plan = { ...flipPlan(dir, w, dragOffsetRef.current),
-      stripStart: stripFlipStart(dir, w, dragOffsetRef.current) };
+    const plan = stripFlipRange(dir, w, dragOffsetRef.current);
     dragOffsetRef.current = 0; // 已折算进计划，连翻不重复继承
     const key = ++flipKeyRef.current;
     flipRef.current = true;
@@ -483,9 +498,9 @@ export default function ReaderScreen({
     setShowBars(false); setPanel(null); barAnim.setValue(0);
     setFlip({ dir, plan, key });
     Animated.timing(footerAnim, { toValue: 0, duration: 90, useNativeDriver: true }).start();
-    flipAnim.setValue(0);
-    const anim = Animated.timing(flipAnim, {
-      toValue: 1, duration: plan.duration,
+    stripAnim.setValue(plan.start);
+    const anim = Animated.timing(stripAnim, {
+      toValue: plan.end, duration: plan.duration,
       easing: Easing.out(Easing.cubic), useNativeDriver: true,
     });
     flipAnimRef.current = anim;
@@ -493,12 +508,26 @@ export default function ReaderScreen({
       if (!finished || flipKeyRef.current !== key) return; // 被 stop 的旧动画不收尾
       flipAnimRef.current = null;
       flipRef.current = false;
-      setFlip(null); pageAnim.setValue(0); dragOffsetRef.current = 0;
+      // 落定帧：换页与条带归位 -w 同批提交，槽位按 snap.key 绝对定位，
+      // 目标页纯文本组件不卸载（left 2w→w 与 strip -2w→-w 净位移为零）。
+      const apply = pendingTurnRef.current; pendingTurnRef.current = null;
+      if (apply) apply();
+      setFlip(null);
+      stripAnim.setValue(-(layoutRef.current.w || SCREEN_W));
+      dragOffsetRef.current = 0;
       flushPendingJump(); // 停稳才更新页码进度与存储
-      setDisplayFooter(footerModel(footerSourceRef.current)); // 落定才切页脚
       Animated.timing(footerAnim, { toValue: 1, duration: 140, useNativeDriver: true }).start();
-      scheduleLayoutUpdate(); // 动画后当前页转交互片段，帧就绪再刷新选区索引
-      advanceFlipQueue(); // 串行执行队列中的下一翻
+      // 邻页与选区片段挂载推迟到运动停止后的 idle：落定帧只换页码状态，
+      // 数百字形簇挂载不再挤占任何动画帧；队列在邻页就绪后推进，
+      // 连翻时下一翻的目标页必然已预挂载。
+      setNeighborsReady(false); setInteractiveReady(false);
+      landTimersRef.current = [
+        setTimeout(() => { setNeighborsReady(true); advanceFlipQueue(); }, 70),
+        setTimeout(() => {
+          setInteractiveReady(true);
+          scheduleLayoutUpdate(); // 交互片段挂载后刷新选区帧索引
+        }, 130),
+      ];
     });
   };
   const executeTurn = (dir, opts = {}) => {
@@ -512,21 +541,27 @@ export default function ReaderScreen({
         })()
       : turnTarget(pageRef.current, dir, pages.length);
     if (target.kind === 'page') {
-      setPage(target.page);
       const a = anchorOfPage(pages, target.page);
-      pageAnchorRef.current = { chapter, para: a.para, offset: a.offset };
-      pendingJumpRef.current = { chapter, paragraph: firstParaOfPage(pages, target.page) };
+      pendingTurnRef.current = () => {
+        setPage(target.page);
+        pageAnchorRef.current = { chapter, para: a.para, offset: a.offset };
+        pendingJumpRef.current = { chapter, paragraph: firstParaOfPage(pages, target.page) };
+      };
       startFlip(dir);
     } else if (target.kind === 'nextChapter' && chapter < content.chapters.length - 1) {
-      // 跨章显式落点：setPage(0) 与 jump 同批提交，首帧条带即新章第 1 页
-      setPage(crossChapterPage(1, 1, dualPage));
-      nextChapter();
+      // 跨章落点同样延后到落定：setPage(0) 与 jump 同批，首帧即新章第 1 页
+      pendingTurnRef.current = () => {
+        setPage(crossChapterPage(1, 1, dualPage));
+        nextChapter();
+      };
       startFlip(dir);
     } else if (target.kind === 'prevChapter' && chapter > 0) {
       const adj = adjacentSnapshot(-1);
-      setPage(adj ? adj.page : crossChapterPage(-1, 1, dualPage));
       const prevParas = content.chapters[chapter - 1].paragraphs.length;
-      jump(chapter - 1, Math.max(0, prevParas - 1));
+      pendingTurnRef.current = () => {
+        setPage(adj ? adj.page : crossChapterPage(-1, 1, dualPage));
+        jump(chapter - 1, Math.max(0, prevParas - 1));
+      };
       startFlip(dir);
     } else {
       resetPageAnim(); // 书首/书尾边界：不翻页，但必须推进队列防卡死
@@ -599,13 +634,14 @@ export default function ReaderScreen({
       if (Math.abs(g.dx) > 12 || Math.abs(g.dy) > 12) {
         if (longPressTimerRef.current) { clearTimeout(longPressTimerRef.current); longPressTimerRef.current = null; }
       }
-      if (flipRef.current) return; // 翻页动画中不拖页：pageAnim 与 flipAnim 不并行打架
+      if (flipRef.current) return; // 翻页动画中不拖页：同一 stripAnim 不并行打架
       if (Math.abs(g.dx) > Math.abs(g.dy) && g.x0 > 28) {
         // 横滑 1:1 跟手（左边缘 28px 让给右滑返回，不拖页不窥视），
         // 底层露出相邻页窥视层，松手吸附翻页或回正；宽度用实测宽与条带同口径
-        const off = dragOffset(g.dx, layoutRef.current.w || SCREEN_W);
+        const w = layoutRef.current.w || SCREEN_W;
+        const off = dragOffset(g.dx, w);
         dragOffsetRef.current = off;
-        pageAnim.setValue(off); // 邻页已预挂载，拖动中零 setState 零重渲染
+        stripAnim.setValue(-w + off); // 拖动全程只写同一 Animated.Value，零 setState
       }
     },
     onPanResponderRelease: (_, g) => {
@@ -647,7 +683,7 @@ export default function ReaderScreen({
       if (selectingRef.current) { selectingRef.current = false; setSelecting(false); setSelMenu('selection'); }
       resetPageAnim(200);
     },
-  }), [pageAnim]);
+  }), [stripAnim]);
 
   // 滚动模式手势：短按点按（中央工具栏/左右滚屏/点划线菜单/点空白清选区）；
   // 长按进入真选区（真实帧命中，跨行跨段），拖动调整、松手出菜单，选区中禁滚动防偏移。
@@ -1106,8 +1142,9 @@ export default function ReaderScreen({
   const stripNext = flip ? stripFrozenRef.current.next : nextSnap;
   // 当前交互页元素 memo：clock/percent/selection 等父级变化不重建数百片段，
   // 仅页码/排版/主题/朗读段变化才重渲染（单页隔离）
-  const currentPageEl = useMemo(() => (
-            <View style={{ width: layout.w || SCREEN_W, flexShrink: 0, overflow: 'hidden', backgroundColor: theme.bg,
+  const currentPageEl = useMemo(() => (!interactiveReady && !flip ? null : (
+            <View key={curSnap.key} style={{ position: 'absolute', top: 0, bottom: 0,
+              left: layout.w || SCREEN_W, width: layout.w || SCREEN_W, overflow: 'hidden', backgroundColor: theme.bg,
               paddingLeft: Math.max(18, settings.marginH ?? READER_LAYOUT.marginH),
               paddingRight: dualPage ? layout.w / 2 + 12 : Math.max(18, settings.marginH ?? READER_LAYOUT.marginH),
               paddingTop: READER_LAYOUT.topPad, paddingBottom: READER_LAYOUT.bottomReserve }}>
@@ -1147,9 +1184,9 @@ export default function ReaderScreen({
               </View>
             )}
             </View>
-  ), [pageItems, page, chapter, pages, dualPage, layout.w, settings.marginH,
+  )), [pageItems, page, chapter, pages, dualPage, layout.w, settings.marginH,
     settings.paraSpacing, theme.bg, theme.text, theme.line, ch.title, ch.paragraphs,
-    listenPara, segStyles, indentPx, book.id]);
+    listenPara, segStyles, indentPx, book.id, interactiveReady, flip, curSnap.key]);
 
   return (
     <View style={[styles.root, { backgroundColor: theme.bg }]}
@@ -1176,32 +1213,47 @@ export default function ReaderScreen({
               拖动/翻页只动原生 transform，动画中零挂载；翻页中当前页先纯文本，
               动画结束再挂选区片段，避免数百片段挂载抢动画帧。 */}
           <Animated.View style={{ flex: 1, width: (layout.w || SCREEN_W) * 3,
-            flexDirection: 'row', backgroundColor: theme.bg,
+            backgroundColor: theme.bg,
             transform: [
               { perspective: 1200 },
-              { translateX: flip
-                ? flipAnim.interpolate({ inputRange: [0, 1],
-                    outputRange: [flip.plan.stripStart, stripRest(layout.w || SCREEN_W)] })
-                : pageAnim.interpolate({ inputRange: [-(layout.w || SCREEN_W), layout.w || SCREEN_W],
-                    outputRange: [-2 * (layout.w || SCREEN_W), 0], extrapolate: 'extend' }) },
+              { translateX: stripAnim },
               ...(flip && settings.pageFlipStyle === 'sim' ? [
-                { rotateY: flipAnim.interpolate({ inputRange: [0, 1],
-                  outputRange: ['0deg', (flip.dir > 0 ? -14 : 14) + 'deg'] }) },
+                { rotateY: stripAnim.interpolate({
+                    inputRange: [Math.min(flip.plan.start, flip.plan.end),
+                      Math.max(flip.plan.start, flip.plan.end)],
+                    outputRange: flip.dir > 0 ? ['0deg', '-14deg'] : ['14deg', '0deg'],
+                    extrapolate: 'clamp' }) },
               ] : []),
             ] }}>
-            <View style={{ width: layout.w || SCREEN_W, flexShrink: 0, overflow: 'hidden', backgroundColor: theme.bg }}>
-              {stripPrev ? renderPlainPage(stripPrev)
-                : <View style={{ flex: 1, backgroundColor: theme.bg }} />}
-            </View>
-            {flip ? (
-              <View style={{ width: layout.w || SCREEN_W, flexShrink: 0, overflow: 'hidden', backgroundColor: theme.bg }}>
-                {stripCur && renderPlainPage(stripCur)}
+            {/* 槽位按 snap.key 绝对定位：落定换页时目标页组件不卸载只移 left，
+                与 stripAnim 归位净位移为零，交接/落定帧均无页面挂载 */}
+            {stripPrev && (neighborsReady || flip) ? (
+              <View key={stripPrev.key} style={{ position: 'absolute', top: 0, bottom: 0, left: 0,
+                width: layout.w || SCREEN_W, overflow: 'hidden', backgroundColor: theme.bg }}>
+                {renderPlainPage(stripPrev)}
               </View>
-            ) : currentPageEl}
-            <View style={{ width: layout.w || SCREEN_W, flexShrink: 0, overflow: 'hidden', backgroundColor: theme.bg }}>
-              {stripNext ? renderPlainPage(stripNext)
-                : <View style={{ flex: 1, backgroundColor: theme.bg }} />}
-            </View>
+            ) : (
+              <View key="slot-prev-empty" style={{ position: 'absolute', top: 0, bottom: 0, left: 0,
+                width: layout.w || SCREEN_W, backgroundColor: theme.bg }} />
+            )}
+            {currentPageEl || (
+              <View key={stripCur.key} style={{ position: 'absolute', top: 0, bottom: 0,
+                left: layout.w || SCREEN_W, width: layout.w || SCREEN_W,
+                overflow: 'hidden', backgroundColor: theme.bg }}>
+                {renderPlainPage(stripCur)}
+              </View>
+            )}
+            {stripNext && (neighborsReady || flip) ? (
+              <View key={stripNext.key} style={{ position: 'absolute', top: 0, bottom: 0,
+                left: (layout.w || SCREEN_W) * 2, width: layout.w || SCREEN_W,
+                overflow: 'hidden', backgroundColor: theme.bg }}>
+                {renderPlainPage(stripNext)}
+              </View>
+            ) : (
+              <View key="slot-next-empty" style={{ position: 'absolute', top: 0, bottom: 0,
+                left: (layout.w || SCREEN_W) * 2, width: layout.w || SCREEN_W,
+                backgroundColor: theme.bg }} />
+            )}
           </Animated.View>
           {/* 页脚单层渲染：唯一数据源 displayFooter，翻页中淡出、落定切新页淡入 */}
           <Animated.View pointerEvents="none" style={[styles.pageFooter,

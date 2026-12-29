@@ -261,3 +261,14 @@ allowFontScaling=false 锁系统字号；无 adjustsFontSizeToFit/onTextLayout�
 本就只在选区时 setState。云编译包即 Release（Hermes+优化），帧率待真机。
 分段滑块：Animated useNativeDriver translateX 200ms ease-out，单段宽
 容器实测 (w-6)/2，去 LayoutAnimation。test/v062（13 项）。
+
+## v0.6.3 翻页中间卡顿根源修复（2026-12-29 真机录屏）
+根因：松手交接帧 setPage+setFlip 同批，三页快照全换新对象 memo 失效，
+当前交互页卸载、目标页+下下页数百字形簇同步挂载占满 JS 线程；
+且拖动 pageAnim/动画 flipAnim 双值切换须等 React 提交新 transform。
+定位报告 docs/pageflip-mid-stall.md。
+修复：单一 stripAnim（拖动 setValue(-w+off)，松手同值 native timing 到
+-2w/0）；换页延后到落定回调（动画开始不 setPage 不挂载）；槽位按
+snap.key 绝对定位+快照身份缓存，落定目标页不卸载净位移为零；邻页/
+选区片段落定后 idle 70/130ms 挂载，队列邻页就绪后推进。
+test/v063（17 项）。待真机录屏复验正反/连翻/跨章。

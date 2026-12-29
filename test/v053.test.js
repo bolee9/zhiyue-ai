@@ -103,7 +103,7 @@ ok(podSrc.includes('RefreshControl') && podSrc.includes('取消订阅'), '下拉
 ok(!podSrc.includes('slice(0, 30)'), '节目不再截断 30 期平铺');
 ok(!podSrc.includes("setMsg('✓ 已刷新"), '刷新提示不再常驻');
 const app = require('../app.json').expo;
-eq(app.version, '0.6.2', 'version');
+eq(app.version, '0.6.3', 'version');
 
 
 // 节目级封面：itunes:image 优先，无则频道封面

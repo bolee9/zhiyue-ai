@@ -35,7 +35,7 @@ ok(ai.includes('通用阅读问答') && ai.includes('GENERAL_ACTIONS'), '无书�
 ok(ai.includes('换一本书') && ai.includes('改为通用问答'), '选书后可换/退回通用');
 
 const app = JSON.parse(readSrc('app.json')).expo;
-ok(app.version === '0.6.2', 'version 0.5.7');
+ok(app.version === '0.6.3', 'version 0.5.7');
 
 const brain = readSrc('src/screens/BrainScreen.js');
 ok(!brain.includes('家人音色克隆') && !brain.includes('本版不做'), '删家人音色克隆评估文案');
@@ -166,7 +166,7 @@ ok(pagesB[restored].items.some(it => it.para === anchor.para &&
    anchor.offset >= it.start && anchor.offset < it.end), '改字号重分页按偏移锚定不跳章首');
 ok(reader.includes('pageCacheRef') && reader.includes('预加载上下章'), '上下章分页预加载');
 ok(reader.includes('nextChapterCard'), '滚动章末下一章卡片');
-ok(reader.includes('dragOffset(g.dx, layoutRef.current.w'), '横滑1:1跟手(v0.5.6)');
+ok(reader.includes('dragOffset(g.dx, w'), '横滑1:1跟手(v0.5.6)');
 // 书源自动搜集升级
 const srcCore = require('../src/core/sources');
 ok(srcCore.normalizeSourceUrl('https://EXAMPLE.com:443/opds/?token=x&b=2&a=1') ===

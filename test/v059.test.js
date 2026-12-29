@@ -65,7 +65,7 @@ ok(pf.crossChapterPage(-1, 1, false) === 0, '单页章不越界');
 // --- 源码级锁定：clipping / 页脚单层 / 快照冻结 / 动画锁 / 跨章显式落点 ---
 const reader = fs.readFileSync(__dirname + '/../src/screens/ReaderScreen.js', 'utf8');
 ok(reader.includes("flex: 1, overflow: 'hidden'"), '页容器 clipping');
-ok((reader.match(/flexShrink: 0, overflow: 'hidden'/g) || []).length >= 4, '条带页槽 clipping+不收缩');
+ok((reader.match(/overflow: 'hidden', backgroundColor: theme.bg/g) || []).length >= 4, '条带页槽 clipping（v0.6.3 绝对定位槽位）');
 ok(!reader.includes('footerLeft') && !reader.includes('footerRight'), '纯文本页不再自带页脚');
 ok((reader.match(/styles\.pageFooter,/g) || []).length === 1, '页脚只渲染一层');
 ok(reader.includes('displayFooter') && reader.includes('footerModel'), '页脚单一数据源');

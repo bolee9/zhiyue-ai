@@ -58,6 +58,47 @@ function stripFlipStart(dir, width, drag = 0) {
 }
 function stripRest(width) { return -(width || 0); }
 
+/**
+ * v0.6.3 交接无帧丢失：拖动与翻页动画共用同一 Animated.Value（stripAnim）。
+ * 静止 -w；拖动中 JS 只 setValue(-w+off)；松手直接对同一值起 native timing
+ * 到 -2w（下一页）/0（上一页），不切换 transform 数据源、不重建 interpolate，
+ * 手势与动画交接帧零 JS 重活。时长按剩余距离折算（已拖一半只剩一半路程）。
+ */
+function stripFlipRange(dir, width, drag = 0) {
+  const w = width || 0;
+  const sameSign = (dir > 0 && drag < 0) || (dir < 0 && drag > 0);
+  const d = sameSign ? dragOffset(drag, w) : 0;
+  const progress = w ? Math.min(MAX_DRAG_RATIO, Math.abs(d) / w) : 0;
+  return {
+    start: -w + d,
+    end: dir > 0 ? -2 * w : 0,
+    duration: Math.max(110, Math.min(FLIP_MS, Math.round(FLIP_MS * (1 - progress)))),
+  };
+}
+
+/**
+ * v0.6.3 快照身份缓存：同一章同一页的快照对象跨翻页保持同一引用
+ * （翻页前 nextSnap === 落定后 curSnap、旧 curSnap === 落定后 prevSnap），
+ * PlainPage memo 据此跳过重渲染；items/paragraphs 引用变化（重分页）自动失效。
+ */
+function createSnapshotCache(max = 24) {
+  const map = new Map();
+  return {
+    get(key, make) {
+      const snap = make();
+      const hit = map.get(key);
+      if (hit && hit.items === snap.items && hit.dualItems === snap.dualItems &&
+          hit.paragraphs === snap.paragraphs && hit.total === snap.total) return hit;
+      if (map.size >= max) map.clear();
+      map.set(key, snap);
+      return snap;
+    },
+  };
+}
+function snapKey(chapterIdx, page, dual) {
+  return chapterIdx + ':' + page + (dual ? ':d' : '');
+}
+
 /** AI/听双圆钮底距：无面板 92；面板展开时移到面板上沿上方 12，不压面板。 */
 const FAB_PAIR_SIZE = 50;
 const FAB_PAIR_GAP = 12;
@@ -117,4 +158,5 @@ function crossChapterPage(dir, targetChapterPages, dualPage) {
 
 module.exports = { FLIP_MS, PARALLAX, MAX_DRAG_RATIO, dragOffset, peekDir, flipPlan,
   stripFlipStart, stripRest, FAB_PAIR_SIZE, FAB_PAIR_GAP, fabPairBottom,
-  createFlipQueue, footerModel, crossChapterPage };
+  createFlipQueue, footerModel, crossChapterPage, stripFlipRange,
+  createSnapshotCache, snapKey };

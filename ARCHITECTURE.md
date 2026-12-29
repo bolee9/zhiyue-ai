@@ -221,3 +221,11 @@ Android 限制：CI 每版 debug 签名 SHA-1 都变（v057/v058/v059 实测各�
 提示。待固定 release 签名（keystore 入 GitHub Secrets+workflow 解码）后
 补建 Android 客户端。纯逻辑 core/driveBackup + test/v060（52 项）。
 待真机：首次授权点同意、备份/恢复/断开、自动备份到期。
+
+## v0.5.10 热修复 阅读页打开崩溃（2026-12-29 真机反馈）
+根因：v0.5.9 新增 layoutRef 声明在 ReaderScreen 第 150 行，但渲染期赋值
+layoutRef.current=layout 在第 104 行；Babel 转译后 var 提升为 undefined，
+赋值抛 Cannot set property 'current' of undefined，打开书必崩。
+修复：layoutRef 声明移到 layout state 后、赋值前；全仓审计顶层 ref 赋值
+无同类问题。回归 test/v0510。热修复包从 v0.5.9 分支 hotfix-0.5.10 出，
+Drive 备份顺延 v0.6.0（main 已含同一修复）。

@@ -38,3 +38,15 @@ ok(listen.includes('allowFontScaling={false}>{timeText}'), '已听/剩余完整�
 ok(listen.includes('styles.historyBtn') && listen.includes('podcastGenRow'), '顶栏固定历史|⋯，AI生成移入播客视图');
 ok(listen.indexOf('AI 生成') > listen.indexOf('podcastGenRow'), 'AI生成不在标题栏');
 console.log('v061 listen ok');
+// 追加2：活跃音源/播客常驻/数字读法
+const app = fs.readFileSync(__dirname + '/../App.js', 'utf8');
+ok(app.includes('activeSource') && app.includes('miniIsPodcast'), '迷你播放器按唯一活跃音源显示');
+ok(listen.includes('hiddenView') && listen.includes('双视图常驻不卸载'), '听书播客不卸载防闪烁');
+const pc = fs.readFileSync(__dirname + '/../src/screens/PodcastCenter.js', 'utf8');
+ok(pc.includes("cache: 'force-cache'") && pc.includes('fadeDuration={0}'), '播客封面缓存无淡入闪烁');
+const { normalizeSpeechText } = require('../src/core/speechText');
+ok(normalizeSpeechText('10000年') === '一万年', '10000年读一万年');
+ok(normalizeSpeechText('2026年') === '二零二六年', '年份逐位');
+ok(normalizeSpeechText('过了3000年') === '过了三千年', '数量语境按数量读');
+ok(normalizeSpeechText('100000人') === '十万人', '数量词中文读法');
+console.log('v061 active-source ok');

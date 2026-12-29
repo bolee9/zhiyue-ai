@@ -74,6 +74,8 @@ export default function App() {
   const [miniHidden, setMiniHidden] = useState(false);
   // 全局统一播放器：播客状态在 App 层，切 Tab/切页面不中断，与听书互斥
   const [podcastNow, setPodcastNow] = useState(null);
+  // 全局唯一活跃音源：迷你播放器只显示最近开始播放的源（听书时不显示旧播客）
+  const [activeSource, setActiveSource] = useState(null); // 'listen' | 'podcast'
   const [showPodcastPlayer, setShowPodcastPlayer] = useState(false);
   const [podcastProgress, setPodcastProgress] = useState({});
   const podcastSoundRef = useRef(null);
@@ -352,6 +354,7 @@ export default function App() {
         chapter: pos.chapter || 0, paragraph: pos.paragraph || 0,
         chapterTitle: listenSessionRef.current?.content?.chapters?.[pos.chapter || 0]?.title || '' });
       await pausePodcast();
+      setActiveSource('listen');
       if (showPlayer) setShowPlayer(true);
       if (playerRef.current && !playerRef.current.playing) {
         if (playerRef.current.pausedOnce && !jumpTo) await playerRef.current.resume();
@@ -404,6 +407,7 @@ export default function App() {
           if (playerRef.current && playing) await playerRef.current.pause();
           await initAudioMode(); // 恢复播放前重置会话，防录音后听筒残留
           await podcastSoundRef.current.playAsync();
+          setActiveSource('podcast');
         }
         return;
       }
@@ -425,6 +429,7 @@ export default function App() {
       setPodcastNow({ ep, subName: sub.name, episodes: list,
         index: Math.max(0, list.findIndex(e => e.id === ep.id)),
         posSec: resume, durSec: ep.durationSec || 0, playing: true, speed: 1 });
+      setActiveSource('podcast');
       sound.setOnPlaybackStatusUpdate(st => {
         if (!st.isLoaded) return;
         const posSec = (st.positionMillis || 0) / 1000;
@@ -520,6 +525,7 @@ export default function App() {
     if (playing) await p.pause();
     else {
       await pausePodcast(); // 互斥：听书开始前停播客并保存进度
+      setActiveSource('listen');
       if (p.pausedOnce) await p.resume();
       else await p.play();
     }
@@ -689,7 +695,10 @@ export default function App() {
     fullscreenOpen: showPlayer || showPodcastPlayer,
   });
   // 暂停超过 15 秒平滑收起（常驻开关开时不收；恢复播放/主动进播放器重新显示）
-  const miniPlaying = podcastNow ? podcastNow.playing : playing;
+  const miniIsPodcast = activeSource === 'podcast' ? !!podcastNow
+    : activeSource === 'listen' ? false
+    : !!(podcastNow && podcastNow.playing) || (!playing && !!podcastNow && !listenSession);
+  const miniPlaying = miniIsPodcast ? podcastNow.playing : playing;
   useEffect(() => {
     if (miniPlaying || settings.miniPlayerAlwaysShow) return undefined;
     if (!podcastNow && !listenSession) return undefined;
@@ -772,7 +781,7 @@ export default function App() {
       </View>
 
       {miniVisible && (
-        podcastNow ? (
+        miniIsPodcast ? (
           <MiniPlayer
             title={podcastNow.ep.title}
             subtitle={podcastNow.subName + ' · ' + (podcastNow.playing ? '播放中' : '暂停中') +

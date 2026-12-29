@@ -99,9 +99,14 @@ function normalizeSpeechText(text) {
   s = s.replace(/(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})/g,
     (m, y, mo, d) => digitsOnly(y) + '年' + intToChinese(mo) + '月' + intToChinese(d) + '日');
   // 年份区间与年份（逐位读）
-  s = s.replace(/(\d{4})\s*[-~～]\s*(\d{4})\s*年/g,
+  s = s.replace(/(?<!\d)(\d{4})\s*[-~～]\s*(\d{4})\s*年/g,
     (m, a, b) => digitsOnly(a) + '至' + digitsOnly(b) + '年');
-  s = s.replace(/(\d{4})\s*年/g, (m, y) => digitsOnly(y) + '年');
+  // 数量年：5位以上（10000年=一万年）或数量语境（过了3000年）按数量读；
+  // 4位年份（2026年）逐位读。旧正则无左边界，10000年误匹配后4位逐位。
+  s = s.replace(/(过了|持续|长达|经历|整整|超过|近|约)\s*(\d+)\s*年/g,
+    (m, pre, n) => pre + intToChinese(n) + '年');
+  s = s.replace(/(\d{5,})\s*年/g, (m, n) => intToChinese(n) + '年');
+  s = s.replace(/(?<!\d)(\d{4})\s*年/g, (m, y) => digitsOnly(y) + '年');
   // 时间 14:30 / 8:05:09（分钟须两位数，避免误伤比分 3:2）
   s = s.replace(/(^|[^\d])([01]?\d|2[0-3]):([0-5]\d)(?::([0-5]\d))?(?!\d)/g,
     (m, pre, h, mi, sec) => pre + intToChinese(h) + '点' +

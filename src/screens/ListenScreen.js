@@ -241,7 +241,8 @@ export default function ListenScreen({
         </View>
       )}
 
-      {view === 'listen' ? (
+      {/* 双视图常驻不卸载：切换只改显隐，播客封面/列表不重挂载防空白闪烁 */}
+      <View style={[styles.flex, view !== 'listen' && styles.hiddenView]}>
         <ScrollView style={styles.flex} showsVerticalScrollIndicator={false}
           contentContainerStyle={[styles.content, { paddingBottom: bottomPad }]}
           refreshControl={
@@ -266,8 +267,9 @@ export default function ListenScreen({
             </TouchableOpacity>
           )}
         </ScrollView>
-      ) : (
-        <View style={[styles.flex, hideChrome && styles.detailWrap]}>
+      </View>
+      <View style={[styles.flex, hideChrome && styles.detailWrap,
+        view !== 'podcast' && styles.hiddenView]}>
           {!hideChrome && !!onPodcastGen && (
             <View style={styles.podcastGenRow}>
               <TouchableOpacity activeOpacity={0.7} hitSlop={8}
@@ -280,8 +282,7 @@ export default function ListenScreen({
             remoteConfig={remoteConfig}
             onPlayEpisode={onPlayEpisode} onDetailChange={setPodcastDetail}
             bottomPadding={bottomPad} />
-        </View>
-      )}
+      </View>
       </>)}
     </View>
   );
@@ -290,6 +291,7 @@ export default function ListenScreen({
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: COLORS.paper },
   flex: { flex: 1 },
+  hiddenView: { display: 'none' },
   detailWrap: { paddingTop: 48 },
   chrome: { paddingHorizontal: LISTEN_UI.pagePadding },
   content: { paddingHorizontal: LISTEN_UI.pagePadding, paddingTop: 18 },

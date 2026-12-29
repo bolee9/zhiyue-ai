@@ -234,8 +234,9 @@ export default function PodcastCenter({
 
   const coverBox = (sub, size, radius) => (
     sub && sub.coverUrl ? (
-      <Image source={{ uri: sub.coverUrl }}
-        style={{ width: size, height: size, borderRadius: radius, resizeMode: 'cover' }} />
+      <Image source={{ uri: sub.coverUrl, cache: 'force-cache' }} fadeDuration={0}
+        style={{ width: size, height: size, borderRadius: radius, resizeMode: 'cover',
+          backgroundColor: COLORS.accentSoft }} />
     ) : (
       <View style={[styles.coverFallback, { width: size, height: size, borderRadius: radius }]}>
         <Text style={[styles.coverFallbackText, { fontSize: Math.round(size * 0.38) }]}>

@@ -204,3 +204,20 @@ AI/听同尺寸水平并排随面板上移（沉浸常驻时 AI 仍可拖）；�
 文案全书%/本章页）；快照按 flip.key 冻结；createFlipQueue 动画锁串行（上限4）；
 跨章 setPage 显式落点。纯逻辑 core/pageFlip + test/v059 状态序列。
 无真机无录屏，手感待用户真机验证。
+
+## v0.6.0 Google Drive 备份通道（2026-12-29，用户选定）
+范围：设置→数据与备份新增 Drive 区。授权 expo-auth-session 系统浏览器+PKCE，
+scope 仅 drive.appdata（应用专属隐藏文件夹），iOS 原生客户端
+188772348723-km78…（反写 scheme 回调入 app.json），Web 客户端
+188772348723-4al9…；refresh token 只存 SecureStore，备份不含密钥。
+备份 JSON（含书籍正文/进度/笔记/生词/播客订阅/设置，exportBackup 补
+vocab/podcastSubs/podcastProgress/generatedPodcasts，version 4）resumable
+上传 appDataFolder（防 multipart 5MB 上限），只留最近 5 份；恢复列备份
+选一份二次确认，恢复前当前数据自动备份到本机 backups/pre-restore-*。
+自动备份开关默认关（每日、仅 Wi-Fi 默认开，App 打开/切前台检查）。
+新依赖 expo-auth-session/web-browser/crypto/network（SDK52 版）。
+Android 限制：CI 每版 debug 签名 SHA-1 都变（v057/v058/v059 实测各不同），
+原生 OAuth 客户端绑 SHA-1 下一版即失效；暂走 Web 客户端流程，报错明确
+提示。待固定 release 签名（keystore 入 GitHub Secrets+workflow 解码）后
+补建 Android 客户端。纯逻辑 core/driveBackup + test/v060（52 项）。
+待真机：首次授权点同意、备份/恢复/断开、自动备份到期。

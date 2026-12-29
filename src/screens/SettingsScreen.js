@@ -19,6 +19,11 @@ import Constants from 'expo-constants';
 import { Ionicons } from '@expo/vector-icons';
 import { scheduleDailyReminder, cancelDailyReminder } from '../core/reminder';
 import { featureOn } from '../core/remoteConfig';
+import {
+  connectDrive, disconnectDrive, backupToDrive, listDriveBackups,
+  restoreFromDrive, isDriveConnected, loadDriveMeta,
+} from '../core/drive';
+import { formatBackupTime, formatBytes as formatDriveBytes } from '../core/driveBackup';
 
 function Card({ title, children }) {
   return (
@@ -255,6 +260,67 @@ export default function SettingsScreen({ settings, onChange, onBack, onDataResto
       { text: '取消', style: 'cancel' },
     ]);
   };
+
+  /* ---- Google Drive 备份 ---- */
+  const [driveConnected, setDriveConnected] = useState(null); // null=检查中
+  const [driveMeta, setDriveMeta] = useState({});
+  const [driveBusy, setDriveBusy] = useState(''); // connect/backup/restore/disconnect
+  const refreshDrive = async () => {
+    setDriveConnected(await isDriveConnected());
+    setDriveMeta(await loadDriveMeta());
+  };
+  useEffect(() => { if (section === 'data') refreshDrive(); }, [section]); // eslint-disable-line
+  const driveAction = async (kind, fn, doneMsg) => {
+    if (driveBusy) return;
+    setDriveBusy(kind);
+    try {
+      const r = await fn();
+      await refreshDrive();
+      if (doneMsg) Alert.alert(doneMsg.title, doneMsg.body(r));
+      return r;
+    } catch (e) {
+      Alert.alert('Drive 操作失败', (e && e.message) || String(e));
+      await refreshDrive();
+    } finally { setDriveBusy(''); }
+  };
+  const doConnectDrive = () => driveAction('connect', connectDrive,
+    { title: '已连接 Google Drive', body: () => '备份将存入应用专属隐藏文件夹，不会碰你 Drive 里的其他文件。' });
+  const doBackupDrive = () => driveAction('backup', backupToDrive,
+    { title: '备份完成', body: r => '已备份到 Google Drive（' + formatDriveBytes(r.bytes) +
+      '），只保留最近 5 份。' });
+  const doRestoreDrive = async () => {
+    if (driveBusy) return;
+    setDriveBusy('restore');
+    let files;
+    try { files = await listDriveBackups(); }
+    catch (e) { Alert.alert('读取备份列表失败', (e && e.message) || String(e)); setDriveBusy(''); return; }
+    setDriveBusy('');
+    if (!files.length) { Alert.alert('没有备份', 'Google Drive 里还没有知阅备份，先点「立即备份」。'); return; }
+    Alert.alert('选择要恢复的备份', '恢复前会先把当前数据自动备份到本机。', [
+      ...files.slice(0, 5).map(f => ({
+        text: formatBackupTime(f.createdTime) + '（' + formatDriveBytes(f.size) + '）',
+        onPress: () => Alert.alert('覆盖恢复？',
+          '将用 ' + formatBackupTime(f.createdTime) + ' 的备份覆盖当前书架、进度、笔记、生词与设置。恢复前当前数据会自动备份到本机。', [
+            { text: '覆盖恢复', style: 'destructive', onPress: async () => {
+                const r = await driveAction('restore', () => restoreFromDrive(f), null);
+                if (r) {
+                  Alert.alert('恢复成功', '已恢复 ' + r.count + ' 本书及相关数据。恢复前的数据已备份到本机 backups 文件夹。');
+                  onDataRestored && onDataRestored();
+                }
+              } },
+            { text: '取消', style: 'cancel' },
+          ]),
+      })),
+      { text: '取消', style: 'cancel' },
+    ]);
+  };
+  const doDisconnectDrive = () => Alert.alert('断开 Google Drive？',
+    '将撤销授权并清除本机保存的登录状态，Drive 里已有的备份不会被删除。', [
+      { text: '断开', style: 'destructive',
+        onPress: () => driveAction('disconnect', disconnectDrive,
+          { title: '已断开', body: () => 'Google Drive 已断开，已有备份仍保留在 Drive。' }) },
+      { text: '取消', style: 'cancel' },
+    ]);
 
   const doClearCache = async () => {
     await clearCache();
@@ -601,6 +667,44 @@ export default function SettingsScreen({ settings, onChange, onBack, onDataResto
       <Text style={styles.hint}>这里只留开关：阅读小测在阅读页 AI 助手里用，脑洞版从 AI 助手快捷区进入，书源自动搜集在书源管理里用。后台关掉的模块不在此显示。</Text>
       </>)}
       {section === 'data' && (<>
+      <Card title="Google Drive 备份">
+        <Row label={'状态：' + (driveConnected === null ? '检查中…'
+            : driveConnected
+              ? '已连接' + (driveMeta.lastBackupAt
+                  ? ' · 上次备份 ' + formatBackupTime(new Date(driveMeta.lastBackupAt).toISOString())
+                  : ' · 尚未备份')
+              : '未连接')}>
+          {driveConnected ? (
+            <TouchableOpacity onPress={doDisconnectDrive} disabled={!!driveBusy}>
+              <Text style={styles.actionBtn}>{driveBusy === 'disconnect' ? '处理中…' : '断开'}</Text>
+            </TouchableOpacity>
+          ) : (
+            <TouchableOpacity onPress={doConnectDrive} disabled={!!driveBusy || driveConnected === null}>
+              <Text style={styles.actionBtn}>{driveBusy === 'connect' ? '授权中…' : '连接'}</Text>
+            </TouchableOpacity>
+          )}
+        </Row>
+        <Row label="立即备份到 Drive">
+          <TouchableOpacity onPress={doBackupDrive} disabled={!!driveBusy || !driveConnected}>
+            <Text style={[styles.actionBtn, !driveConnected && { opacity: 0.35 }]}>
+              {driveBusy === 'backup' ? '备份中…' : '立即备份'}</Text>
+          </TouchableOpacity>
+        </Row>
+        <Row label="从 Drive 恢复">
+          <TouchableOpacity onPress={doRestoreDrive} disabled={!!driveBusy || !driveConnected}>
+            <Text style={[styles.actionBtn, !driveConnected && { opacity: 0.35 }]}>
+              {driveBusy === 'restore' ? '恢复中…' : '选择备份'}</Text>
+          </TouchableOpacity>
+        </Row>
+        <Row label="自动备份（每日）">
+          <Toggle value={!!settings.driveAutoBackup} onChange={v => set({ driveAutoBackup: v })} />
+        </Row>
+        <Row label="自动备份仅 Wi-Fi" last>
+          <Toggle value={settings.driveAutoWifiOnly !== false}
+            onChange={v => set({ driveAutoWifiOnly: v })} />
+        </Row>
+      </Card>
+      <Text style={styles.hint}>备份存入 Google Drive 的应用专属隐藏文件夹（你 Drive 里看不见，App 也碰不到其他文件），含书籍正文、进度、笔记、生词与设置，不含任何密钥；只保留最近 5 份。恢复前会先把当前数据自动备份到本机。{Platform.OS === 'android' ? 'Android 授权尚在适配（签名固定后补建原生客户端），若授权报错请先用 iOS 或本地备份导出。' : ''}{driveMeta.lastError ? ' 上次自动备份失败：' + driveMeta.lastError : ''}</Text>
       <Card title="数据与备份">
         <Row label="备份导出（含书籍正文）">
           <TouchableOpacity onPress={doExport} disabled={busy}>
@@ -639,6 +743,8 @@ export default function SettingsScreen({ settings, onChange, onBack, onDataResto
             仅当你主动使用云端朗读或 AI 助手时，当前文本会发送给你自己配置的服务商；
             找书搜索会把关键词发送给你自己添加的书源。
             API Key 只存本地，不硬编码在 App 中。
+            Google Drive 备份仅在你主动连接后启用，备份存入应用专属隐藏文件夹，
+            不含任何密钥，可随时断开并撤销授权。
           </Text>
         </View>
       </Card>

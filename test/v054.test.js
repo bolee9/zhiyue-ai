@@ -35,7 +35,7 @@ ok(ai.includes('通用阅读问答') && ai.includes('GENERAL_ACTIONS'), '无书�
 ok(ai.includes('换一本书') && ai.includes('改为通用问答'), '选书后可换/退回通用');
 
 const app = JSON.parse(readSrc('app.json')).expo;
-ok(app.version === '0.5.9', 'version 0.5.7');
+ok(app.version === '0.6.0', 'version 0.5.7');
 
 const brain = readSrc('src/screens/BrainScreen.js');
 ok(!brain.includes('家人音色克隆') && !brain.includes('本版不做'), '删家人音色克隆评估文案');

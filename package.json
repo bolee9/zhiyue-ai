@@ -4,15 +4,19 @@
     "@react-native-async-storage/async-storage": "1.24.0",
     "expo": "~52.0.0",
     "expo-asset": "~11.0.0",
+    "expo-auth-session": "~6.0.3",
     "expo-av": "~15.0.0",
     "expo-constants": "~17.0.0",
+    "expo-crypto": "~14.0.2",
     "expo-document-picker": "~13.0.0",
     "expo-file-system": "~18.0.0",
     "expo-font": "~13.0.0",
+    "expo-network": "~7.0.5",
     "expo-notifications": "^0.29.14",
     "expo-secure-store": "~14.0.0",
     "expo-speech": "~13.0.0",
     "expo-status-bar": "~2.0.0",
+    "expo-web-browser": "~14.0.2",
     "jszip": "^3.10.2",
     "mammoth": "^1.13.1",
     "pako": "~1.0.11",
@@ -31,7 +35,7 @@
     "android": "expo run:android",
     "ios": "expo run:ios",
     "start": "expo start",
-    "test": "node test/parsers.test.js && node test/discover.test.js && node test/v03.test.js && node test/v031.test.js && node test/v032.test.js && node test/v034.test.js && node test/v035.test.js && node test/sync.test.js && node test/v041.test.js && node test/v042.test.js && node test/v043.test.js && node test/v046.test.js && node test/v047.test.js && node test/v048.test.js && node test/v049.test.js && node test/v050.test.js && node test/v050tts.test.js && node test/v051.test.js && node test/v052.test.js && node test/v053.test.js && node test/v054.test.js && node test/v055.test.js && node test/v056.test.js && node test/v057.test.js && node test/v058.test.js && node test/v059.test.js && node test/sync-v1.test.js"
+    "test": "node test/parsers.test.js && node test/discover.test.js && node test/v03.test.js && node test/v031.test.js && node test/v032.test.js && node test/v034.test.js && node test/v035.test.js && node test/sync.test.js && node test/v041.test.js && node test/v042.test.js && node test/v043.test.js && node test/v046.test.js && node test/v047.test.js && node test/v048.test.js && node test/v049.test.js && node test/v050.test.js && node test/v050tts.test.js && node test/v051.test.js && node test/v052.test.js && node test/v053.test.js && node test/v054.test.js && node test/v055.test.js && node test/v056.test.js && node test/v057.test.js && node test/v058.test.js && node test/v059.test.js && node test/v060.test.js && node test/sync-v1.test.js"
   },
-  "version": "0.5.9"
+  "version": "0.6.0"
 }

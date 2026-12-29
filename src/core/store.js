@@ -290,6 +290,8 @@ export const DEFAULT_SETTINGS = {
   customSources: [], sourceStatus: {}, sourceOrder: [],
   dailyGoalMin: 30,
   shelfView: 'grid', shelfSort: 'recentRead',
+  driveAutoBackup: false, // Google Drive 自动备份（默认关，v0.6.0）
+  driveAutoWifiOnly: true, // 自动备份仅 Wi-Fi（默认开）
 };
 
 export async function loadSettings() {
@@ -354,13 +356,17 @@ export async function exportBackup() {
     }
   }
   return JSON.stringify({
-    app: 'zhiyue-ai', version: 3, exportedAt: new Date().toISOString(),
+    app: 'zhiyue-ai', version: 4, exportedAt: new Date().toISOString(),
     books, contents, covers, bookImages,
     settings: splitSettingsSecrets(await loadSettings()).plain, // 备份不含密钥
     wishlist: await loadWishlist(),
     searchHistory: await loadSearchHistory(),
     aiChats: await loadAiChats(),
     stats: await loadStats(),
+    vocab: await loadVocab(), // v0.6.0 补：生词本进备份
+    podcastSubs: await loadPodcastSubs(),
+    podcastProgress: await loadPodcastProgress(),
+    generatedPodcasts: await loadGeneratedPodcasts(),
   });
 }
 
@@ -399,6 +405,10 @@ export async function importBackup(jsonText) {
   if (data.searchHistory) await saveSearchHistory(data.searchHistory);
   if (data.aiChats) await saveAiChats(data.aiChats);
   if (data.stats) await saveStats(data.stats);
+  if (Array.isArray(data.vocab)) await saveVocab(data.vocab);
+  if (data.podcastSubs) await savePodcastSubs(data.podcastSubs);
+  if (data.podcastProgress) await savePodcastProgress(data.podcastProgress);
+  if (Array.isArray(data.generatedPodcasts)) await saveGeneratedPodcasts(data.generatedPodcasts);
   return data.books.length;
 }
 

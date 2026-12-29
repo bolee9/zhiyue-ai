@@ -27,6 +27,7 @@ import { setNowPlaying, clearNowPlaying, addRemoteCommandListener } from './src/
 import { saveProgress as savePodProgress, resumePosition, formatTime } from './src/core/podcast';
 import AccountScreen from './src/screens/AccountScreen';
 import { syncNow, scheduleSync } from './src/core/sync';
+import { maybeAutoBackup } from './src/core/drive';
 import MiniPlayer from './src/components/MiniPlayer';
 import {
   loadSettings, saveSettings, DEFAULT_SETTINGS, loadBookContent, recordReadingSeconds, listBooks,
@@ -167,11 +168,16 @@ export default function App() {
   };
   useEffect(() => {
     syncNow(syncOptionsRef.current).catch(() => {});
+    // Google Drive 自动备份（默认关）：打开 App / 切回前台时检查是否到期
+    const autoBackup = () => {
+      if (settingsLoadedRef.current) maybeAutoBackup(settingsRef.current).catch(() => {});
+    };
+    const autoTimer = setTimeout(autoBackup, 8000);
     const sub = AppState.addEventListener('change', s => {
       if (s === 'background' || s === 'inactive') scheduleSync(syncOptionsRef.current, 0);
-      if (s === 'active') scheduleSync(syncOptionsRef.current, 1000);
+      if (s === 'active') { scheduleSync(syncOptionsRef.current, 1000); autoBackup(); }
     });
-    return () => sub.remove();
+    return () => { clearTimeout(autoTimer); sub.remove(); };
   }, []);
   useEffect(() => {
     if (listenSession || readerSession) scheduleSync(syncOptionsRef.current, 15000);

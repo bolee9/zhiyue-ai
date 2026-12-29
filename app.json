@@ -6,7 +6,8 @@
         "FOREGROUND_SERVICE",
         "FOREGROUND_SERVICE_MEDIA_PLAYBACK",
         "POST_NOTIFICATIONS"
-      ]
+      ],
+      "versionCode": 64
     },
     "icon": "./assets/icon.png",
     "ios": {
@@ -41,7 +42,8 @@
           }
         ]
       },
-      "supportsTablet": true
+      "supportsTablet": true,
+      "buildNumber": "64"
     },
     "name": "知阅 AI",
     "orientation": "portrait",
@@ -52,7 +54,7 @@
     "scheme": "zhiyueai",
     "slug": "zhiyue-ai",
     "userInterfaceStyle": "automatic",
-    "version": "0.6.3",
+    "version": "0.6.4",
     "extra": {
       "googleIosClientId": "188772348723-km78sl8egt1d75brjd0leg13rihe7omt.apps.googleusercontent.com",
       "googleWebClientId": "188772348723-4al9j3hep6ufsd7ouqpuleqq2iq4qi78.apps.googleusercontent.com"

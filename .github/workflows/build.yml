@@ -18,6 +18,8 @@ jobs:
         run: npm install --no-audit --no-fund
       - name: Expo prebuild (android)
         run: npx expo prebuild --platform android --no-install
+      - name: Use fixed signing keystore (stable signature across builds)
+        run: cp signing/debug.keystore android/app/debug.keystore
       - name: Build APK
         working-directory: android
         run: ./gradlew assembleRelease --no-daemon

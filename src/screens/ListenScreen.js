@@ -89,25 +89,28 @@ export default function ListenScreen({
     }
     const isNow = nowBook && nowBook.id === mainBook.id;
     const status = isNow ? (playing ? '正在朗读' : '已暂停') : '继续收听';
-    const sub = (isNow && nowChapter ? nowChapter + ' · ' : '') +
-      nowProgressText(mainBook, speed);
+    const sub = isNow && nowChapter ? nowChapter : '';
+    const timeText = nowProgressText(mainBook, speed); // 完整文案不精简
     return (
       <TouchableOpacity style={styles.nowCard} activeOpacity={0.9}
         onPress={() => (isNow ? onOpenPlayer() : onListenBook(mainBook))}>
-        <BookCover book={mainBook} size="small" dims={LISTEN_UI.nowCover} showProgress={false} />
-        <View style={styles.nowMeta}>
-          <Text style={styles.nowStatus}>{status}</Text>
-          <Text style={styles.nowTitle} numberOfLines={1}>{mainBook.title}</Text>
-          <Text style={styles.nowSub} numberOfLines={1}>{sub}</Text>
-          {progressTrack(listenProgressRatio(mainBook))}
+        <View style={styles.nowRow}>
+          <BookCover book={mainBook} size="small" dims={LISTEN_UI.nowCover} showProgress={false} />
+          <View style={styles.nowMeta}>
+            <Text style={styles.nowStatus}>{status}</Text>
+            <Text style={styles.nowTitle} numberOfLines={1}>{mainBook.title}</Text>
+            {!!sub && <Text style={styles.nowSub} numberOfLines={1}>{sub}</Text>}
+          </View>
+          <TouchableOpacity style={styles.mainPlayBtn} activeOpacity={0.85}
+            onPress={e => {
+              e.stopPropagation();
+              if (isNow) onTogglePlay(); else onListenBook(mainBook);
+            }}>
+            <PlayerIcon name={isNow && playing ? 'pause' : 'play'} size={24} color="#fff" />
+          </TouchableOpacity>
         </View>
-        <TouchableOpacity style={styles.mainPlayBtn} activeOpacity={0.85}
-          onPress={e => {
-            e.stopPropagation();
-            if (isNow) onTogglePlay(); else onListenBook(mainBook);
-          }}>
-          <PlayerIcon name={isNow && playing ? 'pause' : 'play'} size={24} color="#fff" />
-        </TouchableOpacity>
+        <Text style={styles.nowTime} allowFontScaling={false}>{timeText}</Text>
+        {progressTrack(listenProgressRatio(mainBook))}
       </TouchableOpacity>
     );
   };
@@ -194,17 +197,10 @@ export default function ListenScreen({
         <View style={styles.chrome}>
           <View style={styles.titleRow}>
             <Text style={styles.title}>听书</Text>
-            {view === 'podcast' && !!onPodcastGen && (
-              <TouchableOpacity activeOpacity={0.7} hitSlop={8}
-                onPress={() => onPodcastGen(null, null)}
-                style={{ marginLeft: 'auto', marginRight: 14, backgroundColor: COLORS.accent,
-                  borderRadius: 16, paddingHorizontal: 14, paddingVertical: 7 }}>
-                <Text style={{ color: '#fff', fontSize: 13, fontWeight: '700' }}>AI 生成</Text>
-              </TouchableOpacity>
-            )}
+            <View style={{ flex: 1 }} />
             <TouchableOpacity activeOpacity={0.7} hitSlop={8}
               onPress={async () => { await refresh(); setShowHistory(true); }}
-              style={{ marginLeft: 'auto', paddingHorizontal: 10, paddingVertical: 6 }}>
+              style={styles.historyBtn}>
               <Text style={{ fontSize: 15, fontWeight: '600', color: COLORS.accent }}>历史</Text>
             </TouchableOpacity>
             <TouchableOpacity style={styles.moreBtn} activeOpacity={0.7}
@@ -272,6 +268,14 @@ export default function ListenScreen({
         </ScrollView>
       ) : (
         <View style={[styles.flex, hideChrome && styles.detailWrap]}>
+          {!hideChrome && !!onPodcastGen && (
+            <View style={styles.podcastGenRow}>
+              <TouchableOpacity activeOpacity={0.7} hitSlop={8}
+                onPress={() => onPodcastGen(null, null)} style={styles.podcastGenBtn}>
+                <Text style={{ color: '#fff', fontSize: 13, fontWeight: '700' }}>AI 生成</Text>
+              </TouchableOpacity>
+            </View>
+          )}
           <PodcastCenter podcastNow={podcastNow} podcastProgress={podcastProgress}
             remoteConfig={remoteConfig}
             onPlayEpisode={onPlayEpisode} onDetailChange={setPodcastDetail}
@@ -330,19 +334,25 @@ const styles = StyleSheet.create({
 
   // 继续收听主卡：浅绿底、深绿强调、实心播放钮
   nowCard: {
-    flexDirection: 'row', alignItems: 'center',
     backgroundColor: COLORS.accentSoft, borderRadius: LISTEN_UI.cardRadius,
-    borderWidth: 0.5, borderColor: COLORS.line, padding: 20,
+    borderWidth: 0.5, borderColor: COLORS.line, padding: 16,
   },
-  nowMeta: { flex: 1, marginLeft: 16, marginRight: 12 },
+  nowRow: { flexDirection: 'row', alignItems: 'center' },
+  nowMeta: { flex: 1, minWidth: 0, marginLeft: 14, marginRight: 10 },
+  historyBtn: { width: 52, height: 44, alignItems: 'center', justifyContent: 'center' },
+  podcastGenRow: { flexDirection: 'row', justifyContent: 'flex-end',
+    paddingHorizontal: LISTEN_UI.pagePadding, paddingTop: 12 },
+  podcastGenBtn: { backgroundColor: COLORS.accent, borderRadius: 16,
+    paddingHorizontal: 14, paddingVertical: 7 },
   nowStatus: { fontSize: 12, lineHeight: 17, fontWeight: '700', color: COLORS.accent },
   nowTitle: {
     fontSize: LISTEN_UI.nowTitleSize, lineHeight: 24, fontWeight: '800',
     color: COLORS.ink, marginTop: 4,
   },
   nowSub: { fontSize: 13, lineHeight: 19, color: COLORS.sub, marginTop: 3 },
-  nowTime: { fontSize: 12, lineHeight: 17, color: COLORS.sub, marginTop: 6 },
+  nowTime: { fontSize: 13, lineHeight: 19, color: COLORS.sub, marginTop: 12 },
   mainPlayBtn: {
+    flexShrink: 0,
     width: LISTEN_UI.nowPlayBtn, height: LISTEN_UI.nowPlayBtn,
     borderRadius: LISTEN_UI.nowPlayBtn / 2, backgroundColor: COLORS.accent,
     alignItems: 'center', justifyContent: 'center',

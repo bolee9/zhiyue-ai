@@ -31,3 +31,10 @@ const plainSeg = src.slice(src.indexOf('const PlainSegText'), src.indexOf('const
 ok(!plainSeg.includes('onLayout'), '预渲染簇无 onLayout 异步测量');
 
 console.log('v061 ok', n);
+// 追加：继续收听卡片与顶栏
+const listen = fs.readFileSync(__dirname + '/../src/screens/ListenScreen.js', 'utf8');
+ok(listen.includes('styles.nowRow') && listen.includes('flexShrink: 0'), '右侧圆形播放按钮固定不被挤出');
+ok(listen.includes('allowFontScaling={false}>{timeText}'), '已听/剩余完整文案整行显示不截断');
+ok(listen.includes('styles.historyBtn') && listen.includes('podcastGenRow'), '顶栏固定历史|⋯，AI生成移入播客视图');
+ok(listen.indexOf('AI 生成') > listen.indexOf('podcastGenRow'), 'AI生成不在标题栏');
+console.log('v061 listen ok');

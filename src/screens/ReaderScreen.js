@@ -101,6 +101,7 @@ export default function ReaderScreen({
   const ch = content.chapters[chapter];
   const readMode = settings.readMode || 'page';
   const [layout, setLayout] = useState({ w: SCREEN_W, h: SCREEN_H });
+  const layoutRef = useRef({ w: SCREEN_W, h: SCREEN_H }); // 实测宽，手势与条带统一口径（声明必须在赋值前，v0.5.10 热修复）
   layoutRef.current = layout;
   const [page, setPageState] = useState(0);
   const pageRef = useRef(0); // 与 page 同步的 ref：连续手势不等渲染也能拿到最新页码
@@ -147,7 +148,6 @@ export default function ReaderScreen({
   const flipQueueRef = useRef(createFlipQueue(4));
   const flipAnimRef = useRef(null); // flipAnim 单一动画所有者，可 stop
   const footerAnim = useRef(new Animated.Value(1)).current; // 页脚翻页淡出/落定淡入
-  const layoutRef = useRef({ w: SCREEN_W, h: SCREEN_H }); // 实测宽，手势与条带统一口径
   // v0.4.8 选区重构：正文按字形簇逐片段渲染，每片段 onLayout 记录真实矩形，
   // 落点/手柄/高亮全部查真实帧（旧版行矩形+字宽估算推列，混排必然漂移）。
   const segFramesRef = useRef(new Map()); // key -> {para,start,end,rect(相对行容器)}

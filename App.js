@@ -23,6 +23,7 @@ import PodcastGenScreen from './src/screens/PodcastGenScreen';
 import RoundtableScreen from './src/screens/RoundtableScreen';
 import { Audio } from 'expo-av';
 import { initAudioMode } from './src/core/tts';
+import { setNowPlaying, clearNowPlaying, addRemoteCommandListener } from './src/core/nowPlaying';
 import { saveProgress as savePodProgress, resumePosition, formatTime } from './src/core/podcast';
 import AccountScreen from './src/screens/AccountScreen';
 import { syncNow, scheduleSync } from './src/core/sync';
@@ -426,6 +427,57 @@ export default function App() {
       await podcastSoundRef.current.setRateAsync(sp, true).catch(() => {});
     }
   }, []);
+
+  const podcastNowRef = useRef(null); podcastNowRef.current = podcastNow;
+  const podcastStepRef = useRef(podcastStep); podcastStepRef.current = podcastStep;
+  const podcastSeekByRef = useRef(podcastSeekBy); podcastSeekByRef.current = podcastSeekBy;
+  // 锁屏/控制中心正在播放：听书与播客统一上报标题/章节/进度/播放态，
+  // 远程命令（播放暂停/上下段/快进退/seek）回接现有播放器
+  useEffect(() => {
+    if (podcastNow) {
+      setNowPlaying({
+        title: podcastNow.ep.title, artist: podcastNow.subName, album: '播客',
+        duration: podcastNow.durSec || 0, position: podcastNow.posSec || 0,
+        playing: podcastNow.playing, rate: podcastNow.speed || 1,
+        artworkUri: podcastNow.ep.cover || podcastNow.ep.image || null,
+      });
+    } else if (listenSession) {
+      const ch = listenSession.content.chapters[listenPosition.chapter];
+      const paras = ch ? ch.paragraphs.length : 0;
+      setNowPlaying({
+        title: listenSession.book.title,
+        artist: ch ? ch.title : '',
+        album: '听书 · 第' + (listenPosition.chapter + 1) + '章',
+        duration: paras, position: listenPosition.paragraph,
+        playing, rate: settings.ttsSpeed || 1,
+        artworkUri: listenSession.book.coverUri || listenSession.book.cover || null,
+      });
+    } else clearNowPlaying();
+  }, [podcastNow, listenSession, listenPosition, playing, settings.ttsSpeed]);
+  useEffect(() => addRemoteCommandListener(async ({ action, position }) => {
+    const p = playerRef.current;
+    if (podcastNowRef.current) {
+      if (action === 'play' || action === 'toggle' && !podcastNowRef.current.playing) {
+        await initAudioMode();
+        await podcastSoundRef.current?.playAsync().catch(() => {});
+        setPodcastNow(prev => prev ? { ...prev, playing: true } : prev);
+      } else if (action === 'pause' || action === 'toggle') await pausePodcast();
+      else if (action === 'next') podcastStepRef.current(1);
+      else if (action === 'previous') podcastStepRef.current(-1);
+      else if (action === 'skipForward') podcastSeekByRef.current(15);
+      else if (action === 'skipBackward') podcastSeekByRef.current(-15);
+      else if (action === 'seek' && podcastSoundRef.current) {
+        await podcastSoundRef.current.setPositionAsync((position || 0) * 1000).catch(() => {});
+      }
+      return;
+    }
+    if (!p) return;
+    if (action === 'play') { if (p.pausedOnce) await p.resume(); else await p.play(); }
+    else if (action === 'pause') await p.pause();
+    else if (action === 'toggle') { if (p.playing) await p.pause(); else if (p.pausedOnce) await p.resume(); else await p.play(); }
+    else if (action === 'next' || action === 'skipForward') await p.next();
+    else if (action === 'previous' || action === 'skipBackward') await p.prev();
+  }), [pausePodcast]);
 
   const togglePlay = useCallback(async () => {
     const p = playerRef.current;

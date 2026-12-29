@@ -74,3 +74,12 @@ expo-av 文档明示录音后须设回 false 才恢复扬声器。旧代码 `Pla
 playsInSilentModeIOS、staysActiveInBackground、playThroughEarpieceAndroid=false、
 Android ducking）；录音停止立即恢复、catch 也恢复；播客恢复/氛围音播放前 init。
 不强制路由：蓝牙/耳机连接时系统仍走外设。真机验证待用户（录音陪读后听书音量）。
+
+## 附2：锁屏正在播放不显示根因（v0.5.9 追加）
+expo-av 只负责播放，不写 iOS MPNowPlayingInfoCenter、不注册 MPRemoteCommandCenter，
+Android 也不建 MediaSession/媒体通知；旧代码从未设置标题/封面/进度/远程命令，
+故锁屏与控制中心无正在播放（后台音频模式与 UIBackgroundModes 本身已配）。
+修复：本地 Expo 原生模块 modules/now-playing（iOS NowPlaying+远程命令、
+Android 前台服务+MediaSession+媒体通知），JS 桥 core/nowPlaying 旧包静默降级；
+App 统一上报听书（书名/章节/段落进度）与播客（节目/时长/进度），远程命令回接。
+真机验证待用户：锁屏标题封面、播放暂停、上下段、拖动进度。

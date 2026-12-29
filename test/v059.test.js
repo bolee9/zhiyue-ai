@@ -91,3 +91,13 @@ ok(!player.includes('allowsRecordingIOS: true'), '录音模式集中管理不散
 const app = fs.readFileSync(__dirname + '/../App.js', 'utf8');
 ok(app.includes('恢复播放前重置会话'), '播客恢复播放重置会话');
 console.log('v059 audio ok');
+
+// --- 锁屏正在播放 ---
+ok(fs.existsSync(__dirname + '/../modules/now-playing/ios/NowPlayingModule.swift'), 'iOS NowPlaying模块');
+ok(fs.existsSync(__dirname + '/../modules/now-playing/android/src/main/java/expo/modules/nowplaying/NowPlayingModule.kt'), 'Android MediaSession模块');
+const swift = fs.readFileSync(__dirname + '/../modules/now-playing/ios/NowPlayingModule.swift', 'utf8');
+ok(swift.includes('MPNowPlayingInfoCenter') && swift.includes('MPRemoteCommandCenter'), 'iOS信息中心+远程命令');
+const kt = fs.readFileSync(__dirname + '/../modules/now-playing/android/src/main/java/expo/modules/nowplaying/NowPlayingModule.kt', 'utf8');
+ok(kt.includes('MediaSession') && kt.includes('startForeground'), 'Android媒体会话+前台通知');
+ok(app.includes('setNowPlaying') && app.includes('addRemoteCommandListener'), 'App上报+远程命令接线');
+console.log('v059 nowplaying ok');

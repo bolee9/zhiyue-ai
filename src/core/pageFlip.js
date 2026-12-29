@@ -65,5 +65,56 @@ function fabPairBottom(panelH) {
   return panelH ? panelH + 72 + 12 : 92;
 }
 
+/**
+ * v0.5.9 翻页动画锁+队列（串行化）：
+ * 旧版快速连翻每次点按都新建一条 Animated.timing 写同一 flipAnim，多动画并行竞争。
+ * 本队列保证同一时刻只有一翻在执行：空闲请求立即开始；动画中请求入队（上限 max，
+ * 超出丢弃防连点爆页）；finish() 推进下一翻并返回其方向，无下一翻返回 null 并回空闲。
+ * 边界翻页（书首/书尾无目标）也必须调用 finish() 推进，否则队列卡死。
+ */
+function createFlipQueue(max = 4) {
+  let active = null; // 正在执行的方向 1|-1
+  const queue = [];
+  return {
+    request(dir) {
+      if (dir !== 1 && dir !== -1) return 'dropped';
+      if (active === null) { active = dir; return 'start'; }
+      if (queue.length >= max) return 'dropped';
+      queue.push(dir);
+      return 'queued';
+    },
+    finish() {
+      active = queue.length ? queue.shift() : null;
+      return active;
+    },
+    reset() { active = null; queue.length = 0; },
+    snapshot() { return { active, queued: [...queue] }; },
+  };
+}
+
+/**
+ * v0.5.9 页脚显示模型（单层渲染的唯一数据源）：
+ * 左=全书进度（按段落），右=本章页码（跨章从 1 开始是本章口径，文案明说"本章"），
+ * 两者标签区分，不再混淆。页码钳制在 [1,total]，total 至少 1。
+ */
+function footerModel({ clock, chapterPage, chapterPages, bookPercent }) {
+  const total = Math.max(1, chapterPages || 1);
+  const page = Math.min(total, Math.max(1, (chapterPage || 0) + 1));
+  const pct = Math.min(100, Math.max(0, Math.round(bookPercent || 0)));
+  return {
+    left: '全书 ' + pct + '%',
+    right: (clock ? clock + ' · ' : '') + '本章 ' + page + '/' + total + ' 页',
+    page, total, percent: pct,
+  };
+}
+
+/** 跨章目标页：下一章第 0 页；上一章末页（双页模式对齐到偶数起始页）。 */
+function crossChapterPage(dir, targetChapterPages, dualPage) {
+  if (dir > 0) return 0;
+  const last = Math.max(0, (targetChapterPages || 1) - 1);
+  return dualPage ? Math.max(0, last - (last % 2)) : last;
+}
+
 module.exports = { FLIP_MS, PARALLAX, MAX_DRAG_RATIO, dragOffset, peekDir, flipPlan,
-  stripFlipStart, stripRest, FAB_PAIR_SIZE, FAB_PAIR_GAP, fabPairBottom };
+  stripFlipStart, stripRest, FAB_PAIR_SIZE, FAB_PAIR_GAP, fabPairBottom,
+  createFlipQueue, footerModel, crossChapterPage };

@@ -626,7 +626,7 @@ export default function App() {
             }}
             onListen={() => startListen(readerSession.book)}
             onListenAt={(c, para) => startListen(readerSession.book,
-              { jumpTo: { chapter: c, paragraph: para }, showPlayer: false })}
+              { jumpTo: { chapter: c, paragraph: para }, showPlayer: true })}
             onTogglePlay={async () => {
               if (listenSessionRef.current &&
                   listenSessionRef.current.book.id === readerSession.book.id) {

@@ -44,4 +44,26 @@ function flipPlan(dir, width, drag = 0) {
   };
 }
 
-module.exports = { FLIP_MS, PARALLAX, MAX_DRAG_RATIO, dragOffset, peekDir, flipPlan };
+/**
+ * v0.5.8 三页条带（prev/current/next 预挂载，邻页纯文本）：
+ * 条带宽 3w，静止时 translateX=-w（当前页居中）。
+ * 翻页后旧页成为邻页：dir=1 旧页在左，起始 0+drag；dir=-1 旧页在右，
+ * 起始 -2w+drag；终点恒 -w。目标页在动画前已挂载，动画中零挂载零掉帧。
+ */
+function stripFlipStart(dir, width, drag = 0) {
+  const w = width || 0;
+  const sameSign = (dir > 0 && drag < 0) || (dir < 0 && drag > 0);
+  const d = sameSign ? dragOffset(drag, w) : 0;
+  return (dir > 0 ? 0 : -2 * w) + d;
+}
+function stripRest(width) { return -(width || 0); }
+
+/** AI/听双圆钮底距：无面板 92；面板展开时移到面板上沿上方 12，不压面板。 */
+const FAB_PAIR_SIZE = 50;
+const FAB_PAIR_GAP = 12;
+function fabPairBottom(panelH) {
+  return panelH ? panelH + 72 + 12 : 92;
+}
+
+module.exports = { FLIP_MS, PARALLAX, MAX_DRAG_RATIO, dragOffset, peekDir, flipPlan,
+  stripFlipStart, stripRest, FAB_PAIR_SIZE, FAB_PAIR_GAP, fabPairBottom };

@@ -152,7 +152,7 @@ class NowPlayingModule : Module() {
     OnDestroy { NowPlayingBridge.onCommand = null }
 
     Function("setNowPlaying") { options: Map<String, Any?> ->
-      val ctx = appContext.reactContext ?: return@Function
+      val ctx = appContext.reactContext ?: return@Function null
       val intent = Intent(ctx, NowPlayingService::class.java).apply {
         putExtra("title", options["title"] as? String ?: "知阅 AI")
         putExtra("artist", options["artist"] as? String ?: "")
@@ -168,7 +168,7 @@ class NowPlayingModule : Module() {
     }
 
     Function("clearNowPlaying") {
-      val ctx = appContext.reactContext ?: return@Function
+      val ctx = appContext.reactContext ?: return@Function null
       val intent = Intent(ctx, NowPlayingService::class.java).setAction("CLEAR")
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) ctx.startForegroundService(intent)
       else ctx.startService(intent)

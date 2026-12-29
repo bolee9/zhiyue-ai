@@ -1516,7 +1516,7 @@ export default function ReaderScreen({
           <View style={styles.chips}>
             {Object.values(THEMES).map(t => (
               <TouchableOpacity key={t.key}
-                onPress={() => onSettingsChange({ ...settings, theme: t.key })}
+                onPress={() => onSettingsChange({ ...settings, theme: t.key, bgCustom: '', textCustom: '' })}
                 style={[styles.swatch, { backgroundColor: t.bg, borderColor: theme.line },
                   settings.theme === t.key && { borderColor: theme.accent, borderWidth: 2 }]}>
                 <Text style={{ color: t.text, fontSize: 13 }}>{t.name}</Text>

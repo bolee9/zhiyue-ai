@@ -75,13 +75,27 @@ function contrastRatio(hexA, hexB) {
 /**
  * 把自定义色叠加到主题上：bgCustom 覆盖 bg/bar，textCustom 覆盖 text。
  * 非法/为空的自定义值忽略（跟随主题），不抛错。
+ * v0.5.6 对比度兜底：自定义浅色背景叠在夜间主题上时，夜间浅色字会落在
+ * 浅底上看不见（录屏实测）。按背景明暗派生整套可读配色：
+ * 文字对比度 <4.5 自动换深/浅字，sub/line/accent/onAccent 同步派生，
+ * 保证任意主题×自定义组合正文/面板/选中态都可读。
  */
 function applyCustomColors(baseTheme, settings) {
   const theme = { ...(baseTheme || {}) };
   const bg = settings ? normalizeHex(settings.bgCustom) : '';
   const text = settings ? normalizeHex(settings.textCustom) : '';
-  if (bg) { theme.bg = bg; theme.bar = bg; }
-  if (text) theme.text = text;
+  if (bg) {
+    theme.bg = bg; theme.bar = bg;
+    const dark = luminance(bg) < 0.18;
+    if (contrastRatio(bg, theme.text) < 4.5) theme.text = dark ? '#E8EDED' : '#2B2620';
+    if (contrastRatio(bg, theme.sub) < 3) theme.sub = dark ? '#9AA5A8' : '#7A7264';
+    theme.line = dark ? '#3A4347' : '#DDD5C2';
+    if (contrastRatio(bg, theme.accent) < 3) {
+      theme.accent = dark ? '#8FD0B4' : '#1A3C34';
+      theme.onAccent = dark ? '#10201A' : '#FFFFFF';
+    }
+  }
+  if (text && contrastRatio(theme.bg, text) >= 3) theme.text = text;
   return theme;
 }
 

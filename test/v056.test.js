@@ -41,4 +41,25 @@ ok(restored.side === 'left' && Math.abs(restored.y - 400) < 1, '位置记忆还�
 ok(fab.fabFromSaved(null, W, 800).side === 'right', '无记忆默认右下');
 ok(fab.isTap(3, 4) && !fab.isTap(30, 0), '点按与拖动区分');
 
+// 夜间主题对比度：任意主题×自定义组合可读
+const colors = require('../src/core/colors');
+const NIGHT = { bg: '#14181A', text: '#D7DEE0', sub: '#9AA5A8', bar: '#232A2E',
+  accent: '#8FD0B4', onAccent: '#10201A', line: '#3A4347' };
+const PAPER = { bg: '#F7F3EA', text: '#2B2620', sub: '#8A8378', bar: '#FFFDF7',
+  accent: '#1A3C34', onAccent: '#FFFFFF', line: '#E9E2D2' };
+ok(colors.contrastRatio(NIGHT.bg, NIGHT.text) >= 4.5, '夜间正文对比度');
+ok(colors.contrastRatio(NIGHT.bar, NIGHT.text) >= 4.5, '夜间面板文字对比度');
+ok(colors.contrastRatio(NIGHT.accent, NIGHT.onAccent) >= 4.5, '夜间选中态对比度');
+// 录屏根因组合：夜间 + 自定义浅绿背景 → 自动派生深色字
+const bad = colors.applyCustomColors(NIGHT, { bgCustom: '#E8EFE3' });
+ok(colors.contrastRatio(bad.bg, bad.text) >= 4.5, '夜间+浅绿自定义派生可读字');
+ok(colors.contrastRatio(bad.bar, bad.sub) >= 3, '派生次级文字可读');
+ok(colors.contrastRatio(bad.bg, bad.accent) >= 3, '派生强调色可读');
+// 米白 + 自定义纯黑背景 → 派生浅色字
+const dark = colors.applyCustomColors(PAPER, { bgCustom: '#14181A' });
+ok(colors.contrastRatio(dark.bg, dark.text) >= 4.5, '米白+纯黑自定义派生浅字');
+// 低对比文字自定义被忽略，不产生看不见的正文
+const low = colors.applyCustomColors(NIGHT, { textCustom: '#1A3C34' });
+ok(colors.contrastRatio(low.bg, low.text) >= 4.5, '低对比文字自定义忽略');
+
 console.log('v056 ok', n);

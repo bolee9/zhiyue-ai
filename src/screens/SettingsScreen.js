@@ -331,7 +331,7 @@ export default function SettingsScreen({ settings, onChange, onBack, onDataResto
         <Row label="主题" last>
           <View style={styles.chips}>
             {Object.values(THEMES).map(t => (
-              <TouchableOpacity key={t.key} onPress={() => set({ theme: t.key })}
+              <TouchableOpacity key={t.key} onPress={() => set({ theme: t.key, bgCustom: '', textCustom: '' })}
                 style={[styles.swatch, { backgroundColor: t.bg },
                   settings.theme === t.key && styles.swatchOn]}>
                 <Text style={{ color: t.text, fontSize: 13, lineHeight: 18 }}>{t.name}</Text>

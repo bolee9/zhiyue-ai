@@ -250,3 +250,14 @@ lineHeight/includeFontPadding 冻结），邻页预渲染/翻页中/落定选区
 allowFontScaling=false 锁系统字号；无 adjustsFontSizeToFit/onTextLayout。
 代价：正文不再两端对齐（左对齐），换像素稳定。test/v061（18 项）。
 待真机：正反翻/连翻文字不再跳动、选区几何不受影响。
+
+## v0.6.2 翻页性能+分段动画（2026-12-29 真机反馈）
+取舍：不换 react-native-pager-view——原生分页手势与长按选区/跨页选区/
+左边缘右滑返回冲突，选区真实帧坐标需整套平移重构；沿用三页条带严格优化。
+修复：PlainPage React.memo 单页隔离（props 稳定引用/原始值）、当前交互页
+元素 useMemo 隔离、快照去掉 percent/clock 依赖、segmentText 结果缓存
+（滑动零切割）、同章翻页位置延后到动画停稳才 jump 落盘（跨章立即、
+卸载补刷）、翻页开始收工具栏/面板并瞬时去遮罩。滚动模式 onScroll
+本就只在选区时 setState。云编译包即 Release（Hermes+优化），帧率待真机。
+分段滑块：Animated useNativeDriver translateX 200ms ease-out，单段宽
+容器实测 (w-6)/2，去 LayoutAnimation。test/v062（13 项）。

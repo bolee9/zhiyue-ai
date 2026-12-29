@@ -384,8 +384,11 @@ const SKIN_TONE_RE = /[\u{1f3fb}-\u{1f3ff}]/u;
 const REGIONAL_RE = /[\u{1f1e6}-\u{1f1ff}]/u;
 
 /** 文本拆字形簇：[{text,start,end}]，start/end 为 UTF-16 偏移且恒在簇边界 */
+const segmentCache = new Map(); // v0.6.2 分段结果缓存：翻页/重渲染零重复切割
 function segmentText(text) {
   const s = String(text || '');
+  const cached = segmentCache.get(s);
+  if (cached) return cached;
   const segs = [];
   let i = 0;
   while (i < s.length) {
@@ -417,6 +420,8 @@ function segmentText(text) {
     segs.push({ text: s.slice(i, j), start: i, end: j });
     i = j;
   }
+  if (segmentCache.size > 600) segmentCache.clear();
+  segmentCache.set(s, segs);
   return segs;
 }
 

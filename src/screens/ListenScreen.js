@@ -1,7 +1,7 @@
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback, useRef } from 'react';
 import {
   View, Text, TouchableOpacity, StyleSheet, ScrollView, Switch, RefreshControl,
-  useWindowDimensions, LayoutAnimation,
+  useWindowDimensions, Animated, Easing,
 } from 'react-native';
 import { Alert } from 'react-native';
 import { listBooks, loadPlayHistory, savePlayHistory } from '../core/store';
@@ -60,11 +60,19 @@ export default function ListenScreen({
   const coverH = Math.round(coverW * 4 / 3);
   const bottomPad = listenCenterBottomPadding(!!miniPlayerVisible);
 
+  // v0.6.2 分段滑块：Animated 原生驱动 translateX，200ms ease-out，
+  // 单段宽按容器实测精确计算；去掉 LayoutAnimation 整页布局动画的跳动
+  const segAnim = useRef(new Animated.Value(0)).current;
+  const [segW, setSegW] = useState(0);
+  const segItemW = segW > 0 ? (segW - 6) / 2 : 0;
   const switchView = v => {
     if (v === view) return;
-    LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
     setMenuOpen(false);
     setView(v);
+    Animated.timing(segAnim, {
+      toValue: v === 'podcast' ? 1 : 0, duration: 200,
+      easing: Easing.out(Easing.cubic), useNativeDriver: true,
+    }).start();
   };
 
   const onPullRefresh = async () => {
@@ -228,10 +236,16 @@ export default function ListenScreen({
           )}
 
           {/* Segmented Control：听书 | 播客 */}
-          <View style={styles.segment}>
+          <View style={styles.segment}
+            onLayout={e => setSegW(e.nativeEvent.layout.width)}>
+            {segItemW > 0 && (
+              <Animated.View pointerEvents="none" style={[styles.segmentThumb,
+                { width: segItemW, transform: [{ translateX: segAnim.interpolate({
+                  inputRange: [0, 1], outputRange: [0, segItemW] }) }] }]} />
+            )}
             {[['listen', '听书'], ['podcast', '播客']].map(([k, label]) => (
               <TouchableOpacity key={k} activeOpacity={0.85} onPress={() => switchView(k)}
-                style={[styles.segmentItem, view === k && styles.segmentItemOn]}>
+                style={styles.segmentItem}>
                 <Text style={[styles.segmentText, view === k && styles.segmentTextOn]}>
                   {label}
                 </Text>
@@ -326,8 +340,9 @@ const styles = StyleSheet.create({
     flex: 1, borderRadius: LISTEN_V053.segmentRadius - 3,
     alignItems: 'center', justifyContent: 'center',
   },
-  segmentItemOn: {
-    backgroundColor: COLORS.card,
+  segmentThumb: {
+    position: 'absolute', left: 3, top: 3, bottom: 3,
+    borderRadius: LISTEN_V053.segmentRadius - 3, backgroundColor: COLORS.card,
     shadowColor: '#3A3226', shadowOpacity: 0.12, shadowRadius: 4,
     shadowOffset: { width: 0, height: 1 }, elevation: 2,
   },

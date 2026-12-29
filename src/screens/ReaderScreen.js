@@ -451,6 +451,19 @@ export default function ReaderScreen({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [flip, page, chapter, pages.length, percent, clock]);
 
+  // v0.6.2 同章翻页位置延后落盘：动画停稳才 jump（App setState+saveProgress），
+  // 滑动/动画中零进度更新零存储；跨章需立即换章渲染故不延后。卸载时补刷防丢。
+  const pendingJumpRef = useRef(null);
+  const flushPendingJump = () => {
+    const pj = pendingJumpRef.current;
+    if (pj) { pendingJumpRef.current = null; jump(pj.chapter, pj.paragraph); }
+  };
+  useEffect(() => () => {
+    const pj = pendingJumpRef.current;
+    if (pj) { pendingJumpRef.current = null;
+      onPositionChange && onPositionChange({ chapter: pj.chapter, paragraph: pj.paragraph }); }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const executeTurnRef = useRef(null);
   const advanceFlipQueue = () => {
     const next = flipQueueRef.current.finish();
@@ -466,6 +479,8 @@ export default function ReaderScreen({
     dragOffsetRef.current = 0; // 已折算进计划，连翻不重复继承
     const key = ++flipKeyRef.current;
     flipRef.current = true;
+    // 翻页开始自动收工具栏/面板并瞬时去遮罩阴影层，滑动中不叠半透明层掉帧
+    setShowBars(false); setPanel(null); barAnim.setValue(0);
     setFlip({ dir, plan, key });
     Animated.timing(footerAnim, { toValue: 0, duration: 90, useNativeDriver: true }).start();
     flipAnim.setValue(0);
@@ -479,6 +494,7 @@ export default function ReaderScreen({
       flipAnimRef.current = null;
       flipRef.current = false;
       setFlip(null); pageAnim.setValue(0); dragOffsetRef.current = 0;
+      flushPendingJump(); // 停稳才更新页码进度与存储
       setDisplayFooter(footerModel(footerSourceRef.current)); // 落定才切页脚
       Animated.timing(footerAnim, { toValue: 1, duration: 140, useNativeDriver: true }).start();
       scheduleLayoutUpdate(); // 动画后当前页转交互片段，帧就绪再刷新选区索引
@@ -499,7 +515,7 @@ export default function ReaderScreen({
       setPage(target.page);
       const a = anchorOfPage(pages, target.page);
       pageAnchorRef.current = { chapter, para: a.para, offset: a.offset };
-      jump(chapter, firstParaOfPage(pages, target.page));
+      pendingJumpRef.current = { chapter, paragraph: firstParaOfPage(pages, target.page) };
       startFlip(dir);
     } else if (target.kind === 'nextChapter' && chapter < content.chapters.length - 1) {
       // 跨章显式落点：setPage(0) 与 jump 同批提交，首帧条带即新章第 1 页
@@ -1015,45 +1031,15 @@ export default function ReaderScreen({
   const renderSegments = (rowKey, para, text, baseOffset, first) =>
     renderClusterRow(rowKey, para, ch.paragraphs[para], text, baseOffset, first, true);
 
-  // 快照页纯文本渲染（窥视层/滑出层共用，不注册选区帧、不挂手势）
+  // 快照页纯文本渲染：PlainPage React.memo 单页隔离，父级 clock/percent/
+  // selection 等变化不重绘已渲染页（props 全为稳定引用/原始值）
   const renderPlainPage = snap => (
-    <View pointerEvents="none" style={{ flex: 1, overflow: 'hidden', width: layout.w || SCREEN_W,
-      backgroundColor: theme.bg,
-      paddingLeft: Math.max(18, settings.marginH ?? READER_LAYOUT.marginH),
-      paddingRight: snap.dualItems ? layout.w / 2 + 12
-        : Math.max(18, settings.marginH ?? READER_LAYOUT.marginH),
-      paddingTop: READER_LAYOUT.topPad, paddingBottom: READER_LAYOUT.bottomReserve }}>
-      {snap.page === 0 && (
-        <Text style={[styles.chapterTitle, { color: theme.text, marginBottom: 16 }]}
-          numberOfLines={2}>{snap.title}</Text>
-      )}
-      {snap.items.map((it, i) => (it.para === 0 && it.first && isDupTitle(it.text, snap.title)) ? null
-        : isImagePara(it.text) ? (
-        <Image key={'snap-img-' + i} source={{ uri: imageUri(imageParaName(it.text)) }}
-          style={{ width: '100%', height: 240, borderRadius: 12, backgroundColor: theme.bg,
-            marginBottom: settings.paraSpacing ?? READER_LAYOUT.defaultParaSpacing }}
-          resizeMode="contain" />
-      ) : (
-        <View key={'snap-' + i} style={{
-          marginTop: it.first && headingLevel(it.text) ? 18 : 0,
-          marginBottom: it.last ? (settings.paraSpacing ?? READER_LAYOUT.defaultParaSpacing) : 0 }}>
-          {renderClusterRow('snap-' + i, it.para, snap.paragraphs[it.para], it.text, it.start, it.first, false)}
-        </View>
-      ))}
-      {!!snap.dualItems && (
-        <View style={{ position: 'absolute', top: READER_LAYOUT.topPad,
-          bottom: READER_LAYOUT.bottomReserve, left: layout.w / 2 + 12,
-          right: settings.marginH ?? READER_LAYOUT.marginH,
-          borderLeftWidth: 0.5, borderLeftColor: theme.line, paddingLeft: 16 }}>
-          {snap.dualItems.map((it, i) => (
-            <View key={'snap-dual-' + i} style={{
-              marginBottom: it.last ? (settings.paraSpacing ?? READER_LAYOUT.defaultParaSpacing) : 0 }}>
-              {renderClusterRow('snap-dual-' + i, it.para, snap.paragraphs[it.para], it.text, it.start, it.first, false)}
-            </View>
-          ))}
-        </View>
-      )}
-    </View>
+    <PlainPage snap={snap} width={layout.w || SCREEN_W}
+      marginH={settings.marginH ?? READER_LAYOUT.marginH}
+      paraSpacing={settings.paraSpacing ?? READER_LAYOUT.defaultParaSpacing}
+      indentPx={indentPx} segStyles={segStyles}
+      bg={theme.bg} textColor={theme.text} lineColor={theme.line}
+      imageDir={FileSystem.documentDirectory + 'images/' + book.id + '/'} />
   );
   const bookmarkExists = (book.bookmarks || [])
     .some(m => m.chapter === chapter && m.paragraph === paragraph);
@@ -1102,13 +1088,13 @@ export default function ReaderScreen({
   // 拖动与翻页动画中不再临时挂载邻页（旧窥视层拖动首帧才挂载致掉帧）
   const prevSnap = useMemo(() => (readMode === 'page' ? adjacentSnapshot(-1, page) : null),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [readMode, page, chapter, pages, dualPage, percent, clock]);
+    [readMode, page, chapter, pages, dualPage]);
   const nextSnap = useMemo(() => (readMode === 'page' ? adjacentSnapshot(1, page) : null),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [readMode, page, chapter, pages, dualPage, percent, clock]);
+    [readMode, page, chapter, pages, dualPage]);
   const curSnap = useMemo(() => currentSnapshot(),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [page, chapter, pages, dualPage, percent, clock]);
+    [page, chapter, pages, dualPage]);
   // v0.5.9 快照冻结：翻页首帧捕获三页条带，动画中 percent/clock/paragraph
   // 变化不重算条带内容，杜绝动画图层中途换页/重复渲染
   const stripFrozenRef = useRef({ key: 0, prev: null, cur: null, next: null });
@@ -1118,6 +1104,52 @@ export default function ReaderScreen({
   const stripPrev = flip ? stripFrozenRef.current.prev : prevSnap;
   const stripCur = flip ? stripFrozenRef.current.cur : curSnap;
   const stripNext = flip ? stripFrozenRef.current.next : nextSnap;
+  // 当前交互页元素 memo：clock/percent/selection 等父级变化不重建数百片段，
+  // 仅页码/排版/主题/朗读段变化才重渲染（单页隔离）
+  const currentPageEl = useMemo(() => (
+            <View style={{ width: layout.w || SCREEN_W, flexShrink: 0, overflow: 'hidden', backgroundColor: theme.bg,
+              paddingLeft: Math.max(18, settings.marginH ?? READER_LAYOUT.marginH),
+              paddingRight: dualPage ? layout.w / 2 + 12 : Math.max(18, settings.marginH ?? READER_LAYOUT.marginH),
+              paddingTop: READER_LAYOUT.topPad, paddingBottom: READER_LAYOUT.bottomReserve }}>
+            {page === 0 && (
+              <Text style={[styles.chapterTitle, { color: theme.text, marginBottom: 16 }]}
+                numberOfLines={2}>{ch.title}</Text>
+            )}
+            {pageItems.map((it, i) => (it.para === 0 && it.first && isDupTitle(it.text, ch.title)) ? null
+              : isImagePara(it.text) ? (
+              <TouchableOpacity key={page + '-' + i + '-img'}
+                onPress={() => setZoomImage(imageParaName(it.text))}
+                style={{ marginBottom: settings.paraSpacing ?? READER_LAYOUT.defaultParaSpacing }}>
+                <Image source={{ uri: imageUri(imageParaName(it.text)) }}
+                  style={{ width: '100%', height: 240, borderRadius: 12, backgroundColor: theme.bg }}
+                  resizeMode="contain" />
+              </TouchableOpacity>
+            ) : (
+              <View key={page + '-' + i + '-' + it.para + '-' + it.start}
+                onLayout={e => registerRowFrame('p' + page + ':' + i, e.nativeEvent.layout)}
+                style={{ marginTop: it.first && headingLevel(it.text) ? 18 : 0,
+                  marginBottom: it.last
+                  ? (settings.paraSpacing ?? READER_LAYOUT.defaultParaSpacing) : 0 }}>
+                {renderSegments('p' + page + ':' + i, it.para, it.text, it.start, it.first)}
+              </View>
+            ))}
+            {dualPage && (
+              <View pointerEvents="none" style={{ position: 'absolute', top: READER_LAYOUT.topPad,
+                bottom: READER_LAYOUT.bottomReserve, left: layout.w / 2 + 12,
+                right: settings.marginH ?? READER_LAYOUT.marginH,
+                borderLeftWidth: 0.5, borderLeftColor: theme.line, paddingLeft: 16 }}>
+                {(pages[page + 1]?.items || []).map((it, i) => (
+                  <View key={'dual-' + i} style={{
+                    marginBottom: it.last ? (settings.paraSpacing ?? READER_LAYOUT.defaultParaSpacing) : 0 }}>
+                    {renderClusterRow('dual-' + i, it.para, ch.paragraphs[it.para], it.text, it.start, it.first, false)}
+                  </View>
+                ))}
+              </View>
+            )}
+            </View>
+  ), [pageItems, page, chapter, pages, dualPage, layout.w, settings.marginH,
+    settings.paraSpacing, theme.bg, theme.text, theme.line, ch.title, ch.paragraphs,
+    listenPara, segStyles, indentPx, book.id]);
 
   return (
     <View style={[styles.root, { backgroundColor: theme.bg }]}
@@ -1165,48 +1197,7 @@ export default function ReaderScreen({
               <View style={{ width: layout.w || SCREEN_W, flexShrink: 0, overflow: 'hidden', backgroundColor: theme.bg }}>
                 {stripCur && renderPlainPage(stripCur)}
               </View>
-            ) : (
-            <View style={{ width: layout.w || SCREEN_W, flexShrink: 0, overflow: 'hidden', backgroundColor: theme.bg,
-              paddingLeft: Math.max(18, settings.marginH ?? READER_LAYOUT.marginH),
-              paddingRight: dualPage ? layout.w / 2 + 12 : Math.max(18, settings.marginH ?? READER_LAYOUT.marginH),
-              paddingTop: READER_LAYOUT.topPad, paddingBottom: READER_LAYOUT.bottomReserve }}>
-            {page === 0 && (
-              <Text style={[styles.chapterTitle, { color: theme.text, marginBottom: 16 }]}
-                numberOfLines={2}>{ch.title}</Text>
-            )}
-            {pageItems.map((it, i) => (it.para === 0 && it.first && isDupTitle(it.text, ch.title)) ? null
-              : isImagePara(it.text) ? (
-              <TouchableOpacity key={page + '-' + i + '-img'}
-                onPress={() => setZoomImage(imageParaName(it.text))}
-                style={{ marginBottom: settings.paraSpacing ?? READER_LAYOUT.defaultParaSpacing }}>
-                <Image source={{ uri: imageUri(imageParaName(it.text)) }}
-                  style={{ width: '100%', height: 240, borderRadius: 12, backgroundColor: theme.bg }}
-                  resizeMode="contain" />
-              </TouchableOpacity>
-            ) : (
-              <View key={page + '-' + i + '-' + it.para + '-' + it.start}
-                onLayout={e => registerRowFrame('p' + page + ':' + i, e.nativeEvent.layout)}
-                style={{ marginTop: it.first && headingLevel(it.text) ? 18 : 0,
-                  marginBottom: it.last
-                  ? (settings.paraSpacing ?? READER_LAYOUT.defaultParaSpacing) : 0 }}>
-                {renderSegments('p' + page + ':' + i, it.para, it.text, it.start, it.first)}
-              </View>
-            ))}
-            {dualPage && (
-              <View pointerEvents="none" style={{ position: 'absolute', top: READER_LAYOUT.topPad,
-                bottom: READER_LAYOUT.bottomReserve, left: layout.w / 2 + 12,
-                right: settings.marginH ?? READER_LAYOUT.marginH,
-                borderLeftWidth: 0.5, borderLeftColor: theme.line, paddingLeft: 16 }}>
-                {(pages[page + 1]?.items || []).map((it, i) => (
-                  <View key={'dual-' + i} style={{
-                    marginBottom: it.last ? (settings.paraSpacing ?? READER_LAYOUT.defaultParaSpacing) : 0 }}>
-                    {renderClusterRow('dual-' + i, it.para, ch.paragraphs[it.para], it.text, it.start, it.first, false)}
-                  </View>
-                ))}
-              </View>
-            )}
-            </View>
-            )}
+            ) : currentPageEl}
             <View style={{ width: layout.w || SCREEN_W, flexShrink: 0, overflow: 'hidden', backgroundColor: theme.bg }}>
               {stripNext ? renderPlainPage(stripNext)
                 : <View style={{ flex: 1, backgroundColor: theme.bg }} />}
@@ -2202,6 +2193,58 @@ export default function ReaderScreen({
 /** 预渲染字形簇（邻页/翻页中）：与 SegmentText 同样式同结构，无 onLayout 测量 */
 const PlainSegText = React.memo(function PlainSegText({ text, style }) {
   return <Text style={style} allowFontScaling={false}>{text}</Text>;
+});
+
+/** 单页预渲染组件（邻页/翻页中当前页）：React.memo 隔离，
+ *  文本分段走 segmentText 缓存，滑动中零正则零切割 */
+const PlainPage = React.memo(function PlainPage({
+  snap, width, marginH, paraSpacing, indentPx, segStyles, bg, textColor, lineColor, imageDir,
+}) {
+  const row = (rowKey, paraText, text, first) => (
+    <View key={rowKey} style={styles.segRow}>
+      {!!first && indentPx > 0 && !headingLevel(paraText) && (
+        <View style={{ width: indentPx, height: 1 }} />
+      )}
+      {segmentText(text).map(seg => (
+        <PlainSegText key={rowKey + ':' + seg.start}
+          text={seg.text} style={segStyles[headingLevel(paraText)]} />
+      ))}
+    </View>
+  );
+  const items = (list, prefix) => list.map((it, i) =>
+    (it.para === 0 && it.first && isDupTitle(it.text, snap.title)) ? null
+    : isImagePara(it.text) ? (
+      <Image key={prefix + '-img-' + i} source={{ uri: imageDir + imageParaName(it.text) }}
+        style={{ width: '100%', height: 240, borderRadius: 12, backgroundColor: bg,
+          marginBottom: paraSpacing }}
+        resizeMode="contain" />
+    ) : (
+      <View key={prefix + '-' + i} style={{
+        marginTop: it.first && headingLevel(it.text) ? 18 : 0,
+        marginBottom: it.last ? paraSpacing : 0 }}>
+        {row(prefix + '-' + i, snap.paragraphs[it.para], it.text, it.first)}
+      </View>
+    ));
+  return (
+    <View pointerEvents="none" style={{ flex: 1, overflow: 'hidden', width,
+      backgroundColor: bg,
+      paddingLeft: Math.max(18, marginH),
+      paddingRight: snap.dualItems ? width / 2 + 12 : Math.max(18, marginH),
+      paddingTop: READER_LAYOUT.topPad, paddingBottom: READER_LAYOUT.bottomReserve }}>
+      {snap.page === 0 && (
+        <Text style={[styles.chapterTitle, { color: textColor, marginBottom: 16 }]}
+          numberOfLines={2}>{snap.title}</Text>
+      )}
+      {items(snap.items, 'snap')}
+      {!!snap.dualItems && (
+        <View style={{ position: 'absolute', top: READER_LAYOUT.topPad,
+          bottom: READER_LAYOUT.bottomReserve, left: width / 2 + 12,
+          right: marginH, borderLeftWidth: 0.5, borderLeftColor: lineColor, paddingLeft: 16 }}>
+          {items(snap.dualItems, 'snap-dual')}
+        </View>
+      )}
+    </View>
+  );
 });
 
 /** 选区手柄：圆点+竖线，可拖动精确调整起止字；拒绝父级手势抢占 */

@@ -26,7 +26,7 @@ ok(!src.includes('\\u3000'), '首行缩进不再用全角空格（与占位View�
 ok(!src.includes('paddingRight: 2'), 'segRow 行宽不再少2px');
 ok(src.includes('renderClusterRow') && src.includes('PlainSegText'), '邻页与当前页同字形簇结构');
 ok((src.match(/allowFontScaling=\{false\}/g) || []).length >= 2, '簇文本锁定系统字号缩放');
-ok(src.includes('plainSegStyle(paraText)'), '预渲染按段落原文判标题层级');
+ok(src.includes('segStyles[headingLevel(paraText)]'), '预渲染按段落原文判标题层级');
 const plainSeg = src.slice(src.indexOf('const PlainSegText'), src.indexOf('const PlainSegText') + 300);
 ok(!plainSeg.includes('onLayout'), '预渲染簇无 onLayout 异步测量');
 

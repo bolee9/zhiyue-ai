@@ -131,7 +131,18 @@ function latestEpisodes(episodesBySub, subs, limit) {
     if (!sub) return;
     (episodesBySub[id] || []).forEach(ep => all.push({ ep, sub }));
   });
-  all.sort((a, b) => episodeTime(b.ep) - episodeTime(a.ep));
+  // 稳定排序：发布时间倒序；同时间按订阅名+节目 id 定序，无日期沉底，
+  // 刷新/缓存合并后顺序不跳（防闪烁消失跳回）
+  all.forEach((x, i) => { x._idx = i; });
+  all.sort((a, b) => {
+    const ta = episodeTime(a.ep), tb = episodeTime(b.ep);
+    if (tb !== ta) return tb - ta;
+    const bySub = String(a.sub.name || '').localeCompare(String(b.sub.name || ''));
+    if (bySub) return bySub;
+    const byId = String(a.ep.id || '').localeCompare(String(b.ep.id || ''));
+    return byId || (a._idx - b._idx);
+  });
+  all.forEach(x => { delete x._idx; });
   return limit > 0 ? all.slice(0, limit) : all;
 }
 
@@ -153,6 +164,13 @@ function filterEpisodes(episodes, progress, opts) {
     if (q && String(ep.title || '').toLowerCase().indexOf(q) < 0) return false;
     if (filter === 'played') return episodePlayed(progress, ep.id);
     if (filter === 'unplayed') return !episodePlayed(progress, ep.id);
+    if (filter === 'unfinished') {
+      const p = (progress || {})[ep.id];
+      return !(p && p.done); // 未听完：没听完（含未开始与听到一半）
+    }
+    if (filter === 'history') {
+      return !!(o.historyIds && o.historyIds.has(ep.id));
+    }
     return true;
   });
 }

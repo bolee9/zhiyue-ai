@@ -20,6 +20,7 @@ const PODCAST_SUBS_KEY = 'zhiyue.podcastSubs.v1';
 const PODCAST_PROGRESS_KEY = 'zhiyue.podcastProgress.v1';
 const GENERATED_PODCASTS_KEY = 'zhiyue.generatedPodcasts.v1';
 const PLAY_HISTORY_KEY = 'zhiyue.playHistory.v1';
+const PODCAST_EPISODES_CACHE_KEY = 'zhiyue.podcastEpisodesCache.v1';
 const BOOK_DIR = FileSystem.documentDirectory + 'books/';
 const COVER_DIR = FileSystem.documentDirectory + 'covers/';
 const IMAGE_DIR = FileSystem.documentDirectory + 'images/';
@@ -244,6 +245,9 @@ export const saveVocab = list => setJson(VOCAB_KEY, list);
 export const saveStats = stats => setJson(STATS_KEY, stats);
 export const loadPlayHistory = () => getJson(PLAY_HISTORY_KEY, { entries: [], deleted: {} });
 export const savePlayHistory = h => setJson(PLAY_HISTORY_KEY, h);
+/** 播客节目本地缓存（subId -> {episodes, fetchedAt}）：进页先显缓存防闪烁消失 */
+export const loadPodcastEpisodesCache = () => getJson(PODCAST_EPISODES_CACHE_KEY, {});
+export const savePodcastEpisodesCache = c => setJson(PODCAST_EPISODES_CACHE_KEY, c);
 
 export async function recordReadingSeconds(seconds, mode) {
   const stats = addSeconds(await loadStats(), seconds, Date.now(), mode);

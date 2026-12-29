@@ -6,7 +6,11 @@ import {
 import * as DocumentPicker from 'expo-document-picker';
 import * as FileSystem from 'expo-file-system';
 import { COLORS } from '../theme';
-import { loadPodcastSubs, savePodcastSubs } from '../core/store';
+import {
+  loadPodcastSubs, savePodcastSubs, loadPodcastEpisodesCache,
+  savePodcastEpisodesCache, loadPlayHistory,
+} from '../core/store';
+import { normalizeHistory } from '../core/playHistory';
 import {
   DEFAULT_PODCAST_SUBS, parsePodcastFeed, addSubscription,
   removeSubscription, latestEpisodes, filterEpisodes, episodeMetaText,
@@ -42,7 +46,9 @@ export default function PodcastCenter({
   const [refreshing, setRefreshing] = useState(false);
   const [detail, setDetail] = useState(null); // null | {type:'sub',id} | {type:'all'}
   const [query, setQuery] = useState('');
-  const [filter, setFilter] = useState('all'); // all | played | unplayed
+  const [filter, setFilter] = useState('all'); // all | unfinished | history（查看全部）；played | unplayed（订阅详情）
+  const [historyIds, setHistoryIds] = useState(new Set());
+  const episodesCacheRef = useRef({});
   const [menuOpen, setMenuOpen] = useState(false);
   const [opmlDraft, setOpmlDraft] = useState('');
   const [showOpmlPaste, setShowOpmlPaste] = useState(false);
@@ -63,6 +69,18 @@ export default function PodcastCenter({
     (async () => {
       const saved = await loadPodcastSubs();
       setSubs(saved === null ? DEFAULT_PODCAST_SUBS : saved);
+      // 本地缓存先上屏（最新节目不闪烁/消失），网络刷新后稳定排序合并
+      const cache = await loadPodcastEpisodesCache().catch(() => ({}));
+      episodesCacheRef.current = cache || {};
+      const cached = {};
+      for (const [id, v] of Object.entries(episodesCacheRef.current)) {
+        if (v && Array.isArray(v.episodes)) cached[id] = v.episodes;
+      }
+      if (Object.keys(cached).length) {
+        setEpisodes(prev => ({ ...cached, ...prev }));
+      }
+      const hist = normalizeHistory(await loadPlayHistory().catch(() => null));
+      setHistoryIds(new Set(hist.entries.filter(e => e.type === 'podcast').map(e => e.epId)));
     })();
     // 播放状态在 App 全局，页面卸载不停止（切 Tab/切页面继续播）
   }, []);
@@ -81,6 +99,9 @@ export default function PodcastCenter({
     const { title, coverUrl, episodes: eps } = parsePodcastFeed(xml);
     if (!eps.length) throw new Error('该 RSS 没有带音频附件的节目');
     setEpisodes(prev => ({ ...prev, [sub.id]: eps }));
+    episodesCacheRef.current = { ...episodesCacheRef.current,
+      [sub.id]: { episodes: eps.slice(0, 200), fetchedAt: Date.now() } };
+    savePodcastEpisodesCache(episodesCacheRef.current).catch(() => {});
     if ((title && sub.name !== title) || (coverUrl && sub.coverUrl !== coverUrl)) {
       const next = (list || []).map(s => s.id === sub.id
         ? { ...s, name: title || s.name, coverUrl: coverUrl || s.coverUrl } : s);
@@ -208,7 +229,7 @@ export default function PodcastCenter({
         detail.type === 'all'
           ? latestEpisodes(episodes, subs, 0).map(x => ({ ...x.ep, _sub: x.sub }))
           : (episodes[detail.id] || []).map(ep => ({ ...ep, _sub: detailSub })),
-        progress, { query, filter })
+        progress, { query, filter, historyIds })
     : [];
 
   const coverBox = (sub, size, radius) => (
@@ -255,7 +276,9 @@ export default function PodcastCenter({
         placeholderTextColor={COLORS.faint} value={query} onChangeText={setQuery}
         autoCapitalize="none" returnKeyType="search" />
       <View style={styles.chipRow}>
-        {[['all', '全部'], ['unplayed', '未播'], ['played', '已播']].map(([k, label]) => (
+        {(detail && detail.type === 'all'
+          ? [['all', '全部'], ['unfinished', '未听完'], ['history', '播放历史']]
+          : [['all', '全部'], ['unplayed', '未播'], ['played', '已播']]).map(([k, label]) => (
           <TouchableOpacity key={k} activeOpacity={0.8} onPress={() => setFilter(k)}
             style={[styles.chip, filter === k && styles.chipOn]}>
             <Text style={[styles.chipText, filter === k && styles.chipTextOn]}>{label}</Text>

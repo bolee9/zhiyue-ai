@@ -133,9 +133,42 @@ const appliedV1 = applyChangesToBooks([], [setChange], {}, {}, {});
 ok(appliedV1.extrasPatch.playHistory.entries.length === 2 &&
   !('playHistory' in appliedV1.settingsPatch), 'v1 应用历史且不污染 settings');
 const listenSrc = fs.readFileSync(path.join(root, 'src/screens/ListenScreen.js'), 'utf8');
-ok(/最近播放/.test(listenSrc) && /清空/.test(listenSrc) && /onResumeHistory/.test(listenSrc),
+ok(/播放历史/.test(listenSrc) && /清空/.test(listenSrc) && /onResumeHistory/.test(listenSrc),
   '听书页历史区（续播/删/清空）');
 const appSrc = fs.readFileSync(path.join(root, 'App.js'), 'utf8');
 ok(/recordHistory\(\{ type: 'book'/.test(appSrc) && /recordHistory\(\{ type: 'podcast'/.test(appSrc),
   '听书播客都记录历史');
 console.log('v060 history ok');
+
+/* ---- 历史详细规格 + 播客稳定排序/缓存 + 主卡去重 ---- */
+const pod = require('../src/core/podcast');
+const subs2 = [{ id: 's1', name: '乙播客' }, { id: 's2', name: '甲播客' }];
+const epsBySub = {
+  s1: [{ id: 'a', title: 'A', date: '2026-12-29T08:00:00Z' },
+       { id: 'b', title: 'B', date: '2026-12-28T08:00:00Z' },
+       { id: 'nodate', title: '无日期' }],
+  s2: [{ id: 'c', title: 'C', date: '2026-12-29T08:00:00Z' },
+       { id: 'd', title: 'D', date: '2026-12-29T09:00:00Z' }],
+};
+const latest1 = pod.latestEpisodes(epsBySub, subs2, 0).map(x => x.ep.id).join(',');
+const latest2 = pod.latestEpisodes(
+  { s2: epsBySub.s2, s1: epsBySub.s1 }, subs2, 0).map(x => x.ep.id).join(',');
+ok(latest1 === 'd,a,c,b,nodate', '最新节目发布时间倒序+无日期沉底: ' + latest1);
+ok(latest1 === latest2, '输入顺序变化排序不变（稳定防跳回）');
+const prog = { a: { posSec: 100, done: false }, d: { posSec: 600, done: true } };
+const allEps = pod.latestEpisodes(epsBySub, subs2, 0).map(x => x.ep);
+ok(pod.filterEpisodes(allEps, prog, { filter: 'unfinished' })
+  .every(e => e.id !== 'd'), '未听完筛选排除已听完');
+ok(pod.filterEpisodes(allEps, prog, { filter: 'history', historyIds: new Set(['a', 'd']) })
+  .map(e => e.id).join(',') === 'd,a', '播放历史筛选');
+const pcSrc = fs.readFileSync(path.join(root, 'src/screens/PodcastCenter.js'), 'utf8');
+ok(/loadPodcastEpisodesCache/.test(pcSrc) && /savePodcastEpisodesCache/.test(pcSrc),
+  '播客节目本地缓存先上屏');
+ok(/'未听完'/.test(pcSrc) && /'播放历史'/.test(pcSrc), '查看全部三筛选');
+const listenSrc2 = fs.readFileSync(path.join(root, 'src/screens/ListenScreen.js'), 'utf8');
+ok(/showHistory/.test(listenSrc2) && /播放历史/.test(listenSrc2) && />历史</.test(listenSrc2),
+  '听书页右上历史入口+独立历史页');
+ok((listenSrc2.match(/nowProgressText\(mainBook, speed\)/g) || []).length === 1,
+  '继续收听进度文案只出现一次（去重）');
+ok(/progressTrack\(listenProgressRatio\(mainBook\)\)/.test(listenSrc2), '主卡保留细进度条');
+console.log('v060 history-spec ok');

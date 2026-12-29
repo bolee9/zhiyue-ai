@@ -35,7 +35,7 @@ ok(ai.includes('通用阅读问答') && ai.includes('GENERAL_ACTIONS'), '无书�
 ok(ai.includes('换一本书') && ai.includes('改为通用问答'), '选书后可换/退回通用');
 
 const app = JSON.parse(readSrc('app.json')).expo;
-ok(app.version === '0.5.5', 'version 0.5.5');
+ok(app.version === '0.5.6', 'version 0.5.6');
 
 const brain = readSrc('src/screens/BrainScreen.js');
 ok(!brain.includes('家人音色克隆') && !brain.includes('本版不做'), '删家人音色克隆评估文案');
@@ -116,7 +116,7 @@ const pagesW = paginateChapter([widow], { charsPerLine: 10, linesPerPage: 2, fir
 const lastFrag = pagesW[pagesW.length - 1].items.map(i => i.text).join('');
 ok(pagesW.length === 1 || lastFrag.length >= 3, '减少孤字掉页首: ' + lastFrag);
 const reader = fs.readFileSync(path.join(__dirname, '..', 'src/screens/ReaderScreen.js'), 'utf8');
-ok(reader.includes('showBars || settings.aiFabAlways'), 'AI 按钮默认随工具栏');
+ok(reader.includes('<AiFab') && reader.includes('aiFabPos'), 'AI悬浮球可拖动位置记忆(v0.5.6)');
 ok(reader.includes("textAlign: 'justify'"), '中文两端对齐');
 ok(reader.includes('isDupTitle(it.text, ch.title)'), '分页标题去重');
 // 边缘右滑返回
@@ -166,7 +166,7 @@ ok(pagesB[restored].items.some(it => it.para === anchor.para &&
    anchor.offset >= it.start && anchor.offset < it.end), '改字号重分页按偏移锚定不跳章首');
 ok(reader.includes('pageCacheRef') && reader.includes('预加载上下章'), '上下章分页预加载');
 ok(reader.includes('nextChapterCard'), '滚动章末下一章卡片');
-ok(reader.includes('g.dx * 0.85'), '横滑跟手');
+ok(reader.includes('dragOffset(g.dx, SCREEN_W)'), '横滑1:1跟手(v0.5.6)');
 // 书源自动搜集升级
 const srcCore = require('../src/core/sources');
 ok(srcCore.normalizeSourceUrl('https://EXAMPLE.com:443/opds/?token=x&b=2&a=1') ===

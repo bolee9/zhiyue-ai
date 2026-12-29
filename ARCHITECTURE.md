@@ -156,3 +156,12 @@ v0.4.8 语音播报独立成块（2026-12-28 用户建议）：新增独立「�
 - 家人音色克隆本版不做：页内说明合规成本评估（声音权授权、实名审核、按次收费、AI 标识要求）。
 - 智能语音开关默认值 ttsDialogueVoice/ttsAdaptiveSpeed（默认关）已入 DEFAULT_SETTINGS，播放器侧待接入。
 纯逻辑 src/core/brain.js + 单测 test/v050.test.js；无新原生依赖（复用 expo-av/expo-file-system/AsyncStorage）。
+
+## v0.5.6 翻页过渡 + AI 悬浮球（2026-12-29，用户录屏反馈）
+范围：小版本只修此两项。根因：旧版单页渲染，点按翻页动画 0→0 内容跳变；
+横滑松手先换页再回正。修复：旧页快照层滑出+新页视差滑入（280ms ease-out，
+core/pageFlip 纯逻辑+单测），横滑 1:1 跟手露相邻页窥视层、松手继承偏移吸附，
+跨章同过渡，连翻收尾上一动画不卡中间；工具栏不透明、页眉页脚随工具栏淡出防叠字。
+AI 图标改可拖动悬浮球（components/AiFab+core/aiFab）：拖动任意位置、松手贴边、
+side+yRatio 位置记忆存 settings.aiFabPos、点按开 AI、拖动不误触翻页/选区。
+待真机验证：翻页手感、连翻、悬浮球拖动吸附与点按。

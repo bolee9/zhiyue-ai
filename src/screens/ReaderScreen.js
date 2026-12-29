@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   View, Text, FlatList, TouchableOpacity, StyleSheet, Modal, ScrollView,
-  Alert, TextInput, Dimensions, Animated, PanResponder, Image, TouchableWithoutFeedback,
+  Alert, TextInput, Dimensions, Animated, Easing, PanResponder, Image, TouchableWithoutFeedback,
 } from 'react-native';
 import {
   paginateChapter, firstParaOfPage, resolvePageSync, turnTarget,
@@ -18,8 +18,10 @@ import {
 } from '../core/selection';
 import { Clipboard } from 'react-native';
 import EdgeSwipeBack from '../components/EdgeSwipeBack';
+import AiFab from '../components/AiFab';
 import { captureRef } from 'react-native-view-shot';
 import { isEdgeSwipeBack } from '../core/edgeSwipe';
+import { dragOffset, peekDir, flipPlan } from '../core/pageFlip';
 import { updateBook, addNote, deleteNote, updateNote, loadVocab, saveVocab } from '../core/store';
 import { lookupWord } from '../core/dict';
 import { addVocab, quoteCardSvg } from '../core/advanced';
@@ -68,6 +70,7 @@ export default function ReaderScreen({
   const syncChapterRef = useRef(null); // 上次同步的章节，切章时强制同步页码
   const pageAnchorRef = useRef({ chapter: -1, para: 0, offset: 0 }); // 分页锚定
   const pageCacheRef = useRef(new Map()); // 上下章分页预加载缓存
+  const pageOptsRef = useRef(null); // 当前分页参数（相邻章窥视用）
   // 颜色自定义草稿：选色/输入即时预览，点保存才生效（与全局保存模式一致）
   const [colorDraft, setColorDraft] = useState({ bg: '', text: '', bgHex: '', textHex: '' });
   const [colorMsg, setColorMsg] = useState('');
@@ -91,6 +94,12 @@ export default function ReaderScreen({
   }, [panel]);
   const pageAnim = useRef(new Animated.Value(0)).current;
   const barAnim = useRef(new Animated.Value(0)).current; // 工具栏滑入滑出
+  // v0.5.6 翻页过渡：旧页快照层滑出 + 新页视差滑入（flipAnim 0→1）
+  const flipAnim = useRef(new Animated.Value(0)).current;
+  const [flip, setFlip] = useState(null); // {dir, snap, plan, key}
+  const flipKeyRef = useRef(0);
+  const dragOffsetRef = useRef(0); // 横滑跟手当前偏移（松手吸附继承）
+  const [dragDir, setDragDir] = useState(0); // 拖动窥视相邻页方向
   // v0.4.8 选区重构：正文按字形簇逐片段渲染，每片段 onLayout 记录真实矩形，
   // 落点/手柄/高亮全部查真实帧（旧版行矩形+字宽估算推列，混排必然漂移）。
   const segFramesRef = useRef(new Map()); // key -> {para,start,end,rect(相对行容器)}
@@ -163,6 +172,7 @@ export default function ReaderScreen({
       paraGapLines: (settings.paraSpacing ?? READER_LAYOUT.defaultParaSpacing) / linePx,
     };
     const sig = [charsPerLine, linesPerPage.toFixed(2), opts.paraGapLines.toFixed(2)].join('|');
+    pageOptsRef.current = { opts, sig }; // 相邻章窥视/快照复用同一分页参数
     const cache = pageCacheRef.current;
     const getPages = idx => {
       const k = idx + '|' + sig;
@@ -323,18 +333,70 @@ export default function ReaderScreen({
   const nextChapter = () => chapter < content.chapters.length - 1 && jump(chapter + 1, 0);
 
   const pageAnimRef = useRef(null);
-  const resetPageAnim = (duration = 180) => {
+  const resetPageAnim = (duration = 200) => {
     // 单一动画所有者：先停旧动画再回正，回调无论完成/被打断都精确归零，
     // 杜绝双 timing 竞争导致页面偏左卡在中间偏移（v0.5.5 彻底修复）
     if (pageAnimRef.current) pageAnimRef.current.stop();
+    setDragDir(0);
     const anim = Animated.timing(pageAnim,
-      { toValue: 0, duration, useNativeDriver: true });
+      { toValue: 0, duration, easing: Easing.out(Easing.cubic), useNativeDriver: true });
     pageAnimRef.current = anim;
-    anim.start(() => { pageAnim.setValue(0); if (pageAnimRef.current === anim) pageAnimRef.current = null; });
+    anim.start(() => {
+      pageAnim.setValue(0); dragOffsetRef.current = 0;
+      if (pageAnimRef.current === anim) pageAnimRef.current = null;
+    });
   };
-  const animateTurn = () => resetPageAnim(180);
+  // 旧页快照（纯文本渲染，不注册选区帧）：翻页时作为滑出层
+  const snapshotOf = (title, paragraphs, pg, items, dualItems, total) => ({
+    title, paragraphs, page: pg, items, dualItems,
+    footerLeft: '全书 ' + percent + '%',
+    footerRight: clock + ' · ' + (pg + 1) + '/' + total + ' 页',
+  });
+  const currentSnapshot = () => snapshotOf(ch.title, ch.paragraphs, pageRef.current,
+    pages[pageRef.current]?.items || [],
+    dualPage ? (pages[pageRef.current + 1]?.items || []) : null, pages.length);
+  // 相邻页快照（横滑窥视层）：同章取相邻页，跨章用同一分页参数算首/末页
+  const adjacentSnapshot = dir => {
+    const step = dualPage ? 2 : 1;
+    const target = pageRef.current + dir * step;
+    if (target >= 0 && target < pages.length) {
+      return snapshotOf(ch.title, ch.paragraphs, target, pages[target]?.items || [],
+        dualPage ? (pages[target + 1]?.items || []) : null, pages.length);
+    }
+    const ci = chapter + dir;
+    if (ci < 0 || ci >= content.chapters.length || !pageOptsRef.current) return null;
+    const { opts, sig } = pageOptsRef.current;
+    const cache = pageCacheRef.current;
+    const k = ci + '|' + sig;
+    if (!cache.has(k)) cache.set(k, paginateChapter(content.chapters[ci].paragraphs, opts));
+    const other = cache.get(k);
+    const pg = dir > 0 ? 0 : Math.max(0, other.length - (dualPage ? 2 : 1));
+    return snapshotOf(content.chapters[ci].title, content.chapters[ci].paragraphs,
+      pg, other[pg]?.items || [],
+      dualPage ? (other[pg + 1]?.items || []) : null, other.length);
+  };
+  const startFlip = (dir, snap) => {
+    // v0.5.6：旧页滑出 + 新页视差滑入；快速连翻先收尾上一动画再起新翻，
+    // 快照取当前活页（上一翻的目标页），不卡中间、不重影
+    if (pageAnimRef.current) pageAnimRef.current.stop();
+    const plan = flipPlan(dir, layout.w || SCREEN_W, dragOffsetRef.current);
+    dragOffsetRef.current = 0; // 已折算进计划，连翻不重复继承
+    const key = ++flipKeyRef.current;
+    setDragDir(0);
+    setFlip({ dir, snap, plan, key });
+    flipAnim.setValue(0);
+    Animated.timing(flipAnim, {
+      toValue: 1, duration: plan.duration,
+      easing: Easing.out(Easing.cubic), useNativeDriver: true,
+    }).start(({ finished }) => {
+      if (finished && flipKeyRef.current === key) {
+        setFlip(null); pageAnim.setValue(0); dragOffsetRef.current = 0;
+      }
+    });
+  };
   const turnPage = (dir, opts = {}) => {
     if (!opts.keepSelection) clearSelection();
+    const snap = currentSnapshot(); // 换页前先拍旧页
     // 用 pageRef 取最新页码：一次手势翻一页，连续手势不依赖渲染时序
     const target = dualPage
       ? (() => {
@@ -346,16 +408,18 @@ export default function ReaderScreen({
       : turnTarget(pageRef.current, dir, pages.length);
     if (target.kind === 'page') {
       setPage(target.page);
-      animateTurn();
+      startFlip(dir, snap);
       const a = anchorOfPage(pages, target.page);
       pageAnchorRef.current = { chapter, para: a.para, offset: a.offset };
       jump(chapter, firstParaOfPage(pages, target.page));
     } else if (target.kind === 'nextChapter') {
-      nextChapter();
+      if (chapter < content.chapters.length - 1) { nextChapter(); startFlip(dir, snap); }
+      else resetPageAnim();
     } else if (chapter > 0) {
       const prevParas = content.chapters[chapter - 1].paragraphs.length;
       jump(chapter - 1, Math.max(0, prevParas - 1));
-    }
+      startFlip(dir, snap);
+    } else resetPageAnim();
   };
   const turnRef = useRef(turnPage);
   turnRef.current = turnPage;
@@ -418,8 +482,14 @@ export default function ReaderScreen({
       if (Math.abs(g.dx) > 12 || Math.abs(g.dy) > 12) {
         if (longPressTimerRef.current) { clearTimeout(longPressTimerRef.current); longPressTimerRef.current = null; }
       }
-      if (Math.abs(g.dx) > Math.abs(g.dy)) {
-        pageAnim.setValue(Math.max(-SCREEN_W * 0.35, Math.min(SCREEN_W * 0.35, g.dx * 0.85))); // 横滑跟手，松手吸附整页/回正
+      if (Math.abs(g.dx) > Math.abs(g.dy) && g.x0 > 28) {
+        // 横滑 1:1 跟手（左边缘 28px 让给右滑返回，不拖页不窥视），
+        // 底层露出相邻页窥视层，松手吸附翻页或回正
+        const off = dragOffset(g.dx, SCREEN_W);
+        dragOffsetRef.current = off;
+        pageAnim.setValue(off);
+        const pd = peekDir(g.dx);
+        setDragDir(prev => (prev === pd ? prev : pd));
       }
     },
     onPanResponderRelease: (_, g) => {
@@ -431,7 +501,7 @@ export default function ReaderScreen({
         setSelecting(false);
         setDragPoint(null);
         setSelMenu('selection');
-        resetPageAnim(160);
+        resetPageAnim(200);
         return;
       }
       const action = classifyPageGesture({
@@ -451,15 +521,15 @@ export default function ReaderScreen({
         }
         if (selectionRef.current) { clearSelection(); return; } // 点空白取消选区
       }
-      if (isEdgeSwipeBack(g)) { onBack && onBack(); resetPageAnim(160); }
+      if (isEdgeSwipeBack(g)) { onBack && onBack(); resetPageAnim(200); }
       else if (action === 'next') turnRef.current(1); // turnPage 内已回正，不再叠加动画
       else if (action === 'prev') turnRef.current(-1);
-      else { if (action === 'bars') setShowBars(v => !v); resetPageAnim(160); }
+      else { if (action === 'bars') setShowBars(v => !v); resetPageAnim(200); }
     },
     onPanResponderTerminate: () => {
       if (longPressTimerRef.current) { clearTimeout(longPressTimerRef.current); longPressTimerRef.current = null; }
       if (selectingRef.current) { selectingRef.current = false; setSelecting(false); setSelMenu('selection'); }
-      resetPageAnim(160);
+      resetPageAnim(200);
     },
   }), [pageAnim]);
 
@@ -757,14 +827,17 @@ export default function ReaderScreen({
   // 当前段落不做块状高亮（用户明确不要「选中状态」）；仅朗读中以文字颜色轻量提示，
   // 自动翻页/滚动跟随保留。用户主动划线仍保留金色底纹，与当前段落提示区分。
   const headingScale = [1, 1.35, 1.2, 1.1];
-  const paraTextStyle = index => [styles.para, {
-    color: index === listenPara ? theme.accent : theme.text,
-    fontSize: settings.fontSize * headingScale[headingLevel(ch.paragraphs[index])],
+  const paraTextStyleFor = (paragraphs, index) => [styles.para, {
+    color: theme.text,
+    fontSize: settings.fontSize * headingScale[headingLevel(paragraphs[index])],
     lineHeight: settings.fontSize * settings.lineHeight,
     fontFamily: fontFamilyOf(settings),
-    fontWeight: headingLevel(ch.paragraphs[index]) ? '700' : (settings.fontWeight || '400'),
+    fontWeight: headingLevel(paragraphs[index]) ? '700' : (settings.fontWeight || '400'),
     textAlign: 'justify',
     marginBottom: settings.paraSpacing ?? READER_LAYOUT.defaultParaSpacing,
+  }];
+  const paraTextStyle = index => [...paraTextStyleFor(ch.paragraphs, index), {
+    color: index === listenPara ? theme.accent : theme.text,
     backgroundColor: readMode === 'scroll' && highlightedParas.has(index) ? 'rgba(196,154,76,0.35)' : 'transparent',
   }];
 
@@ -819,6 +892,53 @@ export default function ReaderScreen({
     </View>
   );
 
+  // 快照页纯文本渲染（窥视层/滑出层共用，不注册选区帧、不挂手势）
+  const renderPlainPage = snap => (
+    <View pointerEvents="none" style={{ flex: 1, width: layout.w || SCREEN_W,
+      backgroundColor: theme.bg,
+      paddingLeft: Math.max(18, settings.marginH ?? READER_LAYOUT.marginH),
+      paddingRight: snap.dualItems ? layout.w / 2 + 12
+        : Math.max(18, settings.marginH ?? READER_LAYOUT.marginH),
+      paddingTop: READER_LAYOUT.topPad, paddingBottom: READER_LAYOUT.bottomReserve }}>
+      {snap.page === 0 && (
+        <Text style={[styles.chapterTitle, { color: theme.text, marginBottom: 16 }]}
+          numberOfLines={2}>{snap.title}</Text>
+      )}
+      {snap.items.map((it, i) => (it.para === 0 && it.first && isDupTitle(it.text, snap.title)) ? null
+        : isImagePara(it.text) ? (
+        <Image key={'snap-img-' + i} source={{ uri: imageUri(imageParaName(it.text)) }}
+          style={{ width: '100%', height: 240, borderRadius: 12, backgroundColor: theme.bg,
+            marginBottom: settings.paraSpacing ?? READER_LAYOUT.defaultParaSpacing }}
+          resizeMode="contain" />
+      ) : (
+        <Text key={'snap-' + i} style={[...paraTextStyleFor(snap.paragraphs, it.para), {
+          marginTop: it.first && headingLevel(it.text) ? 18 : 0,
+          marginBottom: it.last ? (settings.paraSpacing ?? READER_LAYOUT.defaultParaSpacing) : 0,
+        }]}>{it.text}</Text>
+      ))}
+      {!!snap.dualItems && (
+        <View style={{ position: 'absolute', top: READER_LAYOUT.topPad,
+          bottom: READER_LAYOUT.bottomReserve, left: layout.w / 2 + 12,
+          right: settings.marginH ?? READER_LAYOUT.marginH,
+          borderLeftWidth: 0.5, borderLeftColor: theme.line, paddingLeft: 16 }}>
+          {snap.dualItems.map((it, i) => (
+            <Text key={'snap-dual-' + i} style={[...paraTextStyleFor(snap.paragraphs, it.para), {
+              marginBottom: it.last ? (settings.paraSpacing ?? READER_LAYOUT.defaultParaSpacing) : 0,
+            }]}>{it.text}</Text>
+          ))}
+        </View>
+      )}
+      <View style={[styles.pageFooter,
+        { left: settings.marginH ?? READER_LAYOUT.marginH,
+          right: settings.marginH ?? READER_LAYOUT.marginH }]}>
+        <Text style={[styles.pageFooterText, { color: theme.sub }]}>{snap.footerLeft}</Text>
+        <Text style={[styles.pageFooterText, { color: theme.sub }]}>{snap.footerRight}</Text>
+      </View>
+    </View>
+  );
+  const peekSnap = readMode === 'page' && !flip && dragDir !== 0
+    ? adjacentSnapshot(dragDir) : null;
+
   return (
     <View style={[styles.root, { backgroundColor: theme.bg }]}
       onLayout={e => setLayout({ w: e.nativeEvent.layout.width, h: e.nativeEvent.layout.height })}>
@@ -829,8 +949,16 @@ export default function ReaderScreen({
               pageBoxRef.current.measureInWindow((x, y) => { pageOriginRef.current = { x, y }; });
             }
           }}>
+          {!!peekSnap && (
+            <View style={{ position: 'absolute', top: 0, bottom: 0, left: 0, right: 0 }}>
+              {renderPlainPage(peekSnap)}
+            </View>
+          )}
           <Animated.View style={{ flex: 1, width: layout.w || SCREEN_W,
-            transform: [{ translateX: pageAnim }],
+            backgroundColor: theme.bg,
+            transform: [{ translateX: flip
+              ? flipAnim.interpolate({ inputRange: [0, 1], outputRange: [flip.plan.startIn, 0] })
+              : pageAnim }],
             paddingLeft: Math.max(18, settings.marginH ?? READER_LAYOUT.marginH),
             paddingRight: dualPage ? layout.w / 2 + 12 : Math.max(18, settings.marginH ?? READER_LAYOUT.marginH),
             paddingTop: READER_LAYOUT.topPad, paddingBottom: READER_LAYOUT.bottomReserve }}>
@@ -870,16 +998,29 @@ export default function ReaderScreen({
               </View>
             )}
           </Animated.View>
-          <View style={[styles.pageFooter,
+          <Animated.View pointerEvents="none" style={[styles.pageFooter,
             { left: settings.marginH ?? READER_LAYOUT.marginH,
-              right: settings.marginH ?? READER_LAYOUT.marginH }]}>
+              right: settings.marginH ?? READER_LAYOUT.marginH,
+              opacity: barAnim.interpolate({ inputRange: [0, 1], outputRange: [1, 0] }) }]}>
             <Text style={[styles.pageFooterText, { color: theme.sub }]}>
               全书 {percent}%
             </Text>
             <Text style={[styles.pageFooterText, { color: theme.sub }]}>
               {clock} · {page + 1}/{pages.length} 页
             </Text>
-          </View>
+          </Animated.View>
+          {!!flip && (
+            <Animated.View pointerEvents="none" style={{
+              position: 'absolute', top: 0, bottom: 0, left: 0, right: 0,
+              backgroundColor: theme.bg,
+              shadowColor: '#000', shadowOpacity: 0.18, shadowRadius: 12,
+              shadowOffset: { width: flip.dir > 0 ? 4 : -4, height: 0 }, elevation: 6,
+              transform: [{ translateX: flipAnim.interpolate({
+                inputRange: [0, 1], outputRange: [flip.plan.startOut, flip.plan.endOut] }) }],
+            }}>
+              {renderPlainPage(flip.snap)}
+            </Animated.View>
+          )}
         </View>
       ) : (
       <View style={{ flex: 1 }} ref={listBoxRef}
@@ -1046,23 +1187,23 @@ export default function ReaderScreen({
           })()}
 
       <EdgeSwipeBack onBack={onBack} />
-      {/* AI 入口：默认不常驻，呼出工具栏时显示；设置开启常驻则半透明贴边 */}
-      {!selMenu && !selection && (showBars || settings.aiFabAlways) && (
-        <TouchableOpacity style={[styles.aiFab,
-          !showBars && { opacity: 0.45, right: 6 }]} activeOpacity={0.85}
-          onPress={() => onOpenAi && onOpenAi()}>
-          <Text style={styles.aiFabText}>AI</Text>
-        </TouchableOpacity>
+      {/* AI 悬浮球：常驻可拖动贴边、位置记忆；工具栏收起时半透明不挡正文 */}
+      {!selMenu && !selection && !panel && (
+        <AiFab width={layout.w || SCREEN_W} height={layout.h || SCREEN_H}
+          saved={settings.aiFabPos}
+          translucent={!showBars && !settings.aiFabAlways}
+          onSave={p => onSettingsChange({ ...settings, aiFabPos: p })}
+          onPress={() => onOpenAi && onOpenAi()} />
       )}
 
-      {/* 划线/选区覆盖层（根坐标，分页与滚动共用；矩形来自真实片段帧） */}
-      {highlightRects.flatMap(h => h.rects.map((r, ri) => (
+      {/* 划线/选区覆盖层（根坐标，分页与滚动共用；翻页过渡中隐藏防残影） */}
+      {!flip && highlightRects.flatMap(h => h.rects.map((r, ri) => (
         <View key={h.note.id + '-' + ri} pointerEvents="none"
           style={[styles.hlRect, { left: r.x, top: r.y, width: r.w, height: r.h,
             backgroundColor: highlightColor(h.note.color).bg,
             borderBottomColor: highlightColor(h.note.color).dot }]} />
       )))}
-      {selectionRects.map((r, ri) => (
+      {!flip && selectionRects.map((r, ri) => (
         <View key={'sel-' + ri} pointerEvents="none"
           style={[styles.selRect, { left: r.x, top: r.y, width: r.w, height: r.h }]} />
       ))}
@@ -1115,20 +1256,21 @@ export default function ReaderScreen({
       </Modal>
 
       {/* 顶部页眉（微信读书式）：章节标题左、书名右，小字不挤占正文；工具栏弹出时被其覆盖 */}
-      <View pointerEvents="none" style={[styles.pageHeader,
+      <Animated.View pointerEvents="none" style={[styles.pageHeader,
         { left: settings.marginH ?? READER_LAYOUT.marginH,
-          right: settings.marginH ?? READER_LAYOUT.marginH }]}>
+          right: settings.marginH ?? READER_LAYOUT.marginH,
+          opacity: barAnim.interpolate({ inputRange: [0, 1], outputRange: [1, 0] }) }]}>
         <Text style={[styles.pageHeaderText, { color: theme.sub }]} numberOfLines={1}>
           {ch.title}
         </Text>
         <Text style={[styles.pageHeaderText, { color: theme.sub, flexShrink: 1 }]} numberOfLines={1}>
           {book.title}
         </Text>
-      </View>
+      </Animated.View>
 
       <>
           <Animated.View pointerEvents={showBars ? 'auto' : 'none'}
-            style={[styles.topBar, { backgroundColor: theme.bar + 'E6', borderBottomColor: theme.line,
+            style={[styles.topBar, { backgroundColor: theme.bar, borderBottomColor: theme.line,
               opacity: barAnim,
               transform: [{ translateY: barAnim.interpolate({ inputRange: [0, 1], outputRange: [-110, 0] }) }] }]}>
             <TouchableOpacity onPress={onBack} hitSlop={10}>
@@ -1146,7 +1288,7 @@ export default function ReaderScreen({
           </Animated.View>
 
           <Animated.View pointerEvents={showBars ? 'auto' : 'none'}
-            style={[styles.bottomBar, { backgroundColor: theme.bar + 'E6', borderTopColor: theme.line,
+            style={[styles.bottomBar, { backgroundColor: theme.bar, borderTopColor: theme.line,
               opacity: barAnim,
               transform: [{ translateY: barAnim.interpolate({ inputRange: [0, 1], outputRange: [170, 0] }) }] }]}>
             <View style={styles.progressRow}>

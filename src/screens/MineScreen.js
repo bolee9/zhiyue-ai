@@ -5,7 +5,6 @@ import { summarize, formatDuration } from '../core/stats';
 import { bookStatus } from '../core/library';
 import { COLORS } from '../theme';
 import Accordion from '../components/Accordion';
-import Constants from 'expo-constants';
 
 /** 我的 Tab：阅读数据总览入口 / 笔记 / 想读 / 设置 / 版本 */
 export default function MineScreen({ settings, onOpenStats, onOpenNotes, onOpenVocab, onOpenWishlist, onOpenAccount, onOpenSettings, onOpenAi, refreshKey }) {
@@ -66,10 +65,9 @@ export default function MineScreen({ settings, onOpenStats, onOpenNotes, onOpenV
       <Accordion title="智能功能" icon="voice" count={1}>
         <Entry label="AI 助手" value="导图·小测·陪读·脑洞版" onPress={onOpenAi} last />
       </Accordion>
-      <Accordion title="账号与设置" icon="timer" count={3}>
+      <Accordion title="账号与设置" icon="timer" count={2}>
         <Entry label="账号与同步" value="多设备" onPress={onOpenAccount} />
-        <Entry label="设置" value="" onPress={onOpenSettings} />
-        <Entry label="知阅 AI" value={'v' + (Constants.expoConfig?.version || '')} onPress={onOpenSettings} last />
+        <Entry label="设置" value="" onPress={onOpenSettings} last />
       </Accordion>
 
       <Text style={styles.hint}>
@@ -100,3 +98,4 @@ const styles = StyleSheet.create({
   entryValue: { fontSize: 14, lineHeight: 20, color: COLORS.sub },
   hint: { fontSize: 13, lineHeight: 20, color: COLORS.sub, paddingHorizontal: 24, marginTop: 18 },
 });
+

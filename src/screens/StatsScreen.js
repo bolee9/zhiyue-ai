@@ -85,8 +85,8 @@ export default function StatsScreen({ settings, onSettingsChange, onBack, refres
           </View>
         )}
         <View style={[styles.statRow, { marginTop: 22 }]}>
-          <Stat label="阅读时长" value={formatDuration(split.read)} />
-          <Stat label="听书时长" value={formatDuration(split.listen)} />
+          <Stat label="累计阅读" value={formatDuration(split.read)} />
+          <Stat label="累计听书" value={formatDuration(split.listen)} />
           <Stat label="连续阅读" value={sum.streak + ' 天'} />
         </View>
         <View style={[styles.statRow, { marginTop: 22 }]}>
@@ -94,6 +94,7 @@ export default function StatsScreen({ settings, onSettingsChange, onBack, refres
           <Stat label="笔记/划线" value={notesCount + ' 条'} />
           <Stat label="书签" value={bookmarksCount + ' 个'} />
         </View>
+        <Text style={styles.cardHint}>今日 {formatDuration(sum.today)} = 阅读 {formatDuration(sum.todayRead || 0)} + 听书 {formatDuration(sum.todayListen || 0)}（前台每 10 秒记账，朗读中记听书、否则记阅读）</Text>
         <Text style={styles.cardHint}>书架共 {books.length} 本</Text>
       </View>
 

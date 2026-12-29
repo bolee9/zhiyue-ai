@@ -49,9 +49,11 @@ function fileSyncStatusText(status) {
   if (status.phase === 'error') return '文件同步未完成：' + (status.error || '') +
     (status.retryCount ? '（' + status.retryCount + ' 项待重试，下次同步自动重试）' : '');
   if (status.phase === 'done') {
-    return '文件同步完成：上传 ' + (status.uploaded || 0) + ' 本' +
-      (status.deduped ? '（云端已有跳过 ' + status.deduped + ' 本）' : '') +
-      '，下载 ' + (status.downloaded || 0) + ' 本';
+    const parts = [];
+    if (status.uploaded) parts.push('上传 ' + status.uploaded + ' 本');
+    if (status.deduped) parts.push('云端已有跳过 ' + status.deduped + ' 本');
+    if (status.downloaded) parts.push('下载 ' + status.downloaded + ' 本');
+    return parts.length ? '文件同步完成：' + parts.join('，') : ''; // 无传输不显示 0 本行
   }
   return '';
 }

@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useCallback } from 'react';
-import { View, Text, FlatList, TouchableOpacity, StyleSheet } from 'react-native';
+import { View, Text, FlatList, TouchableOpacity, StyleSheet, Alert } from 'react-native';
 import { listBooks, deleteNote } from '../core/store';
 import { COLORS } from '../theme';
 
@@ -48,7 +48,12 @@ export default function NotesScreen({ onBack, onOpenNote, refreshKey }) {
               {!!note.text && <Text style={styles.noteText}>{note.text}</Text>}
             </TouchableOpacity>
             <TouchableOpacity hitSlop={8}
-              onPress={async () => { await deleteNote(book.id, note.id); refresh(); }}>
+              onPress={() => Alert.alert('删除' + (KIND_LABEL[note.kind] || '笔记'),
+                '确定删除这条吗？删除后同步到其他设备，云端回收站保留 30 天。', [
+                  { text: '删除', style: 'destructive',
+                    onPress: async () => { await deleteNote(book.id, note.id); refresh(); } },
+                  { text: '取消', style: 'cancel' },
+                ])}>
               <Text style={styles.deleteBtn}>删除</Text>
             </TouchableOpacity>
           </View>

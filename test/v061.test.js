@@ -50,3 +50,18 @@ ok(normalizeSpeechText('2026年') === '二零二六年', '年份逐位');
 ok(normalizeSpeechText('过了3000年') === '过了三千年', '数量语境按数量读');
 ok(normalizeSpeechText('100000人') === '十万人', '数量词中文读法');
 console.log('v061 active-source ok');
+// 追加3：五细节
+const mine = fs.readFileSync(__dirname + '/../src/screens/MineScreen.js', 'utf8');
+ok(!mine.includes("label=\"知阅 AI\""), '我的页删重复版本号行');
+const stats = require('../src/core/stats');
+const sum = stats.summarize({ days: { [stats.dayKey(Date.now())]: 3600 },
+  readDays: { [stats.dayKey(Date.now())]: 1000 }, listenDays: { [stats.dayKey(Date.now())]: 600 } });
+ok(sum.today === 3600 && sum.todayRead + sum.todayListen === 3600, '今日=阅读+听书拆分对齐');
+const vocabSrc = fs.readFileSync(__dirname + '/../src/screens/VocabScreen.js', 'utf8');
+ok(vocabSrc.includes('chipRow2') && vocabSrc.includes('将导出当前筛选的'), '生词两行筛选+导出提示');
+const notesSrc = fs.readFileSync(__dirname + '/../src/screens/NotesScreen.js', 'utf8');
+ok(notesSrc.includes("Alert.alert('删除'"), '笔记删除二次确认');
+const { fileSyncStatusText } = require('../src/core/fileSync');
+ok(fileSyncStatusText({ phase: 'done', uploaded: 0, downloaded: 0 }) === '', '无传输隐藏0本行');
+ok(fileSyncStatusText({ phase: 'done', uploaded: 2, downloaded: 0 }).includes('上传 2 本'), '有传输显示实际');
+console.log('v061 details ok');

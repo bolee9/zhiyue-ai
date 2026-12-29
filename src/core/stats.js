@@ -74,8 +74,12 @@ function summarize(stats, now) {
   const cur = new Date(today);
   if (!days[dayKey(cur)]) cur.setDate(cur.getDate() - 1);
   while (days[dayKey(cur)] > 0) { streak++; cur.setDate(cur.getDate() - 1); }
+  const todayTotal = secondsOn(stats, today);
+  const todayListen = Math.min(todayTotal, ((stats && stats.listenDays) || {})[dayKey(today)] || 0);
+  // 口径统一：今日 = 阅读 + 听书；旧数据未拆分部分计入阅读，拆分恒对齐
+  const todayRead = todayTotal - todayListen;
   return {
-    today: secondsOn(stats, today),
+    today: todayTotal, todayRead, todayListen,
     week: sumRange(stats, weekStart, today),
     month: sumRange(stats, monthStart, today),
     year: sumRange(stats, yearStart, today),

@@ -157,13 +157,14 @@ export default function VocabScreen({ settings, onBack, onOpenSource }) {
                 placeholder="搜索生词 / 释义 / 书名" placeholderTextColor={COLORS.faint} returnKeyType="search" />
             </View>
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
-              {[{ k: 'all', l: '全部' }, { k: 'due', l: '待复习' }, { k: 'mastered', l: '已掌握' }].map(c => (
+              {[{ k: 'all', l: '全部状态' }, { k: 'due', l: '待复习' }, { k: 'mastered', l: '已掌握' }].map(c => (
                 <TouchableOpacity key={c.k} onPress={() => setStatus(c.k)}
                   style={[styles.chip, status === c.k && styles.chipOn]}>
                   <Text style={[styles.chipText, status === c.k && styles.chipTextOn]}>{c.l}</Text>
                 </TouchableOpacity>
               ))}
-              <View style={styles.chipDivider} />
+            </ScrollView>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow2}>
               <TouchableOpacity onPress={() => setBookFilter('')} style={[styles.chip, !bookFilter && styles.chipOn]}>
                 <Text style={[styles.chipText, !bookFilter && styles.chipTextOn]}>全部书籍</Text>
               </TouchableOpacity>
@@ -181,7 +182,7 @@ export default function VocabScreen({ settings, onBack, onOpenSource }) {
               <TouchableOpacity style={styles.exportBtn} onPress={() => exportFile('anki')}>
                 <Text style={styles.exportText}>导出 Anki tsv</Text>
               </TouchableOpacity>
-              <Text style={styles.exportHint}>导出当前筛选 {filtered.length} 词</Text>
+              <Text style={styles.exportHint}>将导出当前筛选的 {filtered.length} 词，点按钮后选保存位置</Text>
             </View>
 
             <View style={styles.card}>
@@ -291,13 +292,14 @@ const styles = StyleSheet.create({
   btnGhostText: { color: COLORS.accent, fontSize: 15, lineHeight: 21, fontWeight: '600' },
   searchWrap: { marginHorizontal: 20, marginTop: 18, backgroundColor: '#FFFDF7', borderRadius: 12, borderWidth: 0.5, borderColor: COLORS.line, paddingHorizontal: 14 },
   searchInput: { paddingVertical: 12, fontSize: 16, lineHeight: 22, color: COLORS.ink },
-  chipRow: { paddingHorizontal: 20, paddingTop: 12, gap: 8, alignItems: 'center' },
+  chipRow: { paddingHorizontal: 20, paddingTop: 14, gap: 10, alignItems: 'center' },
+  chipRow2: { paddingHorizontal: 20, paddingTop: 10, gap: 10, alignItems: 'center' },
   chip: { borderWidth: 1, borderColor: COLORS.line, borderRadius: 17, paddingHorizontal: 14, paddingVertical: 7, maxWidth: 180 },
   chipOn: { backgroundColor: COLORS.accent, borderColor: COLORS.accent },
   chipText: { fontSize: 13, lineHeight: 18, color: COLORS.ink },
   chipTextOn: { color: '#fff', fontWeight: '600' },
   chipDivider: { width: 1, height: 20, backgroundColor: COLORS.line, marginHorizontal: 2 },
-  exportRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 20, marginTop: 14 },
+  exportRow: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 12, paddingHorizontal: 20, marginTop: 16 },
   exportBtn: { borderWidth: 1, borderColor: COLORS.accent, borderRadius: 17, paddingHorizontal: 14, paddingVertical: 7 },
   exportText: { fontSize: 13, lineHeight: 18, color: COLORS.accent, fontWeight: '600' },
   exportHint: { fontSize: 12, lineHeight: 17, color: COLORS.faint },
@@ -307,7 +309,7 @@ const styles = StyleSheet.create({
   rowMeaning: { fontSize: 14, lineHeight: 20, color: COLORS.ink, marginTop: 3 },
   masteredBadge: { backgroundColor: COLORS.accentSoft, borderRadius: 8, paddingHorizontal: 7, paddingVertical: 2 },
   masteredText: { fontSize: 11, lineHeight: 15, color: COLORS.accent, fontWeight: '700' },
-  actionRow: { flexDirection: 'row', alignItems: 'center', gap: 14, marginTop: 8 },
+  actionRow: { flexDirection: 'row', alignItems: 'center', gap: 20, marginTop: 12 },
   sourceLink: { fontSize: 13, lineHeight: 18, color: COLORS.accent, maxWidth: 150 },
   actionText: { fontSize: 13, lineHeight: 18, color: COLORS.accent, fontWeight: '600' },
   editInput: { borderWidth: 1, borderColor: COLORS.line, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 9, fontSize: 15, lineHeight: 21, color: COLORS.ink, backgroundColor: '#fff' },

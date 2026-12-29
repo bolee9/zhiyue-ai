@@ -73,7 +73,10 @@ export default function AccountScreen({ onBack, onSynced }) {
       const r = await syncNow({ onSettingsApplied: onSynced });
       await refresh();
       if (onSynced) onSynced();
-      flash('✓ 同步完成（拉取 ' + (r.pulled || 0) + ' 条，推送 ' + (r.pushed || 0) + ' 条）');
+      const pulled = r.pulled || 0; const pushed = r.pushed || 0;
+      flash(pulled + pushed === 0 ? '✓ 已是最新，无需同步'
+        : '✓ 同步完成' + (pulled ? '，拉取 ' + pulled + ' 条' : '') +
+          (pushed ? '，推送 ' + pushed + ' 条' : ''));
     } catch (e) {
       await refresh();
       Alert.alert('同步失败', e.message);

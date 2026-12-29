@@ -239,3 +239,14 @@ user_settings 载荷；备份含 playHistory。
 播放历史；继续收听主卡文案去重（完整一行+细进度条）；播客最新节目稳定
 排序（发布时间倒序、同刻订阅名+id 定序、无日期沉底）+节目本地缓存
 先上屏防闪烁消失跳回。
+
+## v0.6.1 翻页排版抖动消除（2026-12-29 真机反馈）
+根因：邻页/翻页中当前页整段单 Text+justify 两端对齐，落定后换逐字形簇
+flexWrap 左对齐；标题行高倍率（plain 无 1.25）、首行缩进（全角空格 vs
+占位 View）、行宽（segRow paddingRight:2）三处不一致，动画前后两套几何。
+修复：core/readerTextStyle 唯一锁定样式（fontFamily/fontSize/fontWeight/
+lineHeight/includeFontPadding 冻结），邻页预渲染/翻页中/落定选区页/双页
+右页共用同一字形簇行结构（PlainSegText 无 onLayout 异步测量、memo），
+allowFontScaling=false 锁系统字号；无 adjustsFontSizeToFit/onTextLayout。
+代价：正文不再两端对齐（左对齐），换像素稳定。test/v061（18 项）。
+待真机：正反翻/连翻文字不再跳动、选区几何不受影响。

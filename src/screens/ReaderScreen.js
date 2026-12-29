@@ -33,6 +33,7 @@ import { isEdgeSwipeBack } from '../core/edgeSwipe';
 import { dragOffset, flipPlan, stripFlipStart, stripRest, fabPairBottom,
   createFlipQueue, footerModel, crossChapterPage } from '../core/pageFlip';
 import { StatusBar } from 'expo-status-bar';
+import { readerTextStyles } from '../core/readerTextStyle';
 import { updateBook, addNote, deleteNote, updateNote, loadVocab, saveVocab } from '../core/store';
 import { lookupWord } from '../core/dict';
 import { addVocab, quoteCardSvg } from '../core/advanced';
@@ -934,14 +935,15 @@ export default function ReaderScreen({
 
   // 当前段落不做块状高亮（用户明确不要「选中状态」）；仅朗读中以文字颜色轻量提示，
   // 自动翻页/滚动跟随保留。用户主动划线仍保留金色底纹，与当前段落提示区分。
-  const headingScale = [1, 1.35, 1.2, 1.1];
-  const paraTextStyleFor = (paragraphs, index) => [styles.para, {
+  // v0.6.1 锁定样式唯一来源：邻页预渲染/翻页中/落定选区页共用同一份，
+  // 杜绝动画前后两套几何（justify 整段 vs 逐簇左对齐）致切页文字跳动
+  const segStyles = useMemo(() => readerTextStyles({
+    fontSize: settings.fontSize, lineHeight: settings.lineHeight,
+    fontWeight: settings.fontWeight, fontFamily: fontFamilyOf(settings),
     color: theme.text,
-    fontSize: settings.fontSize * headingScale[headingLevel(paragraphs[index])],
-    lineHeight: settings.fontSize * settings.lineHeight,
-    fontFamily: fontFamilyOf(settings),
-    fontWeight: headingLevel(paragraphs[index]) ? '700' : (settings.fontWeight || '400'),
-    textAlign: 'justify',
+  }), [theme.text, settings.fontSize, settings.lineHeight, settings.fontFamily, settings.fontWeight]);
+  const paraTextStyleFor = (paragraphs, index) => [styles.para,
+    segStyles[headingLevel(paragraphs[index])], {
     marginBottom: settings.paraSpacing ?? READER_LAYOUT.defaultParaSpacing,
   }];
   const paraTextStyle = index => [...paraTextStyleFor(ch.paragraphs, index), {
@@ -981,36 +983,37 @@ export default function ReaderScreen({
   // 字形片段行：逐簇渲染并记录真实帧（选区命中/高亮的唯一几何来源）
   // 片段样式按标题层级缓存（稳定引用让 SegmentText memo 真正生效，
   // 父级重渲染不再逐字重绘）
-  const segStyles = useMemo(() => [0, 1, 2, 3].map(hl => ({
-    color: theme.text,
-    fontSize: settings.fontSize * [1, 1.35, 1.2, 1.1][hl],
-    lineHeight: settings.fontSize * settings.lineHeight * (hl ? 1.25 : 1),
-    fontFamily: fontFamilyOf(settings),
-    fontWeight: hl ? '700' : (settings.fontWeight || '400'),
-    textAlign: 'justify',
-  })), [theme.text, settings.fontSize, settings.lineHeight, settings.fontFamily, settings.fontWeight]);
   const segStyleListen = useMemo(() => ({ ...segStyles[0], color: theme.accent }),
     [segStyles, theme.accent]);
   const segStyle = index => (index === listenPara && !headingLevel(ch.paragraphs[index])
     ? segStyleListen : segStyles[headingLevel(ch.paragraphs[index])]);
+  const plainSegStyle = paraText => segStyles[headingLevel(paraText)];
   const stableSegLayout = useRef((key, para, start, end, f) => {
     registerSegFrame(key, { para, start, end }, f);
   }).current;
   const indentPx = (settings.firstLineIndent || 0) * settings.fontSize;
-  const renderSegments = (rowKey, para, text, baseOffset, first) => (
+  // 同一字形簇行结构：interactive=落定当前页（登记选区帧），
+  // 非 interactive=邻页/翻页中预渲染（无 onLayout、无异步测量回写）。
+  // 两者样式/缩进/行宽完全一致，动画前后像素位置恒定不重排。
+  const renderClusterRow = (rowKey, para, paraText, text, baseOffset, first, interactive) => (
     <View key={rowKey} style={styles.segRow}>
-      {!!first && indentPx > 0 && !headingLevel(ch.paragraphs[para]) && (
+      {!!first && indentPx > 0 && !headingLevel(paraText) && (
         <View style={{ width: indentPx, height: 1 }} />
       )}
-      {segmentText(text).map(seg => (
+      {segmentText(text).map(seg => interactive ? (
         <SegmentText key={rowKey + ':' + seg.start}
           text={seg.text} style={segStyle(para)}
           segKey={rowKey + ':' + seg.start} para={para}
           start={baseOffset + seg.start} end={baseOffset + seg.end}
           onSegLayout={stableSegLayout} />
+      ) : (
+        <PlainSegText key={rowKey + ':' + seg.start}
+          text={seg.text} style={plainSegStyle(paraText)} />
       ))}
     </View>
   );
+  const renderSegments = (rowKey, para, text, baseOffset, first) =>
+    renderClusterRow(rowKey, para, ch.paragraphs[para], text, baseOffset, first, true);
 
   // 快照页纯文本渲染（窥视层/滑出层共用，不注册选区帧、不挂手势）
   const renderPlainPage = snap => (
@@ -1031,10 +1034,11 @@ export default function ReaderScreen({
             marginBottom: settings.paraSpacing ?? READER_LAYOUT.defaultParaSpacing }}
           resizeMode="contain" />
       ) : (
-        <Text key={'snap-' + i} style={[...paraTextStyleFor(snap.paragraphs, it.para), {
+        <View key={'snap-' + i} style={{
           marginTop: it.first && headingLevel(it.text) ? 18 : 0,
-          marginBottom: it.last ? (settings.paraSpacing ?? READER_LAYOUT.defaultParaSpacing) : 0,
-        }]}>{(it.first && indentPx > 0 && !headingLevel(it.text) ? '\u3000'.repeat(settings.firstLineIndent || 0) : '') + it.text}</Text>
+          marginBottom: it.last ? (settings.paraSpacing ?? READER_LAYOUT.defaultParaSpacing) : 0 }}>
+          {renderClusterRow('snap-' + i, it.para, snap.paragraphs[it.para], it.text, it.start, it.first, false)}
+        </View>
       ))}
       {!!snap.dualItems && (
         <View style={{ position: 'absolute', top: READER_LAYOUT.topPad,
@@ -1042,9 +1046,10 @@ export default function ReaderScreen({
           right: settings.marginH ?? READER_LAYOUT.marginH,
           borderLeftWidth: 0.5, borderLeftColor: theme.line, paddingLeft: 16 }}>
           {snap.dualItems.map((it, i) => (
-            <Text key={'snap-dual-' + i} style={[...paraTextStyleFor(snap.paragraphs, it.para), {
-              marginBottom: it.last ? (settings.paraSpacing ?? READER_LAYOUT.defaultParaSpacing) : 0,
-            }]}>{it.text}</Text>
+            <View key={'snap-dual-' + i} style={{
+              marginBottom: it.last ? (settings.paraSpacing ?? READER_LAYOUT.defaultParaSpacing) : 0 }}>
+              {renderClusterRow('snap-dual-' + i, it.para, snap.paragraphs[it.para], it.text, it.start, it.first, false)}
+            </View>
           ))}
         </View>
       )}
@@ -1193,10 +1198,10 @@ export default function ReaderScreen({
                 right: settings.marginH ?? READER_LAYOUT.marginH,
                 borderLeftWidth: 0.5, borderLeftColor: theme.line, paddingLeft: 16 }}>
                 {(pages[page + 1]?.items || []).map((it, i) => (
-                  <Text key={'dual-' + i} style={[...paraTextStyle(it.para),
-                    { marginBottom: it.last ? (settings.paraSpacing ?? READER_LAYOUT.defaultParaSpacing) : 0 }]}>
-                    {it.text}
-                  </Text>
+                  <View key={'dual-' + i} style={{
+                    marginBottom: it.last ? (settings.paraSpacing ?? READER_LAYOUT.defaultParaSpacing) : 0 }}>
+                    {renderClusterRow('dual-' + i, it.para, ch.paragraphs[it.para], it.text, it.start, it.first, false)}
+                  </View>
                 ))}
               </View>
             )}
@@ -2194,11 +2199,16 @@ export default function ReaderScreen({
   );
 }
 
+/** 预渲染字形簇（邻页/翻页中）：与 SegmentText 同样式同结构，无 onLayout 测量 */
+const PlainSegText = React.memo(function PlainSegText({ text, style }) {
+  return <Text style={style} allowFontScaling={false}>{text}</Text>;
+});
+
 /** 选区手柄：圆点+竖线，可拖动精确调整起止字；拒绝父级手势抢占 */
 /** 单个字形簇片段：真实布局帧是选区命中的唯一几何来源 */
 const SegmentText = React.memo(function SegmentText({ text, style, segKey, para, start, end, onSegLayout }) {
   return (
-    <Text style={style}
+    <Text style={style} allowFontScaling={false}
       onLayout={e => onSegLayout(segKey, para, start, end, e.nativeEvent.layout)}>
       {text}
     </Text>
@@ -2344,7 +2354,7 @@ const styles = StyleSheet.create({
   chapterTitle: { fontSize: 22, fontWeight: '700', lineHeight: 30 },
   chapterMeta: { fontSize: 12, lineHeight: 17, marginTop: 8 },
   para: { marginBottom: 16, textAlign: 'left', borderRadius: 4 },
-  segRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'flex-start', width: '100%', paddingRight: 2 },
+  segRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'flex-start', width: '100%' },
   aiFab: { position: 'absolute', right: 16, bottom: 96, width: 46, height: 46,
            borderRadius: 23, backgroundColor: 'rgba(31,61,51,0.92)',
            alignItems: 'center', justifyContent: 'center',

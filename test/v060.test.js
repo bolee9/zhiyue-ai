@@ -1,5 +1,5 @@
 'use strict';
-/* v0.6.0 Google Drive 备份：纯逻辑 + 源码级锁定 */
+/* v0.6.1 Google Drive 备份：纯逻辑 + 源码级锁定 */
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
@@ -88,11 +88,11 @@ ok(/Google Drive 备份/.test(settings) && /立即备份/.test(settings) &&
 const app = fs.readFileSync(path.join(root, 'App.js'), 'utf8');
 ok(/maybeAutoBackup\(settingsRef\.current\)/.test(app), 'App 前台检查自动备份');
 const appJson = JSON.parse(fs.readFileSync(path.join(root, 'app.json'), 'utf8'));
-ok(appJson.expo.version === '0.6.0', '版本号 0.6.0');
+ok(appJson.expo.version === '0.6.1', '版本号 0.6.1');
 ok(JSON.stringify(appJson).includes(d.GOOGLE_IOS_REDIRECT_SCHEME), 'iOS 回调 scheme 入 app.json');
 ok(appJson.expo.extra.googleIosClientId === d.GOOGLE_IOS_CLIENT_ID, 'extra iOS Client ID');
 const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
-ok(pkg.version === '0.6.0' && pkg.dependencies['expo-auth-session'] &&
+ok(pkg.version === '0.6.1' && pkg.dependencies['expo-auth-session'] &&
   pkg.dependencies['expo-web-browser'] && pkg.dependencies['expo-crypto'] &&
   pkg.dependencies['expo-network'], '依赖与版本');
 

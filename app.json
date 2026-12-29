@@ -52,7 +52,7 @@
     "scheme": "zhiyueai",
     "slug": "zhiyue-ai",
     "userInterfaceStyle": "automatic",
-    "version": "0.6.0",
+    "version": "0.6.1",
     "extra": {
       "googleIosClientId": "188772348723-km78sl8egt1d75brjd0leg13rihe7omt.apps.googleusercontent.com",
       "googleWebClientId": "188772348723-4al9j3hep6ufsd7ouqpuleqq2iq4qi78.apps.googleusercontent.com"

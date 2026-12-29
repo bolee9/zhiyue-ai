@@ -23,7 +23,7 @@ import BookCover from '../components/BookCover';
 import {
   READER_TABS, panelHeight, sliderValue, sliderRatio, formatRemaining,
   tocLevel, PAPER_TEXTURES, paperTexture, effectiveSettings, applyReaderSettings,
-  chapterAtRatio,
+  chapterAtRatio, isShortPanel,
 } from '../core/readerChrome';
 import { loadStats } from '../core/store';
 import { summarize, formatDuration } from '../core/stats';
@@ -81,6 +81,7 @@ export default function ReaderScreen({
   const [tocTab, setTocTab] = useState('toc'); // search | toc | outline
   const [aaSub, setAaSub] = useState(null); // font | indent | flip | more
   const [panelExpanded, setPanelExpanded] = useState(false);
+  const [panelH, setPanelH] = useState(0); // 短面板实测高度（双圆钮上移定位）
   const [progressPreview, setProgressPreview] = useState(null); // 拖动预览章节
   const [noteQuery, setNoteQuery] = useState('');
   const [readerStats, setReaderStats] = useState(null);
@@ -1462,7 +1463,7 @@ export default function ReaderScreen({
           面板展开时上移到面板上沿上方，绝不压面板边缘（上拉全屏时隐藏） */}
       {showBars && !selMenu && !selection && !panelExpanded && (
         <View style={[styles.fabPair, {
-          bottom: fabPairBottom(panel ? panelHeight(layout.h || SCREEN_H, false) : 0),
+          bottom: fabPairBottom(panel ? (panelH || panelHeight(layout.h || SCREEN_H, false)) : 0),
         }]}>
           <TouchableOpacity style={styles.pairFab} hitSlop={6}
             onPress={() => onOpenAi && onOpenAi()}>
@@ -1477,8 +1478,12 @@ export default function ReaderScreen({
 
       {/* 底部半屏面板（非 Modal：上半屏正文实时可见，调样式即时预览） */}
       {!!panel && (
-        <View style={[styles.readerPanel, {
-          height: panelHeight(layout.h || SCREEN_H, panelExpanded),
+        <View onLayout={e => setPanelH(e.nativeEvent.layout.height)}
+          style={[styles.readerPanel, {
+          // 短面板自适应高度去空白（上限44%），长面板固定44%/上拉78%
+          ...(isShortPanel(panel) && !panelExpanded
+            ? { maxHeight: panelHeight(layout.h || SCREEN_H, false), paddingBottom: 18 }
+            : { height: panelHeight(layout.h || SCREEN_H, panelExpanded) }),
           backgroundColor: theme.bar, borderTopColor: theme.line,
         }]}>
           <TouchableOpacity hitSlop={10} style={styles.panelHandleWrap}
@@ -1709,6 +1714,13 @@ export default function ReaderScreen({
                   : ch.title}
                 {progressPreview != null && progressPreview !== chapter ? '（松手跳转）' : ''}
               </Text>
+              <View style={styles.progressSliderRow}>
+                <TouchableOpacity onPress={prevChapter} disabled={chapter === 0} hitSlop={8}
+                  style={styles.chapterSideBtn}>
+                  <Text style={{ color: chapter === 0 ? theme.sub : theme.accent,
+                    fontSize: 14, fontWeight: '600' }}>‹ 上一章</Text>
+                </TouchableOpacity>
+                <View style={{ flex: 1 }}>
               <ReaderSlider theme={theme}
                 ratio={progressPreview != null
                   ? (content.chapters.length > 1
@@ -1721,7 +1733,20 @@ export default function ReaderScreen({
                   setProgressPreview(null);
                   if (target !== chapter) jump(target, 0);
                 }} />
-              <View style={styles.progressBtnRow}>
+                </View>
+                <TouchableOpacity onPress={nextChapter} hitSlop={8}
+                  disabled={chapter >= content.chapters.length - 1}
+                  style={styles.chapterSideBtn}>
+                  <Text style={{ fontSize: 14, fontWeight: '600',
+                    color: chapter >= content.chapters.length - 1 ? theme.sub : theme.accent }}>
+                    下一章 ›</Text>
+                </TouchableOpacity>
+              </View>
+              <Text style={{ color: theme.sub, fontSize: 12, textAlign: 'center', marginTop: 2 }}>
+                {readMode === 'page' ? `第 ${page + 1}/${pages.length} 页`
+                  : `第 ${paragraph + 1}/${ch.paragraphs.length} 段`}
+                {' · '}第 {chapter + 1}/{content.chapters.length} 章</Text>
+              <View style={[styles.progressBtnRow, { marginTop: 18 }]}>
                 <TouchableOpacity style={[styles.panelGhostBtn, { borderColor: theme.line, flex: 1 }]}
                   onPress={() => { setPanel('book'); setPanelExpanded(true); }}>
                   <Text style={{ color: theme.accent, fontSize: 15, fontWeight: '600' }}>
@@ -1735,22 +1760,6 @@ export default function ReaderScreen({
                   <Text style={{ fontSize: 15, fontWeight: '600',
                     color: settings.autoFlipSec ? (theme.onAccent || '#fff') : theme.accent }}>
                     {settings.autoFlipSec ? '自动翻页中 · 15秒/页' : '开启自动翻页'}</Text>
-                </TouchableOpacity>
-              </View>
-              <View style={[styles.progressBtnRow, { marginTop: 4 }]}>
-                <TouchableOpacity onPress={prevChapter} disabled={chapter === 0} hitSlop={8}>
-                  <Text style={{ color: chapter === 0 ? theme.sub : theme.accent, fontSize: 14 }}>
-                    ‹ 上一章</Text>
-                </TouchableOpacity>
-                <Text style={{ color: theme.sub, fontSize: 12 }}>
-                  {readMode === 'page' ? `第 ${page + 1}/${pages.length} 页`
-                    : `第 ${paragraph + 1}/${ch.paragraphs.length} 段`}
-                  {' · '}第 {chapter + 1}/{content.chapters.length} 章</Text>
-                <TouchableOpacity onPress={nextChapter}
-                  disabled={chapter >= content.chapters.length - 1} hitSlop={8}>
-                  <Text style={{ fontSize: 14,
-                    color: chapter >= content.chapters.length - 1 ? theme.sub : theme.accent }}>
-                    下一章 ›</Text>
                 </TouchableOpacity>
               </View>
             </View>
@@ -2445,6 +2454,8 @@ const styles = StyleSheet.create({
   statCol: { flex: 1, alignItems: 'center' },
   statNum: { fontSize: 21, lineHeight: 28, fontWeight: '700' },
   statLabel: { fontSize: 12, lineHeight: 17, marginTop: 3, textAlign: 'center' },
+  progressSliderRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 6 },
+  chapterSideBtn: { paddingVertical: 8 },
   progressBtnRow: { flexDirection: 'row', gap: 12, marginTop: 16,
     alignItems: 'center', justifyContent: 'space-between' },
   panelPrimaryBtn: { borderRadius: 22, paddingVertical: 13, alignItems: 'center',

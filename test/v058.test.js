@@ -30,3 +30,10 @@ ok(reader.includes('prevSnap') && reader.includes('nextSnap'), '邻页预挂载'
 ok(!reader.includes('setDragDir'), '拖动中零setState');
 ok(app.includes('showPlayer: true'), '听按钮直达播放页');
 console.log('v058 ok', n);
+// 短面板自适应
+const rc = require('../src/core/readerChrome');
+ok(rc.isShortPanel('progress') && rc.isShortPanel('brightness') && rc.isShortPanel('aa'), '短面板集合');
+ok(!rc.isShortPanel('toc') && !rc.isShortPanel('book'), '长面板不自适应');
+ok(reader.includes('maxHeight: panelHeight') && reader.includes('isShortPanel(panel)'), '短面板height auto上限');
+ok(reader.includes('progressSliderRow') && reader.includes('chapterSideBtn'), '上下章在进度条两侧');
+console.log('v058 short-panel ok');

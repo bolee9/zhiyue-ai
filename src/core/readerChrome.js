@@ -7,6 +7,9 @@
 /** 底部半屏面板高度：默认 44% 屏高（露出上半屏正文），上拉展开 78% */
 const PANEL_RATIO = 0.44;
 const PANEL_EXPANDED_RATIO = 0.78;
+/** 短面板（进度/亮度/A排版）：高度自适应内容、去多余空白，上限 44% 屏高 */
+const SHORT_PANELS = ['progress', 'brightness', 'aa'];
+function isShortPanel(key) { return SHORT_PANELS.includes(key); }
 function panelHeight(screenH, expanded) {
   const h = Math.max(0, screenH || 0);
   return Math.round(h * (expanded ? PANEL_EXPANDED_RATIO : PANEL_RATIO));
@@ -128,7 +131,7 @@ function chapterAtRatio(ratio, chapterCount) {
 }
 
 module.exports = {
-  PANEL_RATIO, PANEL_EXPANDED_RATIO, panelHeight, READER_TABS,
+  PANEL_RATIO, PANEL_EXPANDED_RATIO, panelHeight, READER_TABS, SHORT_PANELS, isShortPanel,
   sliderValue, sliderRatio, remainingMinutes, formatRemaining,
   tocLevel, PAPER_TEXTURES, paperTexture,
   PER_BOOK_KEYS, effectiveSettings, applyReaderSettings, chapterAtRatio,

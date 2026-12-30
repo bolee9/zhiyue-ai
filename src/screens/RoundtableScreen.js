@@ -11,6 +11,7 @@ import { synthesizeWithConfig } from '../core/tts';
 import { chooseTtsPlan } from '../core/podcastGen';
 import { TOPIC_SUGGESTIONS, buildDebatePrompt, parseDebate, bookColor } from '../core/roundtable';
 import { COLORS } from '../theme';
+import BookPicker from '../components/BookPicker';
 
 /** 书架圆桌会（页内全屏，非 Modal）：2-4 本书代表辩论，可追问再辩、转播客入合集 */
 export default function RoundtableScreen({ settings, onBack, onOpenSettings, onPlayEpisode }) {
@@ -30,13 +31,10 @@ export default function RoundtableScreen({ settings, onBack, onOpenSettings, onP
     }).catch(() => {});
   }, []);
 
-  const toggleBook = id => {
-    setSelected(sel => {
-      if (sel.includes(id)) return sel.filter(x => x !== id);
-      if (sel.length >= 4) { Alert.alert('最多 4 本', '圆桌会勾选 2~4 本书'); return sel; }
-      return [...sel, id];
-    });
-  };
+  // 统一选书组件（收起式多选）：value 按已选顺序传书对象，回调存回 id 数组；
+  // 圆桌会无正文也能凭书名作者辩论，故 allowMissingContent（卡片仍标注未下载）
+  const selectedBooks = selected
+    .map(id => books.find(b => b.id === id)).filter(Boolean);
 
   const needAi = () => {
     if (isAiConfigured(settings)) return false;
@@ -149,16 +147,13 @@ export default function RoundtableScreen({ settings, onBack, onOpenSettings, onP
       <Text style={styles.hint}>勾选 2~4 本书，每本书派代表基于书中观点辩论。</Text>
 
       <View style={styles.card}>
-        <Text style={styles.cardTitle}>参会书籍（{selected.length}/4）</Text>
-        {books.map(b => (
-          <TouchableOpacity key={b.id} style={styles.bookRow} onPress={() => toggleBook(b.id)}>
-            <Text style={[styles.check, selected.includes(b.id) && styles.checkOn]}>
-              {selected.includes(b.id) ? '✓' : ''}
-            </Text>
-            <Text style={styles.bookTitle} numberOfLines={1}>{b.title}</Text>
-          </TouchableOpacity>
-        ))}
-        {books.length === 0 && <Text style={styles.hint}>书架还没有书。</Text>}
+        <Text style={styles.cardTitle}>参会书籍</Text>
+        <View style={{ marginTop: 12 }}>
+          <BookPicker books={books} multiple max={4} allowMissingContent
+            value={selectedBooks} title="选择参会书籍"
+            placeholder="添加参会书籍"
+            onChange={list => setSelected(list.map(b => b.id))} />
+        </View>
         <Text style={[styles.cardTitle, { marginTop: 16 }]}>辩题</Text>
         <TextInput style={styles.input} value={topic} onChangeText={setTopic}
           placeholder="输入辩题，如：消费是自由还是束缚？" placeholderTextColor={COLORS.faint} />
@@ -214,12 +209,6 @@ const styles = StyleSheet.create({
   card: { marginHorizontal: 20, marginTop: 18, backgroundColor: '#FFFDF7', borderRadius: 16,
           borderWidth: 0.5, borderColor: COLORS.line, padding: 18 },
   cardTitle: { fontSize: 16, lineHeight: 22, fontWeight: '700', color: COLORS.ink },
-  bookRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 10,
-             borderBottomWidth: 0.5, borderBottomColor: COLORS.line },
-  check: { width: 24, height: 24, borderRadius: 12, borderWidth: 1.5, borderColor: COLORS.line,
-           textAlign: 'center', lineHeight: 22, color: '#fff', overflow: 'hidden' },
-  checkOn: { backgroundColor: COLORS.accent, borderColor: COLORS.accent },
-  bookTitle: { flex: 1, fontSize: 15, lineHeight: 21, color: COLORS.ink },
   input: { borderWidth: 0.5, borderColor: COLORS.line, borderRadius: 10, paddingHorizontal: 12,
            paddingVertical: 11, fontSize: 15, lineHeight: 21, color: COLORS.ink, marginTop: 10,
            backgroundColor: '#fff' },

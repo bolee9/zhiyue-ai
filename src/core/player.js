@@ -4,6 +4,8 @@ import { saveListenProgress } from './store';
 import { resolveListenStart } from './listen';
 import { splitLongParagraph } from './textChunks';
 import { planChunk } from './smartSpeech';
+import listen068 from './listen068';
+const { preprocessSpeechText, effectiveParaPauseMs } = listen068;
 
 /** 预取深度：提前合成下 5 个片段（跨段跨章），段间/章间不再等合成 */
 export const PREFETCH_DEPTH = 5;
@@ -129,7 +131,13 @@ export class Player {
         return;
       }
     }
-    const chunks = splitLongParagraph(ch.paragraphs[this.paragraph]);
+    const pre = preprocessSpeechText(ch.paragraphs[this.paragraph], {
+      skipLongPause: !!this.settings.ttsSkipLongPause,
+      skipTitleRepeat: !!this.settings.ttsSkipTitle,
+      chapterTitle: ch.title,
+    });
+    if (pre.skip) { this.paragraph++; this.speakCurrent(); return; }
+    const chunks = splitLongParagraph(pre.text);
     this.chunkQueue = chunks.slice(1);
     this.speakChunk(chunks[0]);
   }
@@ -158,7 +166,13 @@ export class Player {
       for (let p = fromPara; p < ch.paragraphs.length && upcoming.length < PREFETCH_DEPTH; p++) {
         const t = ch.paragraphs[p];
         if (typeof t === 'string' && t.startsWith('\u0001IMG:')) continue;
-        for (const c of splitLongParagraph(t)) {
+        const preT = preprocessSpeechText(t, {
+          skipLongPause: !!this.settings.ttsSkipLongPause,
+          skipTitleRepeat: !!this.settings.ttsSkipTitle,
+          chapterTitle: ch.title,
+        });
+        if (preT.skip) continue;
+        for (const c of splitLongParagraph(preT.text)) {
           if (c.trim()) upcoming.push({ text: c, isTitle: false });
           if (upcoming.length >= PREFETCH_DEPTH) break;
         }
@@ -205,7 +219,7 @@ export class Player {
         }
         if (this.chunkQueue.length) { this.speakChunk(this.chunkQueue.shift()); return; }
         // 段落间停顿（可调，默认 0）
-        const pauseMs = Number(this.settings.ttsParaPauseMs) || 0;
+        const pauseMs = effectiveParaPauseMs(this.settings);
         const advance = () => { this.paragraph++; this.speakCurrent(); };
         if (pauseMs > 0) this.scheduleAdvance(advance, pauseMs);
         else advance();

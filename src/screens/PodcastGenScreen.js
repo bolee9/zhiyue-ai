@@ -1,11 +1,13 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { SCREEN_GEO } from '../components/screenGeo';
+import BookPicker from '../components/BookPicker';
 import {
   View, Text, TouchableOpacity, StyleSheet, ScrollView, TextInput, Alert,
   ActivityIndicator, useWindowDimensions,
 } from 'react-native';
 import { Audio } from 'expo-av';
-import { listBooks, loadBookContent } from '../core/store';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { listBooks, loadBookContent, loadGeneratedPodcasts } from '../core/store';
 import { isAiConfigured, getAiService } from '../core/ai';
 import { synthesizeWithConfig, initAudioMode } from '../core/tts';
 import {
@@ -20,17 +22,29 @@ import {
 import {
   subscribeGenQueue, enqueueGenJobs, pauseGenJob, resumeGenJob,
   cancelGenJob, retryGenJob, pauseAllGenJobs, cancelAllGenJobs,
+  clearFinishedGenJobs,
 } from '../core/podcastGenRunner';
+import {
+  DRAFT_KEY, PRESETS_KEY, SAMPLE_SECONDS, buildConfigSummary,
+  sampleScript, sampleCostHint, serializeDraft, parseDraft,
+  isDraftMeaningful, draftSummaryText, draftFingerprint,
+  createPreset, addPreset, removePreset, parsePresets, presetLabel,
+  applyPreset, queueRows, queueSummaryText, segmentRowModel,
+  speakerStats, reestimateScript, historyRows, resolveReuseScope,
+} from '../core/podcastGen068';
 import BookCover from '../components/BookCover';
 import { COLORS } from '../theme';
 
 const TRIAL_TEXT = '你好，这是知阅 AI 双人播客的主播试听。';
 
 /**
- * AI 生成双人对话播客（v0.6.7 第二批）：
+ * AI 生成双人对话播客（v0.6.7 第二批 + v0.6.8 界面优化七项）：
  * 选书（网格+搜索）→ 范围（单章/多选/整本精华/连续剧）→ 双主播+风格+时长
  * → 剧本预览微调（可折叠）→ 加入后台生成队列（可离开页面，完成后跳播客列表）。
- * 所有付费调用（AI 剧本/合成/试听/连续剧）先费用确认；试听走 TTS 缓存不重复付费。
+ * v0.6.8：顶部常驻配置摘要条（点按跳配置区）、30 秒样片试听、草稿自动
+ * 保存恢复、常用组合预设、队列可视化、剧本分色统计重估、生成记录参数复用。
+ * 所有付费调用（AI 剧本/合成/试听/样片/连续剧）先费用确认；试听与整段
+ * 样片走 TTS 缓存不重复付费。生成按钮固定底部常驻，不随长剧本滚走。
  */
 export default function PodcastGenScreen({ settings, onSettingsChange, initialBook,
   initialContent, onBack, onOpenSettings, onJumpToGenerated }) {
@@ -51,27 +65,145 @@ export default function PodcastGenScreen({ settings, onSettingsChange, initialBo
   const [hostTab, setHostTab] = useState('a');
   const [hostsOpen, setHostsOpen] = useState(false);
   const [trialBusy, setTrialBusy] = useState('');
+  const [presets, setPresets] = useState([]);
+  const [presetName, setPresetName] = useState('');
+  const [history, setHistory] = useState([]);
+  const [historyExpanded, setHistoryExpanded] = useState(false);
+  const [draftBanner, setDraftBanner] = useState('');
+  const [sampleBusy, setSampleBusy] = useState(false);
+  const [samplePlaying, setSamplePlaying] = useState(false);
   const trialSoundRef = useRef(null);
+  const scrollRef = useRef(null);
+  const sectionY = useRef({});
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
+  const draftReadyRef = useRef(false);
+  const clearedFingerprintRef = useRef('');
+  const sampleStopRef = useRef(false);
+  const sampleSoundRef = useRef(null);
+  const sampleResolveRef = useRef(null);
 
   const hosts = normalizeHosts(settings.podcastHosts);
   const style = settings.podcastStyle || 'explain';
   const minutes = settings.podcastMinutes || 10;
   const synthMode = settings.podcastSynthMode || 'dual';
   const introOutro = settings.podcastIntroOutro !== false;
-  const setSetting = patch => onSettingsChange && onSettingsChange({ ...settings, ...patch });
+  const setSetting = patch => onSettingsChange &&
+    onSettingsChange({ ...settingsRef.current, ...patch });
+  const currentConfig = { hosts, style, minutes, synthMode, introOutro, mode };
+  const draftState = {
+    bookId: book ? book.id : '', bookTitle: book ? book.title : '',
+    mode, chapterIdx, selected, hosts, style, minutes, synthMode,
+    introOutro, script, aiActual,
+  };
+
+  const loadHistory = () => {
+    loadGeneratedPodcasts()
+      .then(l => setHistory(Array.isArray(l) ? l : []))
+      .catch(() => {});
+  };
+
+  /** 草稿恢复：父级指定了书且与草稿不同时不覆盖（草稿保留待下次进入） */
+  const restoreDraft = async (draft, bookList) => {
+    if (initialBook && draft.bookId && draft.bookId !== initialBook.id) return;
+    setSetting({ podcastHosts: draft.hosts, podcastStyle: draft.style,
+      podcastMinutes: draft.minutes, podcastSynthMode: draft.synthMode,
+      podcastIntroOutro: draft.introOutro });
+    setMode(draft.mode);
+    let note = '';
+    if (draft.bookId) {
+      const b = (bookList || []).find(x => x.id === draft.bookId) ||
+        (initialBook && initialBook.id === draft.bookId ? initialBook : null);
+      if (b && !b.syncedOnly) {
+        const c = initialContent && initialBook && initialBook.id === b.id
+          ? initialContent : await loadBookContent(b.id);
+        const maxIdx = Math.max(0, c.chapters.length - 1);
+        const idx = Math.min(draft.chapterIdx, maxIdx);
+        const sel = draft.selected.filter(i => i <= maxIdx);
+        setBook(b); setContent(c); setChapterIdx(idx);
+        setSelected(sel.length ? sel : [idx]);
+      } else {
+        setChapterIdx(draft.chapterIdx); setSelected(draft.selected);
+        note = '（原书不在书架或正文未下载，请重新选书）';
+      }
+    }
+    if (draft.script) { setScript(draft.script); setAiActual(draft.aiActual); }
+    setDraftBanner(draftSummaryText(draft) + note);
+  };
 
   useEffect(() => {
+    let alive = true;
     if (initialContent) {
       const first = firstContentChapterIndex(initialContent.chapters);
       setChapterIdx(first); setSelected([first]);
     }
-    listBooks().then(setBooks).catch(() => {});
-    const unsub = subscribeGenQueue(q => setQueue([...q]));
+    const unsub = subscribeGenQueue((q, event) => {
+      setQueue([...q]);
+      if (event && event.type === 'done') loadHistory();
+    });
+    (async () => {
+      const [bookList, presetRaw, draftRaw] = await Promise.all([
+        listBooks().catch(() => []),
+        AsyncStorage.getItem(PRESETS_KEY).catch(() => null),
+        AsyncStorage.getItem(DRAFT_KEY).catch(() => null),
+      ]);
+      if (!alive) return;
+      setBooks(bookList);
+      setPresets(parsePresets(presetRaw));
+      loadHistory();
+      const draft = parseDraft(draftRaw);
+      if (draft) { try { await restoreDraft(draft, bookList); } catch (e) {} }
+      draftReadyRef.current = true;
+    })();
     return () => {
+      alive = false;
       unsub();
+      sampleStopRef.current = true;
+      if (sampleSoundRef.current) sampleSoundRef.current.unloadAsync().catch(() => {});
       if (trialSoundRef.current) trialSoundRef.current.unloadAsync().catch(() => {});
     };
   }, []); // eslint-disable-line
+
+  /* 草稿自动保存：选书/范围/主播/风格/时长/剧本编辑防抖落盘；
+   * 恢复完成前不保存（防覆盖待恢复草稿），清除后未改动不重新保存。 */
+  useEffect(() => {
+    if (!draftReadyRef.current) return undefined;
+    if (!isDraftMeaningful(serializeDraft(draftState))) return undefined;
+    if (draftFingerprint(draftState) === clearedFingerprintRef.current) return undefined;
+    const timer = setTimeout(() => {
+      AsyncStorage.setItem(DRAFT_KEY,
+        JSON.stringify(serializeDraft(draftState))).catch(() => {});
+    }, 600);
+    return () => clearTimeout(timer);
+  }, [book, mode, chapterIdx, selected, script, aiActual, // eslint-disable-line
+    settings.podcastHosts, settings.podcastStyle, settings.podcastMinutes,
+    settings.podcastSynthMode, settings.podcastIntroOutro]);
+
+  const clearDraft = () => {
+    clearedFingerprintRef.current = draftFingerprint(draftState);
+    AsyncStorage.removeItem(DRAFT_KEY).catch(() => {});
+    setDraftBanner('');
+    Alert.alert('草稿已清除',
+      '当前配置保留在本页；之后再改动配置或剧本，会重新自动保存为草稿。');
+  };
+
+  const markSection = key => e => {
+    sectionY.current[key] = e.nativeEvent.layout.y;
+  };
+  const scrollToSection = key => {
+    let target = key;
+    if (target === 'hosts') setHostsOpen(true);
+    if (target === 'scope' && !content) target = 'book';
+    if (target === 'script' && !script) target = content ? 'scope' : 'book';
+    const y = sectionY.current[target];
+    if (scrollRef.current && y != null) {
+      setTimeout(() => {
+        if (scrollRef.current) {
+          scrollRef.current.scrollTo({ y: Math.max(0, y - 8), animated: true });
+        }
+      }, target === 'hosts' ? 80 : 0);
+    }
+  };
 
   const pickBook = async b => {
     if (b.syncedOnly) { Alert.alert('正文未下载', '先在书架导入或下载正文再生成'); return; }
@@ -83,12 +215,44 @@ export default function PodcastGenScreen({ settings, onSettingsChange, initialBo
     } catch (e) { Alert.alert('打开失败', e.message); }
   };
 
-  const switchMode = k => {
-    setMode(k); setScript(null); setAiActual(null);
+  const applyMode = (k, opts) => {
+    setMode(k);
+    if (!opts || !opts.keepScript) { setScript(null); setAiActual(null); }
     if (k === 'season' && content) {
       setSelected(selectableChapters(content.chapters)
         .filter(x => !x.filtered).map(x => x.index));
     }
+  };
+  const switchMode = k => applyMode(k);
+
+  /* 常用组合预设：保存当前组合 / 点按套用 / 删除，本地持久化 */
+  const persistPresets = next => {
+    setPresets(next);
+    AsyncStorage.setItem(PRESETS_KEY, JSON.stringify(next)).catch(() => {});
+  };
+  const savePreset = () => {
+    const preset = createPreset(presetName, currentConfig);
+    persistPresets(addPreset(presets, preset));
+    setPresetName('');
+    Alert.alert('组合已保存', '「' + preset.name + '」\n' + presetLabel(preset) +
+      '\n点列表中的组合即可一键套用（同名保存会更新原组合）。');
+  };
+  const applyPresetByTap = preset => {
+    const patch = applyPreset(preset);
+    if (!patch) return;
+    setSetting({ podcastHosts: patch.hosts, podcastStyle: patch.style,
+      podcastMinutes: patch.minutes, podcastSynthMode: patch.synthMode,
+      podcastIntroOutro: patch.introOutro });
+    applyMode(patch.mode, { keepScript: true });
+    Alert.alert('已套用组合', '「' + preset.name + '」\n' + presetLabel(preset) +
+      (script ? '\n已有剧本保留，费用与时长已按剧本实际字数重估。' : ''));
+  };
+  const deletePreset = preset => {
+    Alert.alert('删除组合？', '「' + preset.name + '」删除后不可恢复。', [
+      { text: '取消', style: 'cancel' },
+      { text: '删除', style: 'destructive',
+        onPress: () => persistPresets(removePreset(presets, preset.id)) },
+    ]);
   };
 
   const needAi = () => {
@@ -258,9 +422,122 @@ export default function PodcastGenScreen({ settings, onSettingsChange, initialBo
       });
   };
 
+  /* 30 秒样片：截剧本开头用现有合成链路逐段合成并顺序播放；
+   * 费用单独确认，满意再整期合成；失败如实报错，可停止。 */
+  const playSampleUri = uri => new Promise((resolve, reject) => {
+    sampleResolveRef.current = resolve;
+    (async () => {
+      try {
+        const { sound } = await Audio.Sound.createAsync({ uri }, { shouldPlay: true });
+        sampleSoundRef.current = sound;
+        sound.setOnPlaybackStatusUpdate(st => {
+          if (st.didJustFinish || st.error) {
+            sound.unloadAsync().catch(() => {});
+            if (sampleSoundRef.current === sound) sampleSoundRef.current = null;
+            if (st.error && !sampleStopRef.current) {
+              reject(new Error('样片音频播放失败，请检查音量与静音开关后重试'));
+            } else resolve();
+          }
+        });
+      } catch (e) {
+        if (sampleStopRef.current) resolve();
+        else reject(new Error('样片音频播放失败：' + e.message));
+      }
+    })();
+  });
+  const stopSample = () => {
+    sampleStopRef.current = true;
+    if (sampleSoundRef.current) {
+      sampleSoundRef.current.unloadAsync().catch(() => {});
+      sampleSoundRef.current = null;
+    }
+    if (sampleResolveRef.current) { sampleResolveRef.current(); sampleResolveRef.current = null; }
+    setSamplePlaying(false);
+  };
+  const synthSample = () => {
+    if (!script || !script.length) return;
+    if (sampleBusy || samplePlaying) { stopSample(); return; }
+    if (needTts()) return;
+    const sample = sampleScript(script, SAMPLE_SECONDS);
+    if (!sample.segments.length) {
+      Alert.alert('剧本为空', '剧本没有可合成的文本，请先编辑或重新生成剧本。');
+      return;
+    }
+    const fullChars = scriptStats(script).chars;
+    confirmPaid('合成30秒样片（付费确认）', sampleCostHint(sample, fullChars),
+      async () => {
+        sampleStopRef.current = false;
+        setSampleBusy(true);
+        try {
+          const plan = chooseHostTtsPlan(settings, hosts, synthMode);
+          if (plan.mode === 'none') throw new Error(plan.reason);
+          const uris = [];
+          for (const seg of sample.segments) {
+            if (sampleStopRef.current) throw new Error('__sample_stop__');
+            const { config, text } = segmentSynthConfig(plan, seg);
+            uris.push(await synthesizeWithConfig(text, config, 1,
+              { timeoutMs: 60000 }));
+          }
+          setSampleBusy(false);
+          setSamplePlaying(true);
+          await initAudioMode();
+          for (const uri of uris) {
+            if (sampleStopRef.current) break;
+            await playSampleUri(uri);
+          }
+        } catch (e) {
+          if (e.message !== '__sample_stop__') {
+            Alert.alert('样片失败', e.message +
+              '\n可检查语音配置后重试；也可以直接整期合成（会另行确认整期费用）。');
+          }
+        } finally {
+          setSampleBusy(false);
+          setSamplePlaying(false);
+        }
+      });
+  };
+
+  /* 生成记录参数一键复用：回填书/范围/主播/风格/时长/合成方式 */
+  const applyHistoryRow = async row => {
+    const reuse = row.reuse;
+    setSetting({ podcastHosts: reuse.hosts, podcastStyle: reuse.style,
+      podcastMinutes: reuse.minutes, podcastSynthMode: reuse.synthMode,
+      podcastIntroOutro: reuse.introOutro });
+    const b = books.find(x => x.id === reuse.bookId);
+    if (!b || b.syncedOnly) {
+      setMode(reuse.mode);
+      Alert.alert('已复用参数（部分）', row.paramsLabel +
+        '\n主播/风格/时长已回填；原书不在书架或正文未下载，请重新选书与范围。');
+      scrollToSection('book');
+      return;
+    }
+    try {
+      const c = await loadBookContent(b.id);
+      const scope = resolveReuseScope(reuse, c.chapters);
+      setBook(b); setContent(c); setMode(scope.mode);
+      setChapterIdx(scope.chapterIdx);
+      setSelected(scope.selected.length ? scope.selected : [scope.chapterIdx]);
+      setScript(null); setAiActual(null);
+      Alert.alert('已复用生成参数', row.paramsLabel + '\n' + scope.note +
+        '\n确认无误后点底部按钮重新生成。');
+      scrollToSection('scope');
+    } catch (e) {
+      Alert.alert('复用失败', e.message);
+    }
+  };
+
   const stats = script ? scriptStats(script) : null;
-  const activeJobs = queue.filter(j =>
-    ['queued', 'running', 'paused', 'failed'].includes(j.status));
+  const summary = buildConfigSummary({
+    bookTitle: book ? book.title : '',
+    scopeLabel: content ? scopeLabel() : '',
+    mode, hosts, style, minutes, estimate: est,
+    scriptChars: stats ? stats.chars : 0,
+  });
+  const sample = script ? sampleScript(script, SAMPLE_SECONDS) : null;
+  const spStats = script ? speakerStats(script, hosts) : null;
+  const reEst = script ? reestimateScript(script, minutes) : null;
+  const qRows = queueRows(queue);
+  const histRows = historyRows(history, historyExpanded ? undefined : 8);
   const gridW = Math.floor((screenW - 40 - 36 - 24) / 3);
   const chapterItems = content
     ? filterChaptersByQuery(selectableChapters(content.chapters), chapterQuery) : [];
@@ -285,34 +562,49 @@ export default function PodcastGenScreen({ settings, onSettingsChange, initialBo
           <Text style={styles.headLink}>播客列表</Text>
         </TouchableOpacity>
       </View>
-      <ScrollView contentContainerStyle={{ paddingBottom: 130 }}
+      {/* 顶部常驻配置摘要条：书名·范围·主播·时长·预估费用，点按跳对应配置区 */}
+      <View style={styles.summaryBar}>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.summaryRow}>
+          {summary.items.map(item => (
+            <TouchableOpacity key={item.key} activeOpacity={0.8}
+              style={styles.summaryChip}
+              onPress={() => scrollToSection(item.target)}>
+              <Text style={styles.summaryLabel}>{item.label}</Text>
+              <Text style={styles.summaryValue} numberOfLines={1}>{item.value}</Text>
+            </TouchableOpacity>
+          ))}
+        </ScrollView>
+      </View>
+      <ScrollView ref={scrollRef} contentContainerStyle={{ paddingBottom: 130 }}
         showsVerticalScrollIndicator={false}>
-        <Text style={styles.hint}>选书和范围，配两位主播，AI 改写成双人对话并后台合成；生成完进播客「AI 生成」列表。</Text>
+        <Text style={styles.hint}>选书和范围，配两位主播，AI 改写成双人对话并后台合成；生成完进播客「AI 生成」列表。配置与剧本会自动存为草稿，离开重进可恢复。</Text>
 
-        {/* 步骤 1 选书：搜索 + 网格，书名完整展示不截断成一行 */}
-        <View style={styles.card}>
-          <Text style={styles.cardTitle}>1. 选书{book ? '：《' + book.title + '》' : ''}</Text>
-          <TextInput style={styles.searchInput} placeholder="搜索书名或作者"
-            placeholderTextColor={COLORS.sub} value={bookQuery} onChangeText={setBookQuery} />
-          <View style={styles.bookGrid}>
-            {filterBooksByQuery(books, bookQuery).map(b => (
-              <TouchableOpacity key={b.id} onPress={() => pickBook(b)}
-                style={[styles.bookCell, { width: gridW },
-                  book && book.id === b.id && styles.bookCellOn]} activeOpacity={0.85}>
-                <BookCover book={b} dims={{ width: gridW - 12, height: (gridW - 12) * 4 / 3, radius: 8 }}
-                  showProgress={false} />
-                <Text style={styles.bookTitle} numberOfLines={3}>{b.title}</Text>
-                {!!b.author && <Text style={styles.bookAuthor} numberOfLines={1}>{b.author}</Text>}
-              </TouchableOpacity>
-            ))}
+        {!!draftBanner && (
+          <View style={styles.draftBanner}>
+            <Text style={styles.draftText}>
+              已恢复上次草稿：{draftBanner}。改动会自动保存。
+            </Text>
+            <TouchableOpacity hitSlop={8} activeOpacity={0.8} onPress={clearDraft}>
+              <Text style={[styles.toolText, { color: COLORS.danger }]}>清除草稿</Text>
+            </TouchableOpacity>
           </View>
+        )}
+
+        {/* 步骤 1 选书：收起式统一选书组件，书多不占屏 */}
+        <View style={styles.card} onLayout={markSection('book')}>
+          <Text style={styles.cardTitle}>1. 选书{book ? '：《' + book.title + '》' : ''}</Text>
+          <BookPicker books={books} value={book} title="选择要生成播客的书"
+            placeholder="选择一本书" onChange={pickBook} />
+          {books.length === 0 && <Text style={styles.hintInline}>书架还没有书，先去导入或下载。</Text>}
+        </View>
           {books.length === 0 && <Text style={styles.hintInline}>书架还没有书，先去导入或下载。</Text>}
           {books.length > 0 && filterBooksByQuery(books, bookQuery).length === 0 &&
             <Text style={styles.hintInline}>没有符合搜索的书</Text>}
         </View>
 
         {/* 双主播 + 风格 + 时长 */}
-        <View style={styles.card}>
+        <View style={styles.card} onLayout={markSection('hosts')}>
           <TouchableOpacity style={styles.foldHead} activeOpacity={0.8}
             onPress={() => setHostsOpen(v => !v)}>
             <Text style={styles.cardTitle}>
@@ -389,9 +681,41 @@ export default function PodcastGenScreen({ settings, onSettingsChange, initialBo
           )}
         </View>
 
+        {/* 常用组合预设：一键套用主播/风格/时长/合成方式/范围模式 */}
+        <View style={styles.card} onLayout={markSection('presets')}>
+          <Text style={styles.cardTitle}>常用组合</Text>
+          <Text style={styles.hintInline}>
+            把当前主播、风格、时长、合成方式与范围模式存为组合，下次点按一键套用。
+          </Text>
+          <View style={styles.presetSaveRow}>
+            <TextInput style={[styles.searchInput, styles.presetNameInput]}
+              placeholder="组合名（可空，自动命名）" placeholderTextColor={COLORS.sub}
+              value={presetName} onChangeText={setPresetName} />
+            <TouchableOpacity style={styles.presetSaveBtn} activeOpacity={0.85}
+              onPress={savePreset}>
+              <Text style={styles.presetSaveText}>保存当前组合</Text>
+            </TouchableOpacity>
+          </View>
+          {presets.length === 0
+            ? <Text style={styles.hintInline}>还没有预设组合，配好上方主播与风格后保存一个。</Text>
+            : presets.map(preset => (
+              <View key={preset.id} style={styles.presetRow}>
+                <TouchableOpacity style={{ flex: 1 }} activeOpacity={0.8}
+                  onPress={() => applyPresetByTap(preset)}>
+                  <Text style={styles.presetName}>{preset.name}</Text>
+                  <Text style={styles.hintInline}>{presetLabel(preset)} · 点按套用</Text>
+                </TouchableOpacity>
+                <TouchableOpacity hitSlop={8} activeOpacity={0.8}
+                  onPress={() => deletePreset(preset)}>
+                  <Text style={[styles.toolText, { color: COLORS.danger }]}>删除</Text>
+                </TouchableOpacity>
+              </View>
+            ))}
+        </View>
+
         {/* 步骤 2 范围 */}
         {!!content && (
-          <View style={styles.card}>
+          <View style={styles.card} onLayout={markSection('scope')}>
             <Text style={styles.cardTitle}>2. 生成范围</Text>
             {chips([['single', '单章'], ['multi', '多选章节'],
               ['whole', '整本精华'], ['season', '连续剧']], mode, switchMode)}
@@ -457,93 +781,179 @@ export default function PodcastGenScreen({ settings, onSettingsChange, initialBo
           </View>
         )}
 
-        {/* 剧本预览（可折叠） */}
+        {/* 剧本预览（可折叠）：按主播分色 + 字数统计 + 编辑后实时重估；
+            先合成约30秒样片试听，满意再整期合成 */}
         {!!script && (
-          <View style={styles.card}>
+          <View style={styles.card} onLayout={markSection('script')}>
             <TouchableOpacity style={styles.foldHead} activeOpacity={0.8}
               onPress={() => setScriptFold(s => nextScriptFold(s, 'toggle'))}>
               <Text style={styles.cardTitle}>剧本预览（可微调）</Text>
               <Text style={styles.foldArrow}>{scriptFold.folded ? '展开 ∨' : '折叠 ∧'}</Text>
             </TouchableOpacity>
             <Text style={styles.hintInline}>
-              {stats.segments} 段 · {stats.chars} 字 · 约 {stats.estMin} 分钟 · 点 A/B 换说话人
+              共 {stats.segments} 段 · {stats.chars} 字 · 约 {stats.estMin} 分钟 · 点 A/B 换说话人
             </Text>
-            {!scriptFold.folded && script.map((seg, i) => (
-              <View key={i} style={styles.segRow}>
-                <TouchableOpacity hitSlop={6}
-                  onPress={() => setScript(s => s.map((x, j) =>
-                    j === i ? { ...x, speaker: x.speaker === 'A' ? 'B' : 'A' } : x))}>
-                  <Text style={[styles.speaker, seg.speaker === 'B' && styles.speakerB]}>
-                    {seg.speaker}
-                  </Text>
-                </TouchableOpacity>
-                <View style={{ flex: 1 }}>
-                  <TextInput style={styles.segInput} multiline value={seg.text}
-                    onChangeText={v => setScript(s => s.map((x, j) =>
-                      j === i ? { ...x, text: v } : x))} />
-                  {!!seg.source && <Text style={styles.segSource}>原文出处：{seg.source}</Text>}
+            <Text style={styles.hintInline}>
+              <Text style={styles.segNameA}>A {spStats.a.name}</Text>
+              {' '}{spStats.a.segments} 段 · {spStats.a.chars} 字（{spStats.a.share}%） ·{' '}
+              <Text style={styles.segNameB}>B {spStats.b.name}</Text>
+              {' '}{spStats.b.segments} 段 · {spStats.b.chars} 字（{spStats.b.share}%）
+            </Text>
+            <Text style={styles.costHint}>{reEst.hint}</Text>
+            <View style={styles.sampleRow}>
+              <TouchableOpacity style={styles.sampleBtn} activeOpacity={0.85}
+                onPress={synthSample}>
+                {sampleBusy
+                  ? <ActivityIndicator size="small" color={COLORS.accent} />
+                  : <Text style={styles.sampleBtnText}>
+                      {samplePlaying ? '停止样片' : '合成30秒样片'}
+                    </Text>}
+              </TouchableOpacity>
+              <Text style={[styles.hintInline, { flex: 1, marginTop: 0 }]}>
+                样片取剧本开头约 {sample.chars} 字（约 {sample.estSec} 秒），
+                单独计费；满意再点底部整期合成（另行确认整期费用）。
+              </Text>
+            </View>
+            {!scriptFold.folded && script.map((seg, i) => {
+              const row = segmentRowModel(seg, i, hosts);
+              return (
+                <View key={i} style={[styles.segCard,
+                  row.colorKey === 'b' && styles.segCardB]}>
+                  <View style={styles.segRow}>
+                    <TouchableOpacity hitSlop={6}
+                      onPress={() => setScript(s => s.map((x, j) =>
+                        j === i ? { ...x, speaker: x.speaker === 'A' ? 'B' : 'A' } : x))}>
+                      <Text style={[styles.speaker, seg.speaker === 'B' && styles.speakerB]}>
+                        {seg.speaker}
+                      </Text>
+                    </TouchableOpacity>
+                    <View style={{ flex: 1 }}>
+                      <Text style={row.colorKey === 'b' ? styles.segNameB : styles.segNameA}>
+                        {row.name} · {row.chars} 字 · 约 {row.estSec} 秒
+                      </Text>
+                      <TextInput style={styles.segInput} multiline value={seg.text}
+                        onChangeText={v => setScript(s => s.map((x, j) =>
+                          j === i ? { ...x, text: v } : x))} />
+                      {!!seg.source && <Text style={styles.segSource}>原文出处：{seg.source}</Text>}
+                    </View>
+                  </View>
                 </View>
-              </View>
-            ))}
+              );
+            })}
           </View>
         )}
 
-        {/* 后台队列 */}
-        {activeJobs.length > 0 && (
-          <View style={styles.card}>
-            <View style={styles.foldHead}>
-              <Text style={styles.cardTitle}>生成队列（后台运行，可离开本页）</Text>
-            </View>
-            <View style={styles.pickerTools}>
-              <TouchableOpacity hitSlop={6} onPress={pauseAllGenJobs}>
-                <Text style={styles.toolText}>全部暂停</Text>
-              </TouchableOpacity>
-              <TouchableOpacity hitSlop={6} onPress={() => Alert.alert(
-                '取消全部生成？', '排队与生成中的期都会取消，已生成的保留。', [
-                  { text: '返回', style: 'cancel' },
-                  { text: '全部取消', style: 'destructive', onPress: cancelAllGenJobs },
-                ])}>
-                <Text style={[styles.toolText, { color: COLORS.danger }]}>全部取消</Text>
-              </TouchableOpacity>
-            </View>
-            {activeJobs.map(job => (
-              <View key={job.id} style={styles.jobRow}>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.jobTitle} numberOfLines={2}>
-                    《{job.bookTitle}》{job.scopeLabel}
-                    {job.seasonLabel ? ' · 连续剧' : ''}
-                  </Text>
-                  <Text style={styles.hintInline}>
-                    {{ queued: '排队中', running: job.progress || '生成中…',
-                      paused: '已暂停', failed: '失败：' + job.error }[job.status]}
-                  </Text>
-                  {job.status === 'running' && (
-                    <View style={styles.jobTrack}>
-                      <View style={[styles.jobFill,
-                        { width: Math.round((job.progressRatio || 0) * 100) + '%' }]} />
-                    </View>
+        {/* 后台队列可视化：排队位置/生成进度/失败重试/取消（数据来自 genQueue） */}
+        <View style={styles.card} onLayout={markSection('queue')}>
+          <Text style={styles.cardTitle}>生成队列（后台运行，可离开本页）</Text>
+          <Text style={styles.hintInline}>{queueSummaryText(queue)}</Text>
+          {qRows.length === 0
+            ? <Text style={styles.hintInline}>
+                暂无生成任务。生成剧本后点底部「合成并加入队列」，或在连续剧模式整季排队。
+              </Text>
+            : (
+              <>
+                <View style={styles.pickerTools}>
+                  <TouchableOpacity hitSlop={6} onPress={pauseAllGenJobs}>
+                    <Text style={styles.toolText}>全部暂停</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity hitSlop={6} onPress={() => Alert.alert(
+                    '取消全部生成？', '排队与生成中的期都会取消，已生成的保留。', [
+                      { text: '返回', style: 'cancel' },
+                      { text: '全部取消', style: 'destructive', onPress: cancelAllGenJobs },
+                    ])}>
+                    <Text style={[styles.toolText, { color: COLORS.danger }]}>全部取消</Text>
+                  </TouchableOpacity>
+                  {qRows.some(r => r.status === 'done' || r.status === 'cancelled') && (
+                    <TouchableOpacity hitSlop={6} onPress={clearFinishedGenJobs}>
+                      <Text style={styles.toolText}>清除已完成</Text>
+                    </TouchableOpacity>
                   )}
                 </View>
-                {job.status === 'paused' ? (
-                  <TouchableOpacity hitSlop={6} onPress={() => resumeGenJob(job.id)}>
-                    <Text style={styles.toolText}>继续</Text>
-                  </TouchableOpacity>
-                ) : job.status === 'failed' ? (
-                  <TouchableOpacity hitSlop={6} onPress={() => retryGenJob(job.id)}>
-                    <Text style={styles.toolText}>重试</Text>
-                  </TouchableOpacity>
-                ) : (
-                  <TouchableOpacity hitSlop={6} onPress={() => pauseGenJob(job.id)}>
-                    <Text style={styles.toolText}>暂停</Text>
-                  </TouchableOpacity>
-                )}
-                <TouchableOpacity hitSlop={6} onPress={() => cancelGenJob(job.id)}>
-                  <Text style={[styles.toolText, { color: COLORS.danger }]}>取消</Text>
+                {qRows.map(row => (
+                  <View key={row.id} style={styles.jobRow}>
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.jobTitle} numberOfLines={2}>
+                        {row.title}{row.seasonLabel ? ' · 连续剧' : ''}
+                      </Text>
+                      <Text style={styles.hintInline}>{row.paramsLabel}</Text>
+                      <Text style={[styles.hintInline,
+                        row.status === 'failed' && { color: COLORS.danger },
+                        row.status === 'done' && { color: COLORS.accent }]}>
+                        {row.statusLabel} · {row.progressText}
+                        {row.showProgress
+                          ? '（' + Math.round(row.progressRatio * 100) + '%）' : ''}
+                      </Text>
+                      {row.showProgress && (
+                        <View style={styles.jobTrack}>
+                          <View style={[styles.jobFill,
+                            { width: Math.round(row.progressRatio * 100) + '%' }]} />
+                        </View>
+                      )}
+                    </View>
+                    {row.canResume && (
+                      <TouchableOpacity hitSlop={6} onPress={() => resumeGenJob(row.id)}>
+                        <Text style={styles.toolText}>继续</Text>
+                      </TouchableOpacity>
+                    )}
+                    {row.canRetry && (
+                      <TouchableOpacity hitSlop={6} onPress={() => retryGenJob(row.id)}>
+                        <Text style={styles.toolText}>重试</Text>
+                      </TouchableOpacity>
+                    )}
+                    {row.canPause && (
+                      <TouchableOpacity hitSlop={6} onPress={() => pauseGenJob(row.id)}>
+                        <Text style={styles.toolText}>暂停</Text>
+                      </TouchableOpacity>
+                    )}
+                    {row.status === 'done' && (
+                      <TouchableOpacity hitSlop={6}
+                        onPress={() => onJumpToGenerated && onJumpToGenerated(row.episodeId)}>
+                        <Text style={styles.toolText}>去收听</Text>
+                      </TouchableOpacity>
+                    )}
+                    {row.canCancel && (
+                      <TouchableOpacity hitSlop={6} onPress={() => cancelGenJob(row.id)}>
+                        <Text style={[styles.toolText, { color: COLORS.danger }]}>取消</Text>
+                      </TouchableOpacity>
+                    )}
+                  </View>
+                ))}
+              </>
+            )}
+        </View>
+
+        {/* 生成记录：显示参数，点「复用」一键回填配置 */}
+        <View style={styles.card} onLayout={markSection('history')}>
+          <Text style={styles.cardTitle}>生成记录 · 参数复用</Text>
+          <Text style={styles.hintInline}>
+            以往生成过的期，点「复用」把书、范围、主播、风格与时长回填到上方配置。
+          </Text>
+          {histRows.length === 0
+            ? <Text style={styles.hintInline}>还没有生成记录，生成第一期后会出现在这里。</Text>
+            : histRows.map(row => (
+              <View key={row.id} style={styles.jobRow}>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.jobTitle} numberOfLines={2}>
+                    {row.title}{row.dateLabel ? ' · ' + row.dateLabel : ''}
+                  </Text>
+                  <Text style={styles.hintInline}>{row.paramsLabel}</Text>
+                </View>
+                <TouchableOpacity style={styles.reuseBtn} activeOpacity={0.85}
+                  onPress={() => applyHistoryRow(row)}>
+                  <Text style={styles.reuseBtnText}>复用</Text>
                 </TouchableOpacity>
               </View>
             ))}
-          </View>
-        )}
+          {history.length > 8 && (
+            <TouchableOpacity hitSlop={6} style={{ marginTop: 12 }}
+              onPress={() => setHistoryExpanded(v => !v)}>
+              <Text style={styles.toolText}>
+                {historyExpanded ? '收起记录 ∧' : '展开全部 ' + history.length + ' 条记录 ∨'}
+              </Text>
+            </TouchableOpacity>
+          )}
+        </View>
       </ScrollView>
 
       {/* 底部固定操作条：费用估算 + 主操作始终可达 */}
@@ -558,6 +968,14 @@ export default function PodcastGenScreen({ settings, onSettingsChange, initialBo
           </Text>
           <Text style={styles.stickySub}>付费前会再确认 · 按服务商字符单价</Text>
         </View>
+        {!!script && mode !== 'season' && (
+          <TouchableOpacity style={styles.stickyBtnAlt} activeOpacity={0.85}
+            onPress={synthSample}>
+            <Text style={styles.stickyBtnAltText}>
+              {sampleBusy ? '样片合成中' : samplePlaying ? '停止样片' : '30秒样片'}
+            </Text>
+          </TouchableOpacity>
+        )}
         {mode === 'season' ? (
           <TouchableOpacity style={styles.stickyBtn} activeOpacity={0.85}
             onPress={enqueueSeason}>
@@ -643,6 +1061,45 @@ const styles = StyleSheet.create({
   stickyEst: { fontSize: 13, lineHeight: 19, fontWeight: '700', color: COLORS.ink },
   stickySub: { fontSize: 11, lineHeight: 16, color: COLORS.faint, marginTop: 1 },
   stickyBtn: { backgroundColor: COLORS.accent, borderRadius: 12,
-    paddingHorizontal: 18, paddingVertical: 13, minWidth: 132, alignItems: 'center' },
+    paddingHorizontal: 16, paddingVertical: 13, minWidth: 124, alignItems: 'center' },
   stickyBtnText: { color: '#fff', fontSize: 15, lineHeight: 21, fontWeight: '700' },
+  stickyBtnAlt: { borderWidth: 1, borderColor: COLORS.accent, borderRadius: 12,
+    paddingHorizontal: 12, paddingVertical: 12, alignItems: 'center',
+    backgroundColor: COLORS.accentSoft },
+  stickyBtnAltText: { color: COLORS.accent, fontSize: 14, lineHeight: 20, fontWeight: '700' },
+  /* v0.6.8 七项新增样式（米白底 + 深绿/金棕分色，不新增色系） */
+  summaryBar: { backgroundColor: '#FFFDF7', borderBottomWidth: 0.5,
+    borderBottomColor: COLORS.line, paddingVertical: 8, zIndex: 10 },
+  summaryRow: { flexDirection: 'row', gap: 8, paddingHorizontal: 20 },
+  summaryChip: { backgroundColor: COLORS.accentSoft, borderRadius: 10,
+    paddingHorizontal: 10, paddingVertical: 6, maxWidth: 190 },
+  summaryLabel: { fontSize: 10, lineHeight: 14, color: COLORS.sub, fontWeight: '600' },
+  summaryValue: { fontSize: 13, lineHeight: 18, color: COLORS.accent, fontWeight: '700' },
+  draftBanner: { marginHorizontal: 20, marginTop: 14, backgroundColor: COLORS.accentSoft,
+    borderRadius: 12, paddingHorizontal: 14, paddingVertical: 10,
+    flexDirection: 'row', alignItems: 'center', gap: 12 },
+  draftText: { flex: 1, fontSize: 13, lineHeight: 19, color: COLORS.accent },
+  presetSaveRow: { flexDirection: 'row', alignItems: 'flex-end', gap: 10 },
+  presetNameInput: { flex: 1 },
+  presetSaveBtn: { backgroundColor: COLORS.accent, borderRadius: 10,
+    paddingHorizontal: 14, paddingVertical: 11, marginTop: 12 },
+  presetSaveText: { color: '#fff', fontSize: 14, lineHeight: 20, fontWeight: '700' },
+  presetRow: { flexDirection: 'row', alignItems: 'center', gap: 14,
+    paddingVertical: 11, borderTopWidth: 0.5, borderTopColor: COLORS.line, marginTop: 6 },
+  presetName: { fontSize: 15, lineHeight: 21, fontWeight: '600', color: COLORS.ink },
+  sampleRow: { flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 14 },
+  sampleBtn: { borderWidth: 1, borderColor: COLORS.accent, borderRadius: 10,
+    paddingHorizontal: 14, paddingVertical: 10, backgroundColor: COLORS.accentSoft,
+    minWidth: 118, alignItems: 'center' },
+  sampleBtnText: { color: COLORS.accent, fontSize: 14, lineHeight: 20, fontWeight: '700' },
+  segCard: { marginTop: 12, borderRadius: 12, paddingHorizontal: 12, paddingBottom: 12,
+    backgroundColor: '#EFF5F0', borderLeftWidth: 3, borderLeftColor: COLORS.accent },
+  segCardB: { backgroundColor: '#F7F0DF', borderLeftColor: COLORS.gold },
+  segNameA: { fontSize: 12, lineHeight: 17, fontWeight: '700', color: COLORS.accent,
+    marginBottom: 5 },
+  segNameB: { fontSize: 12, lineHeight: 17, fontWeight: '700', color: COLORS.gold,
+    marginBottom: 5 },
+  reuseBtn: { borderWidth: 1, borderColor: COLORS.accent, borderRadius: 10,
+    paddingHorizontal: 14, paddingVertical: 8, backgroundColor: COLORS.accentSoft },
+  reuseBtnText: { color: COLORS.accent, fontSize: 14, lineHeight: 20, fontWeight: '700' },
 });

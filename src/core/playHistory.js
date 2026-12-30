@@ -82,7 +82,27 @@ function historySubtitle(e) {
   }
   return e.chapterTitle || ('第 ' + ((e.chapter || 0) + 1) + ' 章');
 }
+
+/** v0.6.8 条目进度比例（播客按时长；听书有 ratio/totalChapters 才有值，否则 null 不编造） */
+function entryRatio(e) {
+  if (!e) return null;
+  if (e.finished) return 1;
+  if (e.type === 'podcast' || e.type === 'generated') {
+    return e.durSec > 0 ? Math.min(1, Math.max(0, (e.posSec || 0) / e.durSec)) : null;
+  }
+  if (e.ratio != null) return Math.min(1, Math.max(0, e.ratio));
+  if (e.totalChapters > 0) return Math.min(1, ((e.chapter || 0) + 0.5) / e.totalChapters);
+  return null;
+}
+function isFinishedEntry(e) {
+  if (!e) return false;
+  if (e.finished) return true;
+  const r = entryRatio(e);
+  return r != null && r >= 0.995;
+}
+
 module.exports = {
+  entryRatio, isFinishedEntry,
   MAX_HISTORY, historyKey, normalizeHistory, upsertHistory,
   removeHistory, clearHistory, mergeHistory, historySubtitle,
 };

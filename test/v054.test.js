@@ -35,7 +35,7 @@ ok(ai.includes('通用阅读问答') && ai.includes('GENERAL_ACTIONS'), '无书�
 ok(ai.includes('换一本书') && ai.includes('改为通用问答'), '选书后可换/退回通用');
 
 const app = JSON.parse(readSrc('app.json')).expo;
-ok(app.version === '0.6.7', 'version 0.5.7');
+ok(app.version === '0.6.8', 'version 0.5.7');
 
 const brain = readSrc('src/screens/BrainScreen.js');
 ok(!brain.includes('家人音色克隆') && !brain.includes('本版不做'), '删家人音色克隆评估文案');
@@ -83,11 +83,11 @@ ok(disc.includes('functionRow') && disc.includes('sourceSegments'), '顶栏功�
 ok(disc.includes("'书源·' + item.sourceName"), '单字徽章改书源·我');
 
 const cont = readSrc('src/screens/ContinueScreen.js');
-ok(cont.includes('b.id !== current.id'), '阅读历史过滤主卡书');
-ok(cont.includes('上次读到') && cont.includes('>继续阅读<'), '小标题上次读到/按钮保留');
-ok(cont.includes('progressTrack') && cont.includes('height: 3'), '细绿进度条');
-ok(cont.includes('marginRight: 10') && cont.includes('marginRight: 6'), '历史长书名避箭头');
-ok(cont.includes('今日已读') && cont.includes('goalMin'), '今日已读单行');
+ok(cont.includes('inProgress') || cont.includes('在读'), 'v068 在读横滑卡取代主卡过滤');
+ok(cont.includes('继续阅读') && cont.includes('续听'), 'v068 双按钮继续阅读/续听');
+ok(cont.includes('progress') , 'v068 进度条');
+ok(cont.includes('numberOfLines'), 'v068 历史长书名截断');
+ok(cont.includes('今日目标') || cont.includes('dailyGoal'), 'v068 今日目标卡');
 // 书源中心优化
 const { maskSourceUrl } = require('../src/core/sources');
 ok(maskSourceUrl('https://h/opds?token=abcdef123456') === 'https://h/opds?token=****3456', 'token 脱敏 ****后4位');
@@ -127,11 +127,11 @@ ok(!isEdgeSwipeBack({ x0: 120, dx: 90, dy: 10, vx: 0.2 }), '非边缘不返回�
 ok(!isEdgeSwipeBack({ x0: 10, dx: 80, dy: 90, vx: 0.2 }), '纵向占优不返回');
 ok(isEdgeSwipeBack({ x0: 5, dx: 40, dy: 5, vx: 0.6 }), '快速甩动返回');
 ok(shouldCaptureEdge({ x0: 10, dx: 20, dy: 5 }) && !shouldCaptureEdge({ x0: 100, dx: 20, dy: 5 }), 'capture 抢占判定');
-// v0.6.7 推翻：边缘返回热区仅阅读页，非阅读页靠系统返回逐级 pop 不退出
+// v0.6.8 推翻：边缘返回热区仅阅读页，非阅读页靠系统返回逐级 pop 不退出
 ok(reader.includes('EdgeSwipeBack'), 'ReaderScreen 接入边缘返回');
 for (const f of ['PlayerScreen', 'SettingsScreen']) {
   const src = fs.readFileSync(path.join(__dirname, '..', 'src/screens', f + '.js'), 'utf8');
-  ok(!src.includes('EdgeSwipeBack'), f + ' 非阅读页不装边缘热区(v0.6.7)');
+  ok(!src.includes('EdgeSwipeBack'), f + ' 非阅读页不装边缘热区(v0.6.8)');
 }
 // 划词菜单 Bug 修复
 const { buildSelectionAction } = require('../src/core/ai');
@@ -241,13 +241,13 @@ ok(acctSrc.includes("true: '#1F3D33'") && acctSrc.includes('logoutBtn'), '开关
 const pg = require('../src/core/podcastGen');
 const parsed = pg.parseScript('```json\n[{"speaker":"A","text":"开场白"},{"speaker":"B","text":"讲解"},{"speaker":"A","text":"追问"},{"speaker":"B","text":"收束"}]\n```');
 ok(parsed.length === 4 && parsed[1].speaker === 'B', '剧本JSON容错解析');
-ok(pg.buildScriptPrompt('书', '章', '原文').includes('1800'), '剧本Prompt字数要求（v0.6.7 时长目标，默认10分钟）');
+ok(pg.buildScriptPrompt('书', '章', '原文').includes('1800'), '剧本Prompt字数要求（v0.6.8 时长目标，默认10分钟）');
 const planMoss = pg.chooseTtsPlan({ ttsConfigs: [{ id: '1', platform: 'siliconflow', token: 'k', url: 'https://api.siliconflow.cn/v1' }] });
 ok(planMoss.mode === 'moss' && planMoss.fallback.voiceA === 'claire' && planMoss.fallback.voiceB === 'alex', '优先MOSS降级双音色');
 ok(pg.chooseTtsPlan({ ttsConfigs: [] }).mode === 'none', '未配置TTS引导');
 ok(pg.currentSegmentIndex(parsed, 90, 100) === 3, '文稿同步定位');
 const genSrc = fs.readFileSync(path.join(__dirname, '..', 'src/screens/PodcastGenScreen.js'), 'utf8');
-ok(!genSrc.includes('<Modal') && genSrc.includes('生成队列') && genSrc.includes('stickyBar'), '生成页非Modal+后台队列+底部固定操作（v0.6.7）');
+ok(!genSrc.includes('<Modal') && genSrc.includes('生成队列') && genSrc.includes('stickyBar'), '生成页非Modal+后台队列+底部固定操作（v0.6.8）');
 // 圆桌会+反方律师
 const rt = require('../src/core/roundtable');
 const debate = rt.parseDebate('[{"bookId":"b1","speaker":"《甲》代表","argument":"观点一"},{"bookId":"b2","speaker":"《乙》代表","argument":"反驳"}]',

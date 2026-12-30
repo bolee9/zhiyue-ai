@@ -31,7 +31,7 @@ import AccountScreen from './src/screens/AccountScreen';
 import { syncNow, scheduleSync } from './src/core/sync';
 import { maybeAutoBackup } from './src/core/drive';
 import { upsertHistory } from './src/core/playHistory';
-import { loadPlayHistory, savePlayHistory } from './src/core/store';
+import { loadPlayHistory, savePlayHistory, loadGeneratedPodcasts, saveGeneratedPodcasts } from './src/core/store';
 import MiniPlayer from './src/components/MiniPlayer';
 import {
   loadSettings, saveSettings, DEFAULT_SETTINGS, loadBookContent, recordReadingSeconds, listBooks,
@@ -110,6 +110,10 @@ export default function App() {
   const [genQueueState, setGenQueueState] = useState([]);
   const [generatedFocus, setGeneratedFocus] = useState(null); // {epId, nonce} 跳播客列表该期
   const [historyFocus, setHistoryFocus] = useState(null); // {nonce} 从「我的」跳收听历史
+  const [generatedEps, setGeneratedEps] = useState([]); // AI 生成播客（历史三源统一用）
+  const autoNextRef = useRef({ enabled: false, queue: [] }); // 未听完自动接下一期
+  const resumeHistoryRef = useRef(null);
+  useEffect(() => { loadGeneratedPodcasts().then(setGeneratedEps).catch(() => {}); }, [refreshKey]);
   const [sourcesBack, setSourcesBack] = useState('settings'); // 书源中心返回目标：settings | null(我的)
   const podcastGenRef = useRef(null); podcastGenRef.current = podcastGen;
   const [showRoundtable, setShowRoundtable] = useState(false); // 书架圆桌会
@@ -516,6 +520,15 @@ export default function App() {
       const durSec = (st.durationMillis || 0) / 1000;
       setPodcastNowSync(prev => prev && prev.ep.id === ep.id
         ? { ...prev, posSec, durSec: durSec || prev.durSec, playing: st.isPlaying } : prev);
+      if (st.didJustFinish && autoNextRef.current.enabled) {
+        const q = (autoNextRef.current.queue || [])
+          .filter(e => (e.epId || e.id) !== ep.id);
+        const nxt = q[0];
+        if (nxt) {
+          autoNextRef.current = { enabled: true, queue: q.slice(1) };
+          setTimeout(() => { resumeHistoryRef.current && resumeHistoryRef.current(nxt); }, 600);
+        }
+      }
       if (Date.now() - podcastSaveRef.current > 5000 || st.didJustFinish) {
         podcastSaveRef.current = Date.now();
         persistPodProgress(savePodProgress(podcastProgressRef.current, ep.id, posSec, durSec));
@@ -713,6 +726,18 @@ export default function App() {
   /** 历史续播：听书跳回章节段落，播客按记录位置续播 */
   const resumeHistory = useCallback(async entry => {
     if (!entry) return;
+    if (entry.kind === 'generated' || entry.type === 'generated') {
+      const eps = await loadGeneratedPodcasts().catch(() => []);
+      const ep = eps.find(e => e.id === entry.epId);
+      if (!ep) { Alert.alert('无法续播', '这期 AI 播客已删除'); return; }
+      if (entry.posSec) {
+        persistPodProgress(savePodProgress(
+          podcastProgressRef.current, ep.id, entry.posSec, entry.durSec || ep.durationSec || 0));
+      }
+      playPodcastEpisode({ name: 'AI 生成播客' }, ep, eps);
+      setShowPodcastPlayer(true);
+      return;
+    }
     if (entry.type === 'podcast') {
       if (!entry.epUrl) { Alert.alert('无法续播', '这条历史缺少音频地址'); return; }
       const ep = { id: entry.epId, url: entry.epUrl, title: entry.title,
@@ -731,6 +756,7 @@ export default function App() {
     if (!book) { Alert.alert('无法续播', '这本书已不在书架'); return; }
     startListen(book, { jumpTo: { chapter: entry.chapter || 0, paragraph: entry.paragraph || 0 } });
   }, [playPodcastEpisode, persistPodProgress, startListen]);
+  resumeHistoryRef.current = resumeHistory;
 
   const renderTab = () => {
     if (tab === 'shelf') {
@@ -775,14 +801,29 @@ export default function App() {
           onGoShelf={() => goTab('shelf')}
           onPodcastGen={(book, content) => setPodcastGen({ book, content })}
           onResumeHistory={resumeHistory} generatedFocus={generatedFocus}
-          historyFocus={historyFocus} />
+          historyFocus={historyFocus}
+          generatedHistory={generatedEps
+            .filter(ep => podcastProgress[ep.id])
+            .map(ep => ({ id: ep.id, title: ep.title,
+              updatedAt: podcastProgress[ep.id].at || ep.createdAt || 0,
+              posSec: podcastProgress[ep.id].posSec || 0,
+              durSec: podcastProgress[ep.id].durSec || ep.durationSec || 0,
+              finished: !!podcastProgress[ep.id].done }))}
+          onDeleteGeneratedHistory={entry => {
+            const next = { ...podcastProgressRef.current };
+            delete next[entry.epId];
+            persistPodProgress(next);
+          }}
+          onAutoNextQueueChange={q => { autoNextRef.current = q; }} />
       );
     }
     if (tab === 'reading') {
       return (
         <ContinueScreen settings={settings} refreshKey={refreshKey}
           onOpen={book => openBook(book)} onListen={book => openBook(book, { listen: true })}
-          onGoShelf={() => goTab('shelf')} onGoDiscover={() => goTab('discover')} />
+          onGoShelf={() => goTab('shelf')} onGoDiscover={() => goTab('discover')}
+          onGoVocab={() => { setTab('mine'); setMinePage('vocab'); }}
+          onGoNotes={() => { setTab('mine'); setMinePage('notes'); }} />
       );
     }
     // 我的
@@ -1108,6 +1149,13 @@ export default function App() {
           setTimeout(() => setShowRoundtable(true), 380);
         }}
         onOpenSettings={() => { closeAiPanel(); openSettings('ai'); }}
+        onJumpToSource={(bookId, chapter, paragraph) => {
+          const book = aiPanel?.book;
+          closeAiPanel();
+          if (book && (!bookId || book.id === bookId)) {
+            setTimeout(() => openBook(book, { jumpTo: { chapter: chapter || 0, paragraph: paragraph || 0 } }), 380);
+          }
+        }}
         onClose={closeAiPanel} />
       {!!podcastGen && (
         <View style={styles.brainOverlay}>

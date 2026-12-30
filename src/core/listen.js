@@ -122,7 +122,18 @@ function shouldShowMiniPlayer({ hasSession, hidden, alwaysShow, fullscreenOpen }
   return !hidden;
 }
 
+
+/** v0.6.8 章节收听状态：heard 已听（当前章之前）| current | todo */
+function chapterListenState(book, chapterIndex) {
+  const pos = normPos(book && book.listenProgress) || normPos(book && book.progress);
+  const cur = pos ? pos.chapter : 0;
+  if (chapterIndex < cur) return 'heard';
+  if (chapterIndex === cur) return 'current';
+  return 'todo';
+}
+
 module.exports = {
+  chapterListenState,
   normPos, samePos, resolveReadStart, resolveListenStart,
   listenProgressPatch, readProgressPatch,
   listenProgressRatio, listenProgressText,

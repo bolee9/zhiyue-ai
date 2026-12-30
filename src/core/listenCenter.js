@@ -136,7 +136,18 @@ function shelfGridBooks(books, excludeId) {
   return listenShelfBooks(books).filter(b => b.id !== excludeId);
 }
 
+
+/** v0.6.8 听书页合并统计文案（split 为 stats.splitSummary 结果） */
+function mergedStatsText(split, formatDuration) {
+  if (!split) return '';
+  const fmt = formatDuration || (sec => Math.round((sec || 0) / 60) + ' 分钟');
+  return '今日阅读 ' + fmt(split.today.read) + ' · 听书 ' + fmt(split.today.listen) +
+    '｜本周听书 ' + fmt(split.week.listen) +
+    '｜累计听书 ' + fmt(split.total.listen);
+}
+
 module.exports = {
+  mergedStatsText,
   LISTEN_UI, LISTEN_V053, CHARS_PER_SECOND,
   formatListenDuration, estimateListenTimes,
   shelfProgressText, nowProgressText,

@@ -1,4 +1,4 @@
-import React, { useMemo, useState, useEffect, useRef } from 'react';
+import React, { useMemo, useState, useEffect, useRef, useCallback } from 'react';
 import { SCREEN_GEO } from '../components/screenGeo';
 import { useWindowDimensions } from 'react-native';
 import { View, Text, TouchableOpacity, StyleSheet, Modal, ScrollView, Alert, Share, TextInput } from 'react-native';
@@ -10,16 +10,24 @@ import PlayerChrome from '../components/PlayerChrome';
 import PlayerIcon from '../components/PlayerIcon';
 import Accordion from '../components/Accordion';
 import { coverSize, seekBySeconds, positionFromRatio } from '../core/playerLayout';
-import { voicesForPlatform, resolveActiveConfig } from '../core/ttsConfig';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { voicesForPlatform, resolveActiveConfig, setActiveVoice } from '../core/ttsConfig';
+import {
+  chapterRows, cacheBadgeText, cacheNextPlan, cacheUsageText, formatBytes,
+  estimateCacheBytes, chaptersChars, sleepTickState, SLEEP_FADE_OPTIONS,
+  voiceSwitchNote, normalizeAudioBookmarks, addAudioBookmark, removeAudioBookmark,
+  bookmarkLabel, bookmarkToNote, carButtonSizes,
+} from '../core/listen068';
 import {
   chapterCacheStatus, cacheChapterAudio, exportEpisodeMp3, setTtsVolume,
+  ttsCacheStats, clearTtsCache,
   speakParagraph, speakWithVoice, transcribeAudio, initAudioMode,
   initRecordingAudioMode, restorePlaybackAudioMode,
 } from '../core/tts';
 import { askAi, isAiConfigured, chapterContext } from '../core/ai';
 import { updateBook, addNote } from '../core/store';
 import {
-  audiobookPlan, sleepFade, summaryHeadPrompt, roleAnnotatePrompt,
+  audiobookPlan, summaryHeadPrompt, roleAnnotatePrompt,
   parseRoleSegments, assignRoleVoices,
 } from '../core/advanced';
 
@@ -29,6 +37,9 @@ export default function PlayerScreen({
   visible, book, content, position, playing, settings,
   onClose, onToggle, onPrev, onNext, onJumpChapter, onJump, onSettingsChange, onSpeedChange,
   onRead, onBookChange,
+  // v0.6.8 可选（集成层注入，缺省本地实现）：章节缓存状态表
+  // {index:{cached,total}}、时间戳书签转笔记回调
+  chapterCacheMap, onBookmarkToNote,
 }) {
   const { chapter, paragraph } = position;
   const ch = content.chapters[chapter];
@@ -50,6 +61,8 @@ export default function PlayerScreen({
   const [sleepDim, setSleepDim] = useState(0);
   const [progressScope, setProgressScope] = useState('book'); // book 全书 | chapter 本章
   const sleepTimerRef = useRef(null);
+  const playingRef = useRef(playing);
+  playingRef.current = playing;
   const roleStopRef = useRef(null);
   const recordingRef = useRef(null);
   const [recording, setRecording] = useState(false);
@@ -60,7 +73,15 @@ export default function PlayerScreen({
   const [showSpeed, setShowSpeed] = useState(false);
   const [showCatalog, setShowCatalog] = useState(false);
   const [showTimer, setShowTimer] = useState(false);
-  const [panel, setPanel] = useState(null); // speed|timer|catalog|sleep|more 统一弹出面板
+  const [panel, setPanel] = useState(null); // speed|timer|catalog|sleep|more|ask|bookmarks 统一弹出面板
+  const [carMode, setCarMode] = useState(false); // 车载大按钮模式
+  const [sleepMin, setSleepMin] = useState(0); // 睡眠渐弱总时长（分钟，0=未开启）
+  const [sleepLeftMin, setSleepLeftMin] = useState(0);
+  const [chapterCache, setChapterCache] = useState({}); // index -> {cached,total}
+  const [cacheUsage, setCacheUsage] = useState(null);
+  const [cachingNext, setCachingNext] = useState(false);
+  const [audioBookmarks, setAudioBookmarks] = useState([]);
+  const bookmarkKey = 'zhiyue068.audioBookmarks.' + (book && book.id);
   const { width: screenW } = useWindowDimensions();
 
   useEffect(() => () => {
@@ -115,27 +136,35 @@ export default function PlayerScreen({
       } }]);
   };
 
-  // 睡前模式：20 分钟渐弱渐慢调暗，到时暂停
-  const doSleepMode = () => {
-    if (sleepTimerRef.current) {
-      clearInterval(sleepTimerRef.current); sleepTimerRef.current = null;
-      setSleepDim(0); setTtsVolume(1); setAdvMsg('睡前模式已关闭');
+  // 睡眠定时音量渐弱（v0.6.8）：可选时长，末段平滑渐弱+调暗，到时暂停并恢复音量
+  const stopSleepFade = (msg) => {
+    if (sleepTimerRef.current) clearInterval(sleepTimerRef.current);
+    sleepTimerRef.current = null;
+    setSleepDim(0); setSleepMin(0); setSleepLeftMin(0); setTtsVolume(1);
+    if (msg) setAdvMsg(msg);
+  };
+  const doSleepMode = (minutes) => {
+    const mins = minutes || 20;
+    if (sleepTimerRef.current && sleepMin === mins) {
+      stopSleepFade('睡眠渐弱已关闭');
       return;
     }
+    if (sleepTimerRef.current) clearInterval(sleepTimerRef.current);
     const started = Date.now();
-    const totalMs = 20 * 60000;
-    const baseSpeed = settings.ttsSpeed;
-    setAdvMsg('睡前模式开启：20 分钟内音量渐弱、语速渐慢、屏幕调暗');
+    const totalMs = mins * 60000;
+    setSleepMin(mins);
+    setSleepLeftMin(mins);
+    setAdvMsg('睡眠渐弱开启：' + mins + ' 分钟后暂停，末段音量渐弱、屏幕调暗');
     sleepTimerRef.current = setInterval(() => {
-      const fade = sleepFade((Date.now() - started) / totalMs);
-      setSleepDim(fade.dim);
-      setTtsVolume(fade.volume);
-      if ((Date.now() - started) >= totalMs) {
-        clearInterval(sleepTimerRef.current); sleepTimerRef.current = null;
-        if (playing) onToggle();
-        setAdvMsg('睡前模式结束，已暂停朗读');
+      const tick = sleepTickState(started, totalMs, Date.now());
+      setSleepDim(tick.dim);
+      setTtsVolume(tick.volume);
+      setSleepLeftMin(Math.ceil(tick.remainingMs / 60000));
+      if (tick.done) {
+        stopSleepFade('睡眠渐弱结束，已暂停朗读');
+        if (playingRef.current) onToggle();
       }
-    }, 5000);
+    }, 1000);
   };
 
   // 章节摘要片头：AI 生成前情提要并朗读
@@ -272,6 +301,113 @@ export default function PlayerScreen({
       Alert.alert('缓存失败', e.message);
     } finally { setCaching(false); }
   };
+  /* ---- v0.6.8 离线缓存管理：占用 / 清理 / 缓存接下来 5 章 ---- */
+  const refreshCacheUsage = useCallback(async () => {
+    setCacheUsage(await ttsCacheStats().catch(() => ({ bytes: 0, files: 0 })));
+  }, []);
+  useEffect(() => { if (panel === 'more') refreshCacheUsage(); }, [panel, refreshCacheUsage]);
+
+  // 章节列表缓存状态：打开目录时从当前章向外逐章检查（不阻塞跳章）
+  useEffect(() => {
+    if (panel !== 'catalog' || chapterCacheMap || !resolveActiveConfig(settings)) return;
+    let alive = true;
+    const order = content.chapters.map((_, i) => i)
+      .sort((a, b) => Math.abs(a - chapter) - Math.abs(b - chapter));
+    (async () => {
+      const acc = {};
+      for (const i of order) {
+        if (!alive) return;
+        if (chapterCache[i]) { acc[i] = chapterCache[i]; continue; }
+        try { acc[i] = await chapterCacheStatus(content.chapters[i], settings); }
+        catch (e) { acc[i] = { cached: 0, total: 0 }; }
+        if (alive && Object.keys(acc).length % 3 === 0) {
+          setChapterCache(prev => ({ ...prev, ...acc }));
+        }
+      }
+      if (alive) setChapterCache(prev => ({ ...prev, ...acc }));
+    })();
+    return () => { alive = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [panel]);
+
+  const doCacheNext5 = () => {
+    if (cachingNext) { cancelRef.current = true; return; }
+    const plan = cacheNextPlan(content.chapters.length, chapter, 5);
+    const chars = chaptersChars(content.chapters, plan);
+    Alert.alert('缓存接下来 ' + plan.length + ' 章？',
+      '约 ' + chars + ' 字，预计占用约 ' + formatBytes(estimateCacheBytes(chars)) +
+      '。未缓存片段将调用云端语音合成，按服务商价格计费；已缓存的不会重复合成。继续？',
+      [{ text: '取消', style: 'cancel' }, { text: '开始缓存', onPress: async () => {
+        cancelRef.current = false;
+        setCachingNext(true);
+        try {
+          for (let k = 0; k < plan.length; k++) {
+            if (cancelRef.current) break;
+            setAdvMsg('缓存第 ' + (plan[k] + 1) + ' 章（' + (k + 1) + '/' + plan.length + '）…');
+            await cacheChapterAudio(content.chapters[plan[k]], settings, null, cancelRef);
+          }
+          setAdvMsg(cancelRef.current ? '已取消缓存' : '接下来 ' + plan.length + ' 章已缓存，断网可听');
+          setChapterCache({});
+          refreshCacheUsage();
+        } catch (e) { Alert.alert('缓存失败', e.message); }
+        finally { setCachingNext(false); }
+      } }]);
+  };
+
+  const doClearTtsCache = () => {
+    Alert.alert('清理语音缓存？',
+      '将删除全部已缓存的朗读音频（' + cacheUsageText(cacheUsage) +
+      '），之后播放需重新合成。书籍与进度不受影响。',
+      [{ text: '取消', style: 'cancel' }, { text: '清理', style: 'destructive',
+        onPress: async () => {
+          try {
+            const removed = await clearTtsCache();
+            setChapterCache({});
+            await refreshCacheUsage();
+            setAdvMsg('已清理 ' + removed + ' 个语音缓存片段');
+          } catch (e) { Alert.alert('清理失败', e.message); }
+        } }]);
+  };
+
+  /* ---- v0.6.8 时间戳书签：本地持久化 / 回听 / 转笔记 ---- */
+  useEffect(() => {
+    if (!visible) return;
+    AsyncStorage.getItem(bookmarkKey)
+      .then(raw => setAudioBookmarks(normalizeAudioBookmarks(JSON.parse(raw) || [])))
+      .catch(() => setAudioBookmarks([]));
+  }, [visible, bookmarkKey]);
+  const persistBookmarks = list => {
+    setAudioBookmarks(list);
+    AsyncStorage.setItem(bookmarkKey, JSON.stringify(list)).catch(() => {});
+  };
+  const chapterElapsedSec = () => {
+    const rate = 4.5 * (settings.ttsSpeed || 1);
+    let chars = 0;
+    (ch?.paragraphs || []).slice(0, paragraph).forEach(t => {
+      if (!String(t).startsWith('\u0001IMG:')) chars += String(t).length;
+    });
+    return Math.round(chars / rate);
+  };
+  const addTimestampBookmark = () => {
+    const { list, added } = addAudioBookmark(audioBookmarks, {
+      chapter, paragraph, chapterTitle: ch?.title || '',
+      excerpt: String(ch?.paragraphs[paragraph] || '').slice(0, 120),
+      atSec: chapterElapsedSec(),
+    });
+    if (!added) { setAdvMsg('当前位置已有时间戳书签'); return; }
+    persistBookmarks(list);
+    setAdvMsg('已添加时间戳书签（第 ' + (chapter + 1) + ' 章）');
+  };
+  const bookmarkToNoteHere = async bm => {
+    try {
+      const note = bookmarkToNote(bm, book.title);
+      const u = await addNote(book.id, note);
+      if (u && onBookChange) onBookChange(u);
+      if (onBookmarkToNote) onBookmarkToNote(bm, note);
+      setAdvMsg('已转为笔记，可在笔记页查看');
+    } catch (e) { Alert.alert('转笔记失败', e.message); }
+  };
+
   const timeEst = useMemo(() => {
     const rate = 4.5 * (settings.ttsSpeed || 1);
     let total = 0, done = 0;
@@ -332,8 +468,11 @@ export default function PlayerScreen({
     else if (onJumpChapter) onJumpChapter(target.chapter);
   };
   const coverDims = coverSize(screenW, 'book');
-  const sheetTitle = { speed: '倍速', timer: '定时关闭', catalog: '播放列表（目录）',
-    sleep: '睡眠定时', more: '更多', ask: '语音提问' }[panel] || '';
+  const sheetTitle = { speed: '倍速与音色', timer: '定时关闭', catalog: '播放列表（目录）',
+    sleep: '睡眠定时', more: '更多', ask: '语音提问', bookmarks: '时间戳书签' }[panel] || '';
+  const catalogRows = chapterRows(content.chapters, position,
+    chapterCacheMap || chapterCache, { systemVoice: !activeConfig });
+  const carSizes = carButtonSizes(screenW);
 
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
@@ -412,25 +551,63 @@ export default function PlayerScreen({
             <Text style={styles.panelTitle}>{sheetTitle}</Text>
             <ScrollView showsVerticalScrollIndicator={false}>
               {panel === 'speed' && (
-                <View style={styles.chipRowLight}>
-                  {SPEEDS.map(sp => (
-                    <TouchableOpacity key={sp}
-                      onPress={() => (onSpeedChange ? onSpeedChange(sp)
-                        : onSettingsChange(prev => ({ ...prev, ttsSpeed: sp })))}
-                      style={[styles.chipLight, settings.ttsSpeed === sp && styles.chipLightOn]}>
-                      <Text style={[styles.chipLightText,
-                        settings.ttsSpeed === sp && styles.chipLightTextOn]}>{sp}x</Text>
+                <View>
+                  <View style={styles.chipRowLight}>
+                    {SPEEDS.map(sp => (
+                      <TouchableOpacity key={sp}
+                        onPress={() => (onSpeedChange ? onSpeedChange(sp)
+                          : onSettingsChange(prev => ({ ...prev, ttsSpeed: sp })))}
+                        style={[styles.chipLight, settings.ttsSpeed === sp && styles.chipLightOn]}>
+                        <Text style={[styles.chipLightText,
+                          settings.ttsSpeed === sp && styles.chipLightTextOn]}>{sp}x</Text>
+                      </TouchableOpacity>
+                    ))}
+                  </View>
+                  <Text style={styles.panelSubTitle}>快捷换音色</Text>
+                  {activeConfig ? (
+                    <View style={styles.chipRowLight}>
+                      {voicesForPlatform(activeConfig.platform).map(v => (
+                        <TouchableOpacity key={v.id}
+                          onPress={() => onSettingsChange(setActiveVoice(settings, v.id))}
+                          style={[styles.chipLight, activeConfig.voice === v.id && styles.chipLightOn]}>
+                          <Text style={[styles.chipLightText,
+                            activeConfig.voice === v.id && styles.chipLightTextOn]}
+                            numberOfLines={1}>{v.name}</Text>
+                        </TouchableOpacity>
+                      ))}
+                    </View>
+                  ) : (
+                    <TouchableOpacity style={styles.sheetRow}
+                      onPress={() => { setPanel(null); setShowVoicePicker(true); }}>
+                      <Text style={styles.sheetLabel}>当前为系统语音，点按选择云端音色</Text>
+                      <Text style={styles.sheetValue}>›</Text>
                     </TouchableOpacity>
-                  ))}
+                  )}
+                  <Text style={styles.sheetHint}>{voiceSwitchNote(!activeConfig)}</Text>
                 </View>
               )}
               {panel === 'timer' && (
                 <View>
-                  <TouchableOpacity style={styles.sheetRow}
-                    onPress={() => { setPanel(null); doSleepMode(); }}>
-                    <Text style={styles.sheetLabel}>睡前模式（20 分钟渐弱渐慢调暗）</Text>
-                    <Text style={styles.sheetValue}>{sleepDim > 0 ? '渐弱中，点按关闭' : '开启 ›'}</Text>
-                  </TouchableOpacity>
+                  <Text style={styles.panelSubTitle}>睡眠渐弱（末段音量渐弱、调暗，到时暂停）</Text>
+                  <View style={styles.chipRowLight}>
+                    {SLEEP_FADE_OPTIONS.map(min => (
+                      <TouchableOpacity key={min}
+                        onPress={() => { setPanel(null); doSleepMode(min); }}
+                        style={[styles.chipLight, sleepMin === min && styles.chipLightOn]}>
+                        <Text style={[styles.chipLightText,
+                          sleepMin === min && styles.chipLightTextOn]}>
+                          {sleepMin === min ? '剩 ' + sleepLeftMin + ' 分' : min + ' 分钟'}
+                        </Text>
+                      </TouchableOpacity>
+                    ))}
+                  </View>
+                  {sleepMin > 0 && (
+                    <TouchableOpacity style={styles.sheetRow}
+                      onPress={() => { setPanel(null); stopSleepFade('睡眠渐弱已关闭'); }}>
+                      <Text style={styles.sheetLabel}>关闭睡眠渐弱（恢复音量）</Text>
+                      <Text style={styles.sheetValue}>›</Text>
+                    </TouchableOpacity>
+                  )}
                   {[{ v: 'off', l: '关闭' }, { v: '15', l: '15 分钟后停止' },
                     { v: '30', l: '30 分钟后停止' }, { v: '60', l: '60 分钟后停止' },
                     { v: 'chapter', l: '播完本章停止' }].map(o => (
@@ -445,11 +622,19 @@ export default function PlayerScreen({
               )}
               {panel === 'sleep' && (
                 <View>
-                  <TouchableOpacity style={styles.sheetRow}
-                    onPress={() => { setPanel(null); doSleepMode(); }}>
-                    <Text style={styles.sheetLabel}>睡前模式（20 分钟渐弱渐慢调暗）</Text>
-                    <Text style={styles.sheetValue}>{sleepDim > 0 ? '渐弱中，点按关闭' : '开启 ›'}</Text>
-                  </TouchableOpacity>
+                  <Text style={styles.panelSubTitle}>睡眠渐弱时长</Text>
+                  <View style={styles.chipRowLight}>
+                    {SLEEP_FADE_OPTIONS.map(min => (
+                      <TouchableOpacity key={min}
+                        onPress={() => { setPanel(null); doSleepMode(min); }}
+                        style={[styles.chipLight, sleepMin === min && styles.chipLightOn]}>
+                        <Text style={[styles.chipLightText,
+                          sleepMin === min && styles.chipLightTextOn]}>
+                          {sleepMin === min ? '剩 ' + sleepLeftMin + ' 分' : min + ' 分钟'}
+                        </Text>
+                      </TouchableOpacity>
+                    ))}
+                  </View>
                   <TouchableOpacity style={styles.sheetRow} onPress={() => setPanel('timer')}>
                     <Text style={styles.sheetLabel}>定时关闭</Text>
                     <Text style={styles.sheetValue}>
@@ -458,12 +643,17 @@ export default function PlayerScreen({
                   </TouchableOpacity>
                 </View>
               )}
-              {panel === 'catalog' && content.chapters.map((c, i) => (
-                <TouchableOpacity key={i} style={styles.sheetRow}
-                  onPress={() => { setPanel(null); if (onJumpChapter) onJumpChapter(i); }}>
-                  <Text style={[styles.sheetLabel, i === chapter && styles.tocTextOn]}
-                    numberOfLines={1}>{c.title}</Text>
-                  {i === chapter && <PlayerIcon name="play" color="#1F3D33" size={18} />}
+              {panel === 'catalog' && catalogRows.map(row => (
+                <TouchableOpacity key={row.index} style={styles.sheetRow}
+                  onPress={() => { setPanel(null); if (onJumpChapter) onJumpChapter(row.index); }}>
+                  <Text style={[styles.sheetLabel, row.state === 'current' && styles.tocTextOn,
+                    row.state === 'heard' && styles.tocTextHeard]} numberOfLines={1}>
+                    {(row.state === 'heard' ? '✓ ' : row.state === 'current' ? '▶ ' : '') + row.title}
+                  </Text>
+                  <Text style={styles.sheetValue}>
+                    {row.state === 'heard' ? '已听 · ' : row.state === 'current' ? '正在听 · ' : ''}
+                    {cacheBadgeText(row.cache)}
+                  </Text>
                 </TouchableOpacity>
               ))}
               {panel === 'ask' && (
@@ -487,6 +677,33 @@ export default function PlayerScreen({
                   ) : (
                     <Text style={styles.sheetHint}>语音陪读未开启：到「设置 → 朗读与音色」打开「语音陪读」后可用。</Text>
                   )}
+                </View>
+              )}
+              {panel === 'bookmarks' && (
+                <View>
+                  {audioBookmarks.length === 0 ? (
+                    <Text style={styles.sheetHint}>
+                      还没有时间戳书签。在「更多」里点「添加时间戳书签」记下当前位置，之后可一键回听或转成笔记。
+                    </Text>
+                  ) : audioBookmarks.map(bm => (
+                    <View key={bm.id} style={styles.bookmarkRow}>
+                      <TouchableOpacity style={{ flex: 1 }} activeOpacity={0.8}
+                        onPress={() => { setPanel(null); if (onJump) onJump(bm.chapter, bm.paragraph); }}>
+                        <Text style={styles.sheetLabel}>{bookmarkLabel(bm)}</Text>
+                        {!!bm.excerpt && (
+                          <Text style={styles.bookmarkExcerpt} numberOfLines={2}>{bm.excerpt}</Text>
+                        )}
+                        <Text style={styles.bookmarkHint}>点按回听</Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity hitSlop={8} onPress={() => bookmarkToNoteHere(bm)}>
+                        <Text style={styles.bookmarkAction}>转笔记</Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity hitSlop={8}
+                        onPress={() => persistBookmarks(removeAudioBookmark(audioBookmarks, bm.id))}>
+                        <Text style={styles.bookmarkDel}>✕</Text>
+                      </TouchableOpacity>
+                    </View>
+                  ))}
                 </View>
               )}
               {panel === 'more' && (
@@ -521,6 +738,13 @@ export default function PlayerScreen({
                       <View style={[styles.switchThumb, settings.ttsSkipTitle !== false && styles.switchThumbOn]} />
                     </TouchableOpacity>
                   </View>
+                  <View style={styles.sheetRow}>
+                    <Text style={styles.sheetLabel}>跳过长停顿（省略号/段间长停）</Text>
+                    <TouchableOpacity style={[styles.switchTrack, !!settings.ttsSkipLongPause && styles.switchOn]}
+                      onPress={() => onSettingsChange({ ...settings, ttsSkipLongPause: !settings.ttsSkipLongPause })}>
+                      <View style={[styles.switchThumb, !!settings.ttsSkipLongPause && styles.switchThumbOn]} />
+                    </TouchableOpacity>
+                  </View>
                   <TouchableOpacity style={styles.sheetRow}
                     onPress={() => { setPanel(null); if (onRead) onRead(); else onClose(); }}>
                     <Text style={styles.sheetLabel}>边听边看（阅读页）</Text>
@@ -536,6 +760,36 @@ export default function PlayerScreen({
                         : cacheState && cacheState.total > 0 && cacheState.cached >= cacheState.total
                           ? '已缓存' : '›'}
                     </Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity style={styles.sheetRow}
+                    onPress={() => doCacheNext5()}>
+                    <Text style={styles.sheetLabel}>
+                      {cachingNext ? '取消缓存接下来 5 章' : '缓存接下来 5 章（离线听）'}
+                    </Text>
+                    <Text style={styles.sheetValue}>{cachingNext ? '缓存中…' : '›'}</Text>
+                  </TouchableOpacity>
+                  <View style={styles.sheetRow}>
+                    <Text style={styles.sheetLabel}>离线缓存占用</Text>
+                    <Text style={styles.sheetValue}>{cacheUsageText(cacheUsage)}</Text>
+                  </View>
+                  <TouchableOpacity style={styles.sheetRow} onPress={doClearTtsCache}>
+                    <Text style={styles.sheetLabel}>清理语音缓存</Text>
+                    <Text style={styles.sheetValue}>›</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity style={styles.sheetRow}
+                    onPress={() => { addTimestampBookmark(); }}>
+                    <Text style={styles.sheetLabel}>添加时间戳书签（当前位置）</Text>
+                    <Text style={styles.sheetValue}>›</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity style={styles.sheetRow}
+                    onPress={() => setPanel('bookmarks')}>
+                    <Text style={styles.sheetLabel}>时间戳书签（回听/转笔记）</Text>
+                    <Text style={styles.sheetValue}>{audioBookmarks.length} 个 ›</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity style={styles.sheetRow}
+                    onPress={() => { setPanel(null); setCarMode(true); }}>
+                    <Text style={styles.sheetLabel}>车载大按钮模式</Text>
+                    <Text style={styles.sheetValue}>›</Text>
                   </TouchableOpacity>
                   <Accordion title="听书功能" icon="voice" flat
                     count={[settings.featAudiobook, settings.featSleep, settings.featSummaryHead,
@@ -588,6 +842,46 @@ export default function PlayerScreen({
       {sleepDim > 0 && (
         <View pointerEvents="none" style={{ position: 'absolute', top: 0, left: 0, right: 0,
           bottom: 0, backgroundColor: 'rgba(0,0,0,' + sleepDim.toFixed(2) + ')' }} />
+      )}
+      {carMode && (
+        <View style={styles.carWrap}>
+          <Text style={styles.carTitle} numberOfLines={1}>{book.title}</Text>
+          <Text style={styles.carChapter} numberOfLines={1}>
+            第 {chapter + 1}/{content.chapters.length} 章 · {ch?.title || ''}
+          </Text>
+          <View style={styles.carRow}>
+            <TouchableOpacity style={[styles.carBtn, { width: carSizes.chapter, height: carSizes.chapter, borderRadius: carSizes.chapter / 2 }]}
+              activeOpacity={0.8}
+              onPress={() => onJumpChapter && onJumpChapter(Math.max(0, chapter - 1))}>
+              <PlayerIcon name="prev-chapter" size={44} color="#fff" />
+              <Text style={styles.carBtnLabel}>上一章</Text>
+            </TouchableOpacity>
+            <TouchableOpacity style={[styles.carPlayBtn, { width: carSizes.play, height: carSizes.play, borderRadius: carSizes.play / 2 }]}
+              activeOpacity={0.85} onPress={onToggle}>
+              <PlayerIcon name={playing ? 'pause' : 'play'} size={72} color="#1F3D33" />
+            </TouchableOpacity>
+            <TouchableOpacity style={[styles.carBtn, { width: carSizes.chapter, height: carSizes.chapter, borderRadius: carSizes.chapter / 2 }]}
+              activeOpacity={0.8}
+              onPress={() => onJumpChapter && onJumpChapter(Math.min(content.chapters.length - 1, chapter + 1))}>
+              <PlayerIcon name="next-chapter" size={44} color="#fff" />
+              <Text style={styles.carBtnLabel}>下一章</Text>
+            </TouchableOpacity>
+          </View>
+          <View style={styles.carRow}>
+            <TouchableOpacity style={[styles.carBtn, { width: carSizes.seek, height: carSizes.seek, borderRadius: carSizes.seek / 2 }]}
+              activeOpacity={0.8} onPress={() => seekSeconds(-15)}>
+              <PlayerIcon name="seek-back" size={40} color="#fff" />
+            </TouchableOpacity>
+            <TouchableOpacity style={[styles.carBtn, { width: carSizes.seek, height: carSizes.seek, borderRadius: carSizes.seek / 2 }]}
+              activeOpacity={0.8} onPress={() => seekSeconds(15)}>
+              <PlayerIcon name="seek-forward" size={40} color="#fff" />
+            </TouchableOpacity>
+          </View>
+          <TouchableOpacity style={[styles.carExit, { height: carSizes.exitHeight }]}
+            activeOpacity={0.85} onPress={() => setCarMode(false)}>
+            <Text style={styles.carExitText}>退出车载模式</Text>
+          </TouchableOpacity>
+        </View>
       )}
       <VoicePicker visible={showVoicePicker} settings={settings}
         onSettingsChange={onSettingsChange} onClose={() => setShowVoicePicker(false)} />
@@ -694,5 +988,26 @@ const styles = StyleSheet.create({
   tocItem: { height: 52, justifyContent: 'center', paddingHorizontal: 22,
              borderBottomWidth: 0.5, borderBottomColor: COLORS.line },
   tocText: { fontSize: 15, color: COLORS.ink },
+
+  panelSubTitle: { fontSize: 14, lineHeight: 20, fontWeight: '700', color: '#232A27', marginTop: 10 },
+  tocTextHeard: { color: '#8A938E' },
+  bookmarkRow: { flexDirection: 'row', alignItems: 'center', gap: 14,
+    paddingVertical: 14, borderBottomWidth: 0.5, borderBottomColor: '#EEF0EE' },
+  bookmarkExcerpt: { fontSize: 13, lineHeight: 19, color: '#5A645E', marginTop: 4 },
+  bookmarkHint: { fontSize: 12, lineHeight: 16, color: '#8A938E', marginTop: 4 },
+  bookmarkAction: { fontSize: 14, lineHeight: 20, fontWeight: '700', color: '#1F3D33' },
+  bookmarkDel: { fontSize: 15, color: '#B9B2A4', paddingHorizontal: 4 },
+  carWrap: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 50,
+    backgroundColor: '#1F3D33', alignItems: 'center', justifyContent: 'center',
+    paddingHorizontal: 20, gap: 28 },
+  carTitle: { fontSize: 26, lineHeight: 36, fontWeight: '800', color: '#fff' },
+  carChapter: { fontSize: 16, lineHeight: 23, color: 'rgba(255,255,255,0.7)', marginTop: -16 },
+  carRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 22 },
+  carBtn: { backgroundColor: 'rgba(255,255,255,0.16)', alignItems: 'center', justifyContent: 'center' },
+  carBtnLabel: { fontSize: 13, lineHeight: 18, color: '#fff', marginTop: 4, fontWeight: '600' },
+  carPlayBtn: { backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center' },
+  carExit: { borderWidth: 1.5, borderColor: 'rgba(255,255,255,0.6)', borderRadius: 28,
+    paddingHorizontal: 36, alignItems: 'center', justifyContent: 'center' },
+  carExitText: { fontSize: 17, lineHeight: 24, fontWeight: '700', color: '#fff' },
   tocTextOn: { color: COLORS.accent, fontWeight: '700' },
 });

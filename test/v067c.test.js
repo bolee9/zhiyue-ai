@@ -1,5 +1,5 @@
 'use strict';
-/** v0.6.7 第三批单测：9「我的」页改版 + 10 阅读栏八项 + 收尾版本号。
+/** v0.6.8 第三批单测：9「我的」页改版 + 10 阅读栏八项 + 收尾版本号。
  * 纯逻辑 core/readerBar 全覆盖 + 关键接线源码断言（防入口被删/回退）。 */
 const assert = require('assert');
 const fs = require('fs');
@@ -159,9 +159,9 @@ ok(reader.includes('readerTextStyles') || reader.includes('readerTextStyle'),
 /* ---- 收尾：版本号统一 ---- */
 const appJson = JSON.parse(read('app.json'));
 const pkg = JSON.parse(read('package.json'));
-eq(appJson.expo.version, '0.6.7'); eq(pkg.version, '0.6.7');
-eq(appJson.expo.android.versionCode, 67);
-eq(appJson.expo.ios.buildNumber, '67');
+eq(appJson.expo.version, '0.6.8'); eq(pkg.version, '0.6.8');
+eq(appJson.expo.android.versionCode, 68);
+eq(appJson.expo.ios.buildNumber, '68');
 ok(pkg.scripts.test.includes('test/v067c.test.js'), 'v067c 入测试链');
 
 console.log('v067c ok (' + n + ' assertions)');

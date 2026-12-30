@@ -50,6 +50,8 @@ function parseOpds(xml, baseUrl) {
       (/<(?:summary|content)[^>]*>([\s\S]*?)<\/(?:summary|content)>/.exec(block) || [])[1] || '')
       .replace(/<[^>]+>/g, '').slice(0, 200);
     let download = null;
+    const downloads = []; // 全部 acquisition 格式（含 length 大小），download 仍为首选 epub/txt
+    let coverUrl = '';
     let catalogUrl = ''; // 子目录：rel=subsection 或 kind=navigation，只浏览绝不下载
     let partialUrl = ''; // 单本 partial entry：acquisition + atom，打开解析下载
     let altUrl = '';
@@ -59,10 +61,15 @@ function parseOpds(xml, baseUrl) {
       const type = attr(tag, 'type');
       const href = resolveUrl(attr(tag, 'href'), baseUrl);
       if (!href) continue;
+      const size = parseInt(attr(tag, 'length'), 10) || null;
       if (rel.includes('acquisition') && type.includes('epub')) {
-        download = { url: href, ext: 'epub' };
+        downloads.push({ url: href, ext: 'epub', size });
+        if (!download || download.ext !== 'epub') download = { url: href, ext: 'epub', size };
       } else if (rel.includes('acquisition') && type.startsWith('text/plain')) {
-        if (!download) download = { url: href, ext: 'txt' };
+        downloads.push({ url: href, ext: 'txt', size });
+        if (!download) download = { url: href, ext: 'txt', size };
+      } else if (rel.includes('image') && type.startsWith('image/')) {
+        if (!coverUrl || rel.includes('image/thumbnail') === false) coverUrl = href;
       } else if (rel.includes('subsection') || type.includes('kind=navigation')) {
         if (!catalogUrl) catalogUrl = href;
       } else if (rel.includes('acquisition') && type.includes('atom+xml')) {
@@ -81,8 +88,20 @@ function parseOpds(xml, baseUrl) {
       : 'metadata';
     const navUrl = kind === 'catalog' ? (catalogUrl || altUrl)
       : kind === 'partial' ? (partialUrl || altUrl) : (catalogUrl || partialUrl || altUrl);
+    // v0.6.8 增补字段（最新上架/分类浏览/ISBN/详情预览）：没有就为空，不编造
+    const updated = decodeEntities((/<updated[^>]*>([^<]*)<\/updated>/.exec(block) || [])[1] || '');
+    const published = decodeEntities((/<published[^>]*>([^<]*)<\/published>/.exec(block) || [])[1] || '');
+    const categories = [...block.matchAll(/<category\s+[^>]*>/gi)]
+      .map(m => attr(m[0], 'label') || attr(m[0], 'term')).filter(Boolean);
+    const isbnRaw = decodeEntities(
+      (/<(?:dc:)?identifier[^>]*>([^<]*)<\/(?:dc:)?identifier>/.exec(block) || [])[1] || '');
+    const isbn = (isbnRaw.match(/97[89][\d-]{10,}/) || isbnRaw.match(/\d{9}[\dXx]/) || [''])[0]
+      .replace(/-/g, '').toUpperCase();
+    const language = decodeEntities(
+      (/<(?:dc:)?language[^>]*>([^<]*)<\/(?:dc:)?language>/.exec(block) || [])[1] || '');
     entries.push({ id: 'opds-' + entries.length + '-' + title, title, author, summary,
-      download, navUrl, kind });
+      download, downloads, coverUrl, navUrl, kind,
+      updated, published, categories, isbn, language });
   }
   return { title: feedTitle, entries, searchLink };
 }

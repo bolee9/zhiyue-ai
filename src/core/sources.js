@@ -96,8 +96,12 @@ function normalizeOpdsEntry(e, sourceKey, sourceName) {
     id: (sourceKey ? sourceKey + '-' : '') + e.id,
     source: sourceKey || 'opds', sourceName: sourceName || '',
     title: e.title, author: e.author,
-    year: null, languages: [], coverUrl: '', summary: e.summary || '',
-    download: e.download, pageUrl: e.kind === 'catalog' ? '' : (e.navUrl || ''),
+    year: null, languages: e.language ? [e.language] : [],
+    coverUrl: e.coverUrl || '', summary: e.summary || '',
+    download: e.download, downloads: e.downloads || (e.download ? [e.download] : []),
+    isbn: e.isbn || '', updated: e.updated || '', published: e.published || '',
+    categories: e.categories || [],
+    pageUrl: e.kind === 'catalog' ? '' : (e.navUrl || ''),
     downloadable: !!e.download, navUrl: e.navUrl || '', kind: e.kind || 'metadata',
     note: e.download ? '可下载' : e.kind === 'catalog' ? '子目录'
       : e.kind === 'partial' ? '打开解析下载' : '无下载链接',
@@ -342,13 +346,19 @@ function parseRestResults(json, mapping, sourceKey, sourceName) {
     const dlRaw = pickField(item, m.downloadField, REST_FIELD_CANDIDATES.download);
     const dlUrl = typeof dlRaw === 'string' ? dlRaw : (dlRaw && dlRaw.url) || '';
     const ext = /\.epub(\?|$)/i.test(dlUrl) ? 'epub' : /\.txt(\?|$)/i.test(dlUrl) ? 'txt' : '';
+    const sizeRaw = pickField(item, null, ['size', 'fileSize', 'file_size', 'length', 'bytes']);
+    const tocRaw = pickField(item, null, ['toc', 'chapters', 'catalog', 'contents']);
     return {
       id: sourceKey + '-' + i + '-' + title, source: sourceKey, sourceName,
       title, author: Array.isArray(authorRaw) ? authorRaw.join('、') : String(authorRaw || ''),
-      year: null, languages: [],
+      year: pickField(item, null, ['year', 'publishYear', 'published']) || null, languages: [],
+      isbn: String(pickField(item, null, ['isbn', 'isbn13', 'isbn10']) || ''),
+      toc: Array.isArray(tocRaw)
+        ? tocRaw.map(t => (typeof t === 'string' ? t : (t && (t.title || t.name)) || '')).filter(Boolean)
+        : [],
       coverUrl: String(pickField(item, m.coverField, REST_FIELD_CANDIDATES.cover) || ''),
       summary: String(pickField(item, null, REST_FIELD_CANDIDATES.summary) || '').slice(0, 120),
-      download: dlUrl && ext ? { url: dlUrl, ext } : null,
+      download: dlUrl && ext ? { url: dlUrl, ext, size: Number(sizeRaw) || null } : null,
       pageUrl: dlUrl && !ext ? dlUrl : '',
       downloadable: !!(dlUrl && ext),
       note: dlUrl && ext ? '可直接下载' : '仅书目信息（无可导入下载链接）',

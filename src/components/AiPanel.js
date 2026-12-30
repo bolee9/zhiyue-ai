@@ -9,7 +9,7 @@ import AiScreen from '../screens/AiScreen';
  */
 export default function AiPanel({ visible, settings, book, content, position,
   pendingExplain, pendingAction, actions, onOpenSettings, onClose,
-  onOpenBrain, onVoiceCompanion, onPodcastGen, onRoundtable, remoteConfig }) {
+  onOpenBrain, onVoiceCompanion, onPodcastGen, onRoundtable, remoteConfig, onJumpToSource }) {
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
       <View style={styles.root}>
@@ -17,7 +17,7 @@ export default function AiPanel({ visible, settings, book, content, position,
           pendingExplain={pendingExplain} pendingAction={pendingAction} actions={actions}
           onOpenSettings={onOpenSettings} onClose={onClose}
           onOpenBrain={onOpenBrain} onVoiceCompanion={onVoiceCompanion} onPodcastGen={onPodcastGen} onRoundtable={onRoundtable}
-          remoteConfig={remoteConfig} />
+          remoteConfig={remoteConfig} onJumpToSource={onJumpToSource} />
       </View>
     </Modal>
   );

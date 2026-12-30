@@ -30,7 +30,7 @@ ok(src.includes('stripAnim.setValue(-w + off)'), '拖动只写同一 Animated.Va
 ok(src.includes('pendingTurnRef.current = () => {'), '换页延后到落定');
 const exec = src.slice(src.indexOf('const executeTurn'), src.indexOf('executeTurnRef.current'));
 ok(!/^\s+setPage\(/m.test(exec), 'executeTurn 动画前不 setPage');
-ok(!src.includes('setNeighborsReady(false)') && src.includes('setInteractiveReady(false);'), '邻页保持挂载+选区 idle 挂载(v0.6.7 推翻落定卸载邻页)');
+ok(!src.includes('setNeighborsReady(false)') && src.includes('setInteractiveReady(false);'), '邻页保持挂载+选区 idle 挂载(v0.6.8 推翻落定卸载邻页)');
 ok(src.includes('key={stripPrev.key}') && src.includes('key={stripNext.key}'), '槽位按 snap.key 定位');
 ok(src.includes("position: 'absolute'"), '槽位绝对定位不卸载');
 console.log('v063 ok', n);

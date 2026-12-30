@@ -143,13 +143,19 @@ const QUICK_ACTIONS = [
   { key: 'explain', label: '解释选中文字', prompt: '请解释下面这段文字的含义，包括生僻词语和背景：\n' },
 ];
 
-function buildMessages({ book, chapterTitle, contextText, history, userText, extraContext }) {
+function buildMessages({ book, chapterTitle, contextText, history, userText, extraContext,
+  contextLabel, formatInstruction }) {
   const messages = [{ role: 'system', content: buildSystemPrompt(book, chapterTitle) }];
   if (contextText) {
-    messages.push({ role: 'system', content: '以下是当前章节原文（节选）：\n' + contextText });
+    messages.push({ role: 'system',
+      content: (contextLabel || '以下是当前章节原文（节选，段首为出处锚点）') + '：\n' + contextText });
   }
   if (extraContext) {
     messages.push({ role: 'system', content: '以下是全书结构与各章节选（跨章节参考）：\n' + extraContext });
+  }
+  if (formatInstruction) {
+    // v0.6.8 出处锚点 + 追问建议格式指令（core/ai068 生成）
+    messages.push({ role: 'system', content: formatInstruction });
   }
   for (const m of (history || []).slice(-10)) {
     if (m.role === 'user' || m.role === 'assistant') {
@@ -161,10 +167,15 @@ function buildMessages({ book, chapterTitle, contextText, history, userText, ext
 }
 
 function parseChatResponse(data) {
+  return parseChatResponseWithUsage(data).text;
+}
+
+/** v0.6.8：同时带回服务商 usage（没有就为 null，上层字符估算并标注） */
+function parseChatResponseWithUsage(data) {
   const content = data && data.choices && data.choices[0] &&
     data.choices[0].message && data.choices[0].message.content;
   if (!content) throw new Error('AI 服务返回格式异常，未获得回答内容');
-  return String(content).trim();
+  return { text: String(content).trim(), usage: (data && data.usage) || null };
 }
 
 /**
@@ -184,6 +195,10 @@ function getAiService(settings) {
       isConfigured: () => isAiConfigured(snapshot),
       ask: messages => askAiDirect(snapshot, messages),
       askStream: (messages, onDelta) => askAiStream(snapshot, messages, onDelta),
+      // v0.6.8 带 usage 版本（token 显示/月累计用），旧 ask/askStream 行为不变
+      askWithUsage: messages => askAiDirectWithUsage(snapshot, messages),
+      askStreamWithUsage: (messages, onDelta) =>
+        askAiStreamWithUsage(snapshot, messages, onDelta),
     };
   }
   return aiServiceInstance;
@@ -195,6 +210,10 @@ async function askAi(settings, messages) {
 }
 
 async function askAiDirect(settings, messages) {
+  return (await askAiDirectWithUsage(settings, messages)).text;
+}
+
+async function askAiDirectWithUsage(settings, messages) {
   if (!isAiConfigured(settings)) {
     throw new Error('尚未配置 AI 服务。请到「我的 → 设置 → AI 服务」填写 API 地址、API Key 和模型名。');
   }
@@ -216,14 +235,15 @@ async function askAiDirect(settings, messages) {
     try { detail = (await res.text()).slice(0, 200); } catch (e) {}
     throw new Error('AI 服务返回错误 ' + res.status + (detail ? '：' + detail : ''));
   }
-  return parseChatResponse(await res.json());
+  return parseChatResponseWithUsage(await res.json());
 }
 
-/** 解析一段 SSE 文本，返回 {deltas:[文本增量], rest:未完行} */
+/** 解析一段 SSE 文本，返回 {deltas:[文本增量], rest:未完行, usage:服务商用量|null} */
 function parseSseChunk(buffer) {
   const parts = String(buffer || '').split('\n');
   const rest = parts.pop();
   const deltas = [];
+  let usage = null;
   for (const line of parts) {
     const t = line.trim();
     if (!t.startsWith('data:')) continue;
@@ -231,13 +251,14 @@ function parseSseChunk(buffer) {
     if (!data || data === '[DONE]') continue;
     try {
       const j = JSON.parse(data);
+      if (j.usage) usage = j.usage; // stream_options.include_usage 的末帧
       const d = j.choices && j.choices[0] &&
         ((j.choices[0].delta && j.choices[0].delta.content) ||
          (j.choices[0].message && j.choices[0].message.content));
       if (d) deltas.push(String(d));
     } catch (e) { /* 半行忽略，等 rest 拼接 */ }
   }
-  return { deltas, rest };
+  return { deltas, rest, usage };
 }
 
 /**
@@ -245,19 +266,33 @@ function parseSseChunk(buffer) {
  * 退化为整段返回后一次性回调（占位气泡已先上屏，不假装流式）。
  */
 async function askAiStream(settings, messages, onDelta) {
+  return (await askAiStreamWithUsage(settings, messages, onDelta)).text;
+}
+
+async function askAiStreamWithUsage(settings, messages, onDelta) {
   if (!isAiConfigured(settings)) {
     throw new Error('尚未配置 AI 服务。请到「我的 → 设置 → AI 服务」填写 API 地址、API Key 和模型名。');
   }
+  const post = withUsage => fetch(chatCompletionsUrl(settings.aiBaseUrl), {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      ...(settings.aiApiKey ? { Authorization: 'Bearer ' + settings.aiApiKey } : {}),
+    },
+    body: JSON.stringify({
+      model: settings.aiModel, messages, stream: true,
+      // 请求末帧带 usage 做 token 显示；个别兼容服务不认此字段，
+      // 400/422 时自动去掉重试一次（上层改走字符估算并标注）
+      ...(withUsage ? { stream_options: { include_usage: true } } : {}),
+    }),
+  });
   let res;
   try {
-    res = await fetch(chatCompletionsUrl(settings.aiBaseUrl), {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        ...(settings.aiApiKey ? { Authorization: 'Bearer ' + settings.aiApiKey } : {}),
-      },
-      body: JSON.stringify({ model: settings.aiModel, messages, stream: true }),
-    });
+    res = await post(true);
+    if (!res.ok && (res.status === 400 || res.status === 422)) {
+      try { await res.text(); } catch (e) {}
+      res = await post(false);
+    }
   } catch (e) {
     throw new Error('连接 AI 服务失败：' + e.message + '。请检查 API 地址与网络。');
   }
@@ -270,21 +305,23 @@ async function askAiStream(settings, messages, onDelta) {
   if (res.body && typeof res.body.getReader === 'function') {
     const reader = res.body.getReader();
     const decoder = typeof TextDecoder !== 'undefined' ? new TextDecoder() : null;
-    let buf = ''; let full = '';
+    let buf = ''; let full = ''; let usage = null;
     for (;;) {
       const { done, value } = await reader.read();
       if (done) break;
       buf += decoder ? decoder.decode(value, { stream: true }) : String(value);
       const parsed = parseSseChunk(buf);
       buf = parsed.rest;
+      if (parsed.usage) usage = parsed.usage;
       for (const d of parsed.deltas) { full += d; emit(d); }
     }
     if (buf.trim()) {
       const parsed = parseSseChunk(buf + '\n');
+      if (parsed.usage) usage = parsed.usage;
       for (const d of parsed.deltas) { full += d; emit(d); }
     }
     if (!full.trim()) throw new Error('AI 服务未返回内容，请重试');
-    return full.trim();
+    return { text: full.trim(), usage };
   }
   const text = await res.text();
   if (/^\s*data:/m.test(text)) {
@@ -292,15 +329,16 @@ async function askAiStream(settings, messages, onDelta) {
     const full = parsed.deltas.join('');
     if (!full.trim()) throw new Error('AI 服务未返回内容，请重试');
     emit(full);
-    return full.trim();
+    return { text: full.trim(), usage: parsed.usage };
   }
-  const full = parseChatResponse(JSON.parse(text));
-  emit(full);
-  return full;
+  const parsed = parseChatResponseWithUsage(JSON.parse(text));
+  emit(parsed.text);
+  return parsed;
 }
 
 module.exports = {
-  parseSseChunk, askAiStream,
+  parseSseChunk, askAiStream, askAiStreamWithUsage, askAiDirectWithUsage,
+  parseChatResponseWithUsage,
   isAiConfigured, chatCompletionsUrl, chapterContext, buildSystemPrompt,
   QUICK_ACTIONS, READER_ACTIONS, BOOK_ACTIONS, GENERAL_ACTIONS, buildSelectionExplainPrompt, buildSelectionAction,
   bookContext, buildMessages, parseChatResponse, askAi, getAiService,

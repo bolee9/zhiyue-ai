@@ -1,5 +1,5 @@
 'use strict';
-/** v0.6.7 第二批单测：mini ×停播/开关、双主播/风格 Prompt、时长费用、折叠、
+/** v0.6.8 第二批单测：mini ×停播/开关、双主播/风格 Prompt、时长费用、折叠、
  * 单句替换计划、队列状态机、生成列表映射、逐字稿时间轴、连续剧、封面。 */
 const assert = require('assert');
 const mini = require('../src/core/miniPlayer');

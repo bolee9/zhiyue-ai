@@ -117,4 +117,30 @@ function formatDuration(seconds) {
   return h + ' 小时' + (m % 60 ? ' ' + (m % 60) + ' 分' : '');
 }
 
-module.exports = { dayKey, addSeconds, secondsOn, sumRange, summarize, monthCalendar, formatDuration, last7Days, splitTotals };
+
+/** v0.6.8 阅读/听书拆分汇总（与 summarize 同口径）：{today,week,total} 各 {read,listen,total} */
+function splitSummary(stats, now) {
+  const n = now ? new Date(now) : new Date();
+  const today = new Date(n.getFullYear(), n.getMonth(), n.getDate());
+  const dow = (today.getDay() + 6) % 7;
+  const weekStart = new Date(today); weekStart.setDate(today.getDate() - dow);
+  const sum = summarize(stats, n);
+  const totals = splitTotals(stats);
+  const totalListen = Math.min(sum.total, totals.listen);
+  const listen = (stats && stats.listenDays) || {};
+  const days = (stats && stats.days) || {};
+  let weekListen = 0;
+  for (let i = 0; i <= dow; i++) {
+    const d = new Date(today); d.setDate(today.getDate() - i);
+    const k = dayKey(d);
+    weekListen += Math.min(days[k] || 0, listen[k] || 0);
+  }
+  return {
+    today: { read: sum.todayRead, listen: sum.todayListen, total: sum.today },
+    week: { read: sum.week - weekListen, listen: weekListen, total: sum.week },
+    total: { read: sum.total - totalListen, listen: totalListen, total: sum.total },
+    streak: sum.streak, activeDays: sum.activeDays,
+  };
+}
+
+module.exports = { splitSummary, dayKey, addSeconds, secondsOn, sumRange, summarize, monthCalendar, formatDuration, last7Days, splitTotals };

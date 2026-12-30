@@ -102,8 +102,8 @@ const { readerImageKey, snapshotImageUris } = require('../src/core/readerImage')
 
   // 版本
   const appJson = JSON.parse(fs.readFileSync('app.json', 'utf8'));
-  assert.strictEqual(appJson.expo.version, '0.6.6');
-  assert.strictEqual(appJson.expo.android.versionCode, 66);
-  assert.strictEqual(appJson.expo.ios.buildNumber, '66');
+  assert.strictEqual(appJson.expo.version, '0.6.7');
+  assert.strictEqual(appJson.expo.android.versionCode, 67);
+  assert.strictEqual(appJson.expo.ios.buildNumber, '67');
   console.log('v066 ok');
 })().catch(e => { console.error(e); process.exit(1); });

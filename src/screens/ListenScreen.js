@@ -36,6 +36,7 @@ export default function ListenScreen({
   podcastNow, podcastProgress, podcastLoadingId, onPlayEpisode,
   onListenBook, onOpenPlayer, onTogglePlay,
   onGoShelf, miniPlayerVisible, remoteConfig, onPodcastGen, onResumeHistory, generatedFocus,
+  historyFocus,
 }) {
   const [books, setBooks] = useState([]);
   const [view, setView] = useState('listen'); // listen | podcast
@@ -140,6 +141,14 @@ export default function ListenScreen({
       </TouchableOpacity>
     );
   };
+
+  // 从「我的」跳收听历史：刷新后直接打开历史页
+  useEffect(() => {
+    if (historyFocus && historyFocus.nonce) {
+      refresh().then(() => setShowHistory(true)).catch(() => setShowHistory(true));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [historyFocus && historyFocus.nonce]);
 
   // 生成完成跳播客列表该期：切到播客分段（详情由 PodcastCenter 打开）
   useEffect(() => {

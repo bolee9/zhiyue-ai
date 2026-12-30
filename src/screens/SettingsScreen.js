@@ -240,7 +240,8 @@ export default function SettingsScreen({ settings, onChange, onBack, onDataResto
     },
   }), []);
   const SECTION_TITLES = { reading: '阅读偏好', voice: '朗读与音色', ai: 'AI 服务',
-    reminder: '提醒与通知', experimental: '实验性功能', data: '数据与备份', privacy: '隐私说明' };
+    reminder: '提醒与通知', experimental: '实验性功能', data: '数据与备份', privacy: '隐私说明',
+    about: '关于' };
   const goBack = () => { if (section) setSection(null); else onBack && onBack(); };
   const handleBack = () => {
     if (aiDirty || voiceDirty) {
@@ -406,11 +407,12 @@ export default function SettingsScreen({ settings, onChange, onBack, onDataResto
           <Text style={styles.menuLabel}>隐私说明</Text>
           <Text style={styles.menuChevron}>›</Text>
         </TouchableOpacity>
-        <View style={styles.menuRow}>
+        <TouchableOpacity activeOpacity={0.65} onPress={() => setSection('about')}
+          style={styles.menuRow}>
           <View style={styles.menuIcon}><Ionicons name="information-circle-outline" size={20} color="#143E31" /></View>
           <Text style={styles.menuLabel}>关于</Text>
-          <Text style={styles.version}>知阅 AI v{Constants.expoConfig?.version || ''}</Text>
-        </View>
+          <Text style={styles.version}>知阅 AI v{Constants.expoConfig?.version || ''} ›</Text>
+        </TouchableOpacity>
       </View>
       <Text style={styles.hint}>个人本地 AI 阅读器：书架、发现、沉浸阅读、AI 朗读与助手。本 App 不内置书源，发现页只使用你在书源中心自己添加的来源。</Text>
       <View style={{ height: 120 }} />
@@ -773,6 +775,21 @@ export default function SettingsScreen({ settings, onChange, onBack, onDataResto
         </Row>
       </Card>
 
+      </>)}
+      {section === 'about' && (<>
+      <Card title="关于知阅 AI">
+        <View style={styles.inputWrap}>
+          <Text style={styles.privacyText}>
+            知阅 AI v{Constants.expoConfig?.version || ''} · 个人本地 AI 阅读器：
+            书架、发现、沉浸阅读、AI 朗读与助手。本 App 不内置书源，
+            发现页只使用你在书源中心自己添加的来源。{'\n\n'}
+            未登录时书籍、进度与笔记只保存在本地；登录后同步到你自己的
+            Cloudflare 服务。云端朗读与 AI 助手仅在你配置后，
+            把当前文本发送给你自己的服务商。
+          </Text>
+        </View>
+      </Card>
+      <View style={{ height: 120 }} />
       </>)}
       {section === 'privacy' && (<>
       <Card title="隐私说明">

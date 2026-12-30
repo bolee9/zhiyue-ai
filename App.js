@@ -109,6 +109,8 @@ export default function App() {
   const [genBanner, setGenBanner] = useState(null); // {episode, notified} 生成完成横幅
   const [genQueueState, setGenQueueState] = useState([]);
   const [generatedFocus, setGeneratedFocus] = useState(null); // {epId, nonce} 跳播客列表该期
+  const [historyFocus, setHistoryFocus] = useState(null); // {nonce} 从「我的」跳收听历史
+  const [sourcesBack, setSourcesBack] = useState('settings'); // 书源中心返回目标：settings | null(我的)
   const podcastGenRef = useRef(null); podcastGenRef.current = podcastGen;
   const [showRoundtable, setShowRoundtable] = useState(false); // 书架圆桌会
   const openAiPanel = (book, content, position, actions, pendingAction) => {
@@ -690,7 +692,7 @@ export default function App() {
         setReaderBookId(null); setRefreshKey(k => k + 1);
       } else if (action === 'popSecondary') {
         if (showSources) setShowSources(false);
-        else if (minePage === 'sources') setMinePage('settings');
+        else if (minePage === 'sources') setMinePage(sourcesBack);
         else setMinePage(null);
       } else if (action === 'goShelf') goTab('shelf');
       else if (action === 'exitHint') {
@@ -704,7 +706,7 @@ export default function App() {
     // closeAiPanel/goTab 为本地稳定语义函数
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [aiVisible, showBrain, showRoundtable, podcastGen, showPlayer,
-      showPodcastPlayer, inReader, minePage, showSources, tab]);
+      showPodcastPlayer, inReader, minePage, showSources, tab, sourcesBack]);
 
   const openSettings = section => { setSettingsSection(section || null); setTab('mine'); setMinePage('settings'); };
 
@@ -772,7 +774,8 @@ export default function App() {
           miniPlayerVisible={miniVisible}
           onGoShelf={() => goTab('shelf')}
           onPodcastGen={(book, content) => setPodcastGen({ book, content })}
-          onResumeHistory={resumeHistory} generatedFocus={generatedFocus} />
+          onResumeHistory={resumeHistory} generatedFocus={generatedFocus}
+          historyFocus={historyFocus} />
       );
     }
     if (tab === 'reading') {
@@ -798,7 +801,7 @@ export default function App() {
     if (minePage === 'sources') {
       return (
         <SourcesScreen settings={settings} onSettingsChange={changeSettings}
-          onBack={() => setMinePage('settings')} />
+          onBack={() => setMinePage(sourcesBack)} />
       );
     }
     if (minePage === 'account') {
@@ -822,7 +825,7 @@ export default function App() {
     if (minePage === 'settings') {
       return (
         <SettingsScreen settings={settings} onChange={changeSettings} remoteConfig={remoteConfig} initialSection={settingsSection}
-          onOpenSources={() => setMinePage('sources')}
+          onOpenSources={() => { setSourcesBack('settings'); setMinePage('sources'); }}
           onBack={() => setMinePage(null)}
           onDataRestored={() => { loadSettings().then(setSettings); setRefreshKey(k => k + 1); }} />
       );
@@ -839,6 +842,10 @@ export default function App() {
           openAiPanel(sess?.book || null, sess?.content || null,
             readerSession ? readPosition : listenPosition, READER_ACTIONS, null);
         }}
+        onOpenListenHistory={() => { setHistoryFocus({ nonce: Date.now() }); goTab('listen'); }}
+        onOpenPodcastGen={() => setPodcastGen({ book: null, content: null })}
+        onOpenSources={() => { setSourcesBack(null); setMinePage('sources'); }}
+        onOpenBackup={() => openSettings('data')}
         onOpenSettings={() => openSettings()} />
     );
   };

@@ -20,6 +20,7 @@ import {
   LISTEN_UI, LISTEN_V053, nowProgressText, listenCenterBottomPadding,
   gridCoverWidth, continueListenBook, shelfGridBooks,
 } from '../core/listenCenter';
+import { createOnceNonceGate } from '../core/podcastGen';
 import BookCover from '../components/BookCover';
 import PlayerIcon from '../components/PlayerIcon';
 import PodcastCenter from './PodcastCenter';
@@ -38,6 +39,15 @@ import { COLORS } from '../theme';
  * 听书进度与阅读进度独立保存；迷你播放器分工与关闭逻辑不变，
  * 底部留白随迷你条显隐动态调整。
  */
+/**
+ * v0.6.8 导航修复：App 层的 historyFocus/generatedFocus 消费后不清空，
+ * 本页切 Tab 重挂载时旧 nonce 会再触发（自动重开历史页/跳播客分段）。
+ * 模块级 gate 跨重挂载存活，同一 nonce 只消费一次；与 PodcastCenter
+ * 各持一个 generated gate，互不影响对方消费。
+ */
+const historyFocusGate = createOnceNonceGate();
+const generatedFocusGate = createOnceNonceGate();
+
 export default function ListenScreen({
   settings, onSettingsChange, refreshKey,
   listenSession, listenPosition, playing,
@@ -169,17 +179,22 @@ export default function ListenScreen({
     );
   };
 
-  // 从「我的」跳收听历史：刷新后直接打开历史页
+  // 从「我的」跳收听历史：刷新后直接打开历史页（nonce 只消费一次，
+  // 切 Tab 回来重挂载不自动重开历史页）
   useEffect(() => {
-    if (historyFocus && historyFocus.nonce) {
+    if (historyFocus && historyFocusGate(historyFocus.nonce)) {
       refresh().then(() => setShowHistory(true)).catch(() => setShowHistory(true));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [historyFocus && historyFocus.nonce]);
 
-  // 生成完成跳播客列表该期：切到播客分段（详情由 PodcastCenter 打开）
+  // 生成完成跳播客列表该期：关历史覆盖层 + 切到播客分段（详情由
+  // PodcastCenter 打开；nonce 只消费一次，重挂载不重复跳转）
   useEffect(() => {
-    if (generatedFocus && generatedFocus.nonce) switchView('podcast');
+    if (generatedFocus && generatedFocusGate(generatedFocus.nonce)) {
+      setShowHistory(false);
+      switchView('podcast');
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [generatedFocus && generatedFocus.nonce]);
 
@@ -251,11 +266,19 @@ export default function ListenScreen({
 
   return (
     <View style={styles.root}>
-      {showHistory ? (
-        <View style={styles.flex}>
+      {/* 播放历史是不透明覆盖层，底层双视图常驻不卸载（v0.6.8 修复）：
+          旧版三元切换会卸载 PodcastCenter，返回时重挂载触发旧
+          generatedFocus nonce 再开「AI 生成」详情（返回一次先回
+          AI 生成、第二次才回正常界面），且封面/列表重载闪烁叠影。
+          覆盖层盖住底层、底层 pointerEvents none，返回一次即回到
+          进入前的视图/详情原样。 */}
+      {showHistory && (
+        <View style={styles.historyOverlay}>
           <View style={styles.historyHead}>
             <TouchableOpacity hitSlop={8} onPress={() => setShowHistory(false)}>
-              <Text style={styles.historyBack}>‹ 听书</Text>
+              <Text style={styles.historyBack}>
+                {view === 'podcast' ? '‹ 播客' : '‹ 听书'}
+              </Text>
             </TouchableOpacity>
             <Text style={styles.historyPageTitle}>播放历史</Text>
             <TouchableOpacity hitSlop={8} disabled={!unified.length}
@@ -352,7 +375,8 @@ export default function ListenScreen({
             )}
           </ScrollView>
         </View>
-      ) : (<>
+      )}
+      <View style={styles.flex} pointerEvents={showHistory ? 'none' : 'auto'}>
       {!hideChrome && (
         <View style={styles.chrome}>
           <View style={styles.titleRow}>
@@ -417,8 +441,11 @@ export default function ListenScreen({
         </View>
       )}
 
-      {/* 双视图常驻不卸载：切换只改显隐，播客封面/列表不重挂载防空白闪烁 */}
-      <View style={[styles.flex, view !== 'listen' && styles.hiddenView]}>
+      {/* 双视图常驻不卸载：切换只改显隐（display none，非 opacity 0，
+          隐藏视图不参与渲染叠加且 pointerEvents none），播客封面/
+          列表不重挂载防空白闪烁 */}
+      <View style={[styles.flex, view !== 'listen' && styles.hiddenView]}
+        pointerEvents={view === 'listen' ? 'auto' : 'none'}>
         <ScrollView style={styles.flex} showsVerticalScrollIndicator={false}
           contentContainerStyle={[styles.content, { paddingBottom: bottomPad }]}
           refreshControl={
@@ -457,13 +484,14 @@ export default function ListenScreen({
         </ScrollView>
       </View>
       <View style={[styles.flex, hideChrome && styles.detailWrap,
-        view !== 'podcast' && styles.hiddenView]}>
+        view !== 'podcast' && styles.hiddenView]}
+        pointerEvents={view === 'podcast' ? 'auto' : 'none'}>
           <PodcastCenter podcastNow={podcastNow} podcastProgress={podcastProgress} podcastLoadingId={podcastLoadingId}
-            remoteConfig={remoteConfig}
+            remoteConfig={remoteConfig} active={view === 'podcast' && !showHistory}
             onPlayEpisode={onPlayEpisode} onDetailChange={setPodcastDetail} generatedFocus={generatedFocus}
             bottomPadding={bottomPad} />
       </View>
-      </>)}
+      </View>
     </View>
   );
 }
@@ -472,6 +500,11 @@ const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: COLORS.paper },
   flex: { flex: 1 },
   hiddenView: { display: 'none' },
+  // 历史覆盖层：全屏不透明，盖住常驻底层，进出无半透明叠影
+  historyOverlay: {
+    position: 'absolute', top: 0, left: 0, right: 0, bottom: 0,
+    backgroundColor: COLORS.paper, zIndex: 10, elevation: 10,
+  },
   detailWrap: { paddingTop: SCREEN_GEO.detailTopPad },
   chrome: { paddingHorizontal: LISTEN_UI.pagePadding },
   content: { paddingHorizontal: LISTEN_UI.pagePadding, paddingTop: 18 },

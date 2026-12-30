@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
 import {
   View, Text, TouchableOpacity, StyleSheet, Alert, TextInput, ActivityIndicator, Image,
-  ScrollView, FlatList, RefreshControl, LayoutAnimation, Share,
+  ScrollView, FlatList, RefreshControl, Share, Keyboard,
 } from 'react-native';
 import * as DocumentPicker from 'expo-document-picker';
 import * as FileSystem from 'expo-file-system';
@@ -11,7 +11,9 @@ import {
   savePodcastEpisodesCache, loadPlayHistory,
   loadGeneratedPodcasts, saveGeneratedPodcasts,
 } from '../core/store';
-import { generatedEpisodeRows, normalizeGeneratedEpisode } from '../core/podcastGen';
+import {
+  generatedEpisodeRows, normalizeGeneratedEpisode, createOnceNonceGate,
+} from '../core/podcastGen';
 import { normalizeHistory } from '../core/playHistory';
 import {
   DEFAULT_PODCAST_SUBS, parsePodcastFeed, addSubscription,
@@ -33,12 +35,65 @@ import { featureOn } from '../core/remoteConfig';
  * 添加订阅（保存按钮模式）、进度记忆、全局播放逻辑不变。
  * embedded=true 时（工具箱内嵌）不用 FlatList/下拉刷新，避免嵌套滚动冲突。
  */
+/**
+ * v0.6.8 转场/封面修复的模块级状态（跨重挂载存活）：
+ * - generatedFocusGate：生成完成跳转 nonce 只消费一次。App 层不清空
+ *   generatedFocus，切 Tab/进出历史页导致本组件重挂载时旧 nonce 会
+ *   再触发、把用户送回「AI 生成」详情（历史页返回一次先回 AI 生成、
+ *   第二次才回正常界面的根因）。
+ * - lastSubs/lastEpisodes/lastGenerated：重挂载先用上次数据上屏，
+ *   不再闪 spinner/0 期/封面空白，随后异步刷新覆盖。
+ * - lastAutoFetchAt：自动拉取节流，重挂载不立刻重拉全部订阅
+ *   （避免 coverUrl/名称更新引发封面重载与列表跳动），下拉刷新不受限。
+ */
+const generatedFocusGate = createOnceNonceGate();
+let lastSubs = null;
+let lastEpisodes = {};
+let lastGenerated = [];
+let lastAutoFetchAt = 0;
+const AUTO_FETCH_THROTTLE_MS = 5 * 60 * 1000;
+
+/**
+ * 稳定封面：首字/规格卡兜底常驻在底层，真实封面盖在上层。
+ * 封面 URL 变化时旧图保留作底图、新图加载完才盖住，加载中/失败
+ * 显示兜底而非空白；force-cache + fadeDuration 0 无淡入闪烁。
+ */
+function StableCover({ uri, name, size, radius, fallback }) {
+  const [loadedUri, setLoadedUri] = useState('');
+  const [failedUri, setFailedUri] = useState('');
+  const underUri = loadedUri && loadedUri !== uri ? loadedUri : '';
+  const imgStyle = { position: 'absolute', top: 0, left: 0, width: size, height: size,
+    borderRadius: radius, resizeMode: 'cover' };
+  return (
+    <View style={{ width: size, height: size, borderRadius: radius, overflow: 'hidden',
+      backgroundColor: COLORS.accentSoft }}>
+      {fallback || (
+        <View style={[styles.coverFallback, { width: size, height: size, borderRadius: radius }]}>
+          <Text style={[styles.coverFallbackText, { fontSize: Math.round(size * 0.38) }]}>
+            {podcastAvatarText(name)}
+          </Text>
+        </View>
+      )}
+      {!!underUri && (
+        <Image key={'under-' + underUri} source={{ uri: underUri, cache: 'force-cache' }}
+          fadeDuration={0} style={imgStyle} />
+      )}
+      {!!uri && uri !== failedUri && (
+        <Image key={uri} source={{ uri, cache: 'force-cache' }} fadeDuration={0}
+          style={imgStyle}
+          onLoad={() => setLoadedUri(uri)}
+          onError={() => setFailedUri(uri)} />
+      )}
+    </View>
+  );
+}
+
 export default function PodcastCenter({
-  podcastNow, podcastProgress, podcastLoadingId, onPlayEpisode, embedded, onDetailChange, bottomPadding, remoteConfig, generatedFocus,
+  podcastNow, podcastProgress, podcastLoadingId, onPlayEpisode, embedded, onDetailChange, bottomPadding, remoteConfig, generatedFocus, active,
 }) {
-  const [subs, setSubs] = useState(null);
+  const [subs, setSubs] = useState(lastSubs);
   const progress = podcastProgress || {};
-  const [episodes, setEpisodes] = useState({}); // subId -> 全部 episodes
+  const [episodes, setEpisodes] = useState(lastEpisodes); // subId -> 全部 episodes
   const [urlDraft, setUrlDraft] = useState('');
   const [nameDraft, setNameDraft] = useState('');
   const [dirty, setDirty] = useState(false);
@@ -53,15 +108,22 @@ export default function PodcastCenter({
   const episodesCacheRef = useRef({});
   const [menuOpen, setMenuOpen] = useState(false);
   const [opmlDraft, setOpmlDraft] = useState('');
-  const [generated, setGenerated] = useState([]);
+  const [generated, setGenerated] = useState(lastGenerated);
   const reloadGenerated = useCallback(async () => {
     const list = await loadGeneratedPodcasts().catch(() => []);
-    setGenerated((list || []).map(normalizeGeneratedEpisode));
+    setGenerated((Array.isArray(list) ? list : []).map(normalizeGeneratedEpisode));
   }, []);
   useEffect(() => { reloadGenerated(); }, [reloadGenerated]);
-  // 生成完成跳列表该期：刷新生成列表并打开「AI 生成」详情
+  // 切到播客视图时强制刷新生成列表（生成在后台完成时不漏新期）
+  useEffect(() => { if (active) reloadGenerated(); }, [active, reloadGenerated]);
+  // 模块级缓存同步：重挂载先上屏旧数据防闪烁（见文件头注释）
+  useEffect(() => { if (subs) lastSubs = subs; }, [subs]);
+  useEffect(() => { lastEpisodes = episodes; }, [episodes]);
+  useEffect(() => { lastGenerated = generated; }, [generated]);
+  // 生成完成跳列表该期：刷新生成列表并打开「AI 生成」详情。
+  // nonce 只消费一次，重挂载时旧 nonce 不再把用户送回详情页。
   useEffect(() => {
-    if (generatedFocus && generatedFocus.nonce) {
+    if (generatedFocus && generatedFocusGate(generatedFocus.nonce)) {
       reloadGenerated();
       setQuery(''); setFilter('all'); setMenuOpen(false);
       setDetail({ type: 'generated', focusId: generatedFocus.epId || '' });
@@ -127,10 +189,13 @@ export default function PodcastCenter({
     return eps.length;
   }, []);
 
-  // 首次进入静默拉取全部订阅（最新节目合并 + 真实封面），失败不打扰
+  // 首次进入静默拉取全部订阅（最新节目合并 + 真实封面），失败不打扰；
+  // 5 分钟内重挂载不重拉，避免封面/名称更新引发重载闪烁（下拉刷新不受限）
   useEffect(() => {
-    if (subs && subs.length && !autoFetchedRef.current) {
+    if (subs && subs.length && !autoFetchedRef.current &&
+        Date.now() - lastAutoFetchAt > AUTO_FETCH_THROTTLE_MS) {
       autoFetchedRef.current = true;
+      lastAutoFetchAt = Date.now();
       subs.forEach(sub => fetchFeed(sub, subs).catch(() => {}));
     }
   }, [subs, fetchFeed]);
@@ -172,7 +237,7 @@ export default function PodcastCenter({
     setDetail({ type: 'all' });
   };
 
-  const closeDetail = () => { setDetail(null); setMenuOpen(false); };
+  const closeDetail = () => { Keyboard.dismiss(); setDetail(null); setMenuOpen(false); };
 
   const doAdd = async () => {
     const r = addSubscription(subs || [], urlDraft, nameDraft);
@@ -233,10 +298,9 @@ export default function PodcastCenter({
     ]);
   };
 
-  const toggleAdd = () => {
-    LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
-    setShowAdd(v => !v);
-  };
+  // 不用 LayoutAnimation：其 easeInEaseOut 会给进出视图加透明度动画，
+  // 与页面切换叠加成半透明重影；添加区直接显隐
+  const toggleAdd = () => setShowAdd(v => !v);
 
   if (subs === null) return <ActivityIndicator color={COLORS.accent} style={{ margin: 16 }} />;
 
@@ -255,18 +319,10 @@ export default function PodcastCenter({
         progress, { query, filter, historyIds })
     : [];
 
+  // 订阅封面：StableCover 首字兜底常驻底层，真实封面加载中/失败不空白
   const coverBox = (sub, size, radius) => (
-    sub && sub.coverUrl ? (
-      <Image source={{ uri: sub.coverUrl, cache: 'force-cache' }} fadeDuration={0}
-        style={{ width: size, height: size, borderRadius: radius, resizeMode: 'cover',
-          backgroundColor: COLORS.accentSoft }} />
-    ) : (
-      <View style={[styles.coverFallback, { width: size, height: size, borderRadius: radius }]}>
-        <Text style={[styles.coverFallbackText, { fontSize: Math.round(size * 0.38) }]}>
-          {podcastAvatarText(sub && sub.name)}
-        </Text>
-      </View>
-    )
+    <StableCover uri={(sub && sub.coverUrl) || ''} name={sub && sub.name}
+      size={size} radius={radius} />
   );
 
   /** 节目行：小封面 + 标题/副标题，整行播放，右侧极简图标 */
@@ -297,13 +353,9 @@ export default function PodcastCenter({
   };
 
   const generatedCover = (ep, size, radius) => {
-    if (ep.coverUri) {
-      return <Image source={{ uri: ep.coverUri }} fadeDuration={0}
-        style={{ width: size, height: size, borderRadius: radius, resizeMode: 'cover',
-          backgroundColor: COLORS.accentSoft }} />;
-    }
     const spec = ep.coverSpec || {};
-    return (
+    // 规格卡作兜底常驻底层，原书封面加载中/失败不空白
+    const specCard = (
       <View style={{ width: size, height: size, borderRadius: radius,
         backgroundColor: spec.bg || COLORS.accent, padding: 6,
         justifyContent: 'space-between' }}>
@@ -315,6 +367,8 @@ export default function PodcastCenter({
         </Text>
       </View>
     );
+    return <StableCover uri={ep.coverUri || ''} name={ep.title}
+      size={size} radius={radius} fallback={specCard} />;
   };
 
   const removeGenerated = ep => {
@@ -573,22 +627,26 @@ export default function PodcastCenter({
     </View>
   );
 
+  // 首页/详情表头双常驻不卸载，只改显隐（display none + pointerEvents none）：
+  // 进详情再返回时订阅条封面不重挂载、不闪空白；隐藏表头不参与叠加渲染
+  const residentHeaders = (
+    <View>
+      <View style={!detail && styles.hiddenHeader}
+        pointerEvents={detail ? 'auto' : 'none'}>{detailHeader}</View>
+      <View style={!!detail && styles.hiddenHeader}
+        pointerEvents={detail ? 'none' : 'auto'}>{homeHeader}</View>
+    </View>
+  );
+
   if (embedded) {
     // 工具箱内嵌：无独立滚动容器，内容直接平铺（详情/筛选逻辑相同）
     return (
       <View style={styles.embeddedRoot}>
-        {detail ? (
-          <>
-            {detailHeader}
-            {detailItems.map(ep => detail.type === 'generated'
-              ? generatedRow(ep) : episodeRow(ep, ep._sub, detailItems))}
-          </>
-        ) : (
-          <>
-            {homeHeader}
-            {latest.map(({ ep, sub }) => episodeRow(ep, sub, latest.map(x => x.ep)))}
-          </>
-        )}
+        {residentHeaders}
+        {detail
+          ? detailItems.map(ep => detail.type === 'generated'
+              ? generatedRow(ep) : episodeRow(ep, ep._sub, detailItems))
+          : latest.map(({ ep, sub }) => episodeRow(ep, sub, latest.map(x => x.ep)))}
         {toastView}
       </View>
     );
@@ -603,7 +661,7 @@ export default function PodcastCenter({
         keyExtractor={ep => ep.id}
         renderItem={({ item }) => detail && detail.type === 'generated'
           ? generatedRow(item) : episodeRow(item, item._sub, queue)}
-        ListHeaderComponent={detail ? detailHeader : homeHeader}
+        ListHeaderComponent={residentHeaders}
         contentContainerStyle={[styles.listContent,
           { paddingBottom: bottomPadding != null ? bottomPadding : 24 }]}
         refreshControl={
@@ -618,8 +676,10 @@ export default function PodcastCenter({
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1 },
-  embeddedRoot: { position: 'relative' },
+  // 二级页根容器必须不透明：与底层页面切换时不透出半透明叠影
+  root: { flex: 1, backgroundColor: COLORS.paper },
+  embeddedRoot: { position: 'relative', backgroundColor: COLORS.paper },
+  hiddenHeader: { display: 'none' },
   listContent: { paddingHorizontal: LISTEN_UI.pagePadding },
   headerRow: {
     flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',

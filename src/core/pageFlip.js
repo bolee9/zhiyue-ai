@@ -163,6 +163,62 @@ function footerModel({ clock, chapterPage, chapterPages, bookPercent }) {
   };
 }
 
+/**
+ * v0.6.8 条带槽位几何单一来源：槽位序号 -1=远邻预挂(上一方向)、
+ * 0=prev、1=cur、2=next、3=远邻预挂(下一方向)。槽位 left 与翻页
+ * 步长必须同用页宽 w（实测容器宽），区间 [i*w,(i+1)*w) 两两不重叠；
+ * 静止偏移恒 -w，落定偏移恒为 w 的整数倍（-2w/-w/0）。
+ */
+function stripSlotLeft(slot, width) { return slot * (width || 0); }
+function stripSlotsDisjoint(slots, width) {
+  const w = width || 0;
+  if (!w) return false;
+  const iv = slots.map(s => [stripSlotLeft(s, w), stripSlotLeft(s, w) + w])
+    .sort((a, b) => a[0] - b[0]);
+  for (let i = 1; i < iv.length; i++) if (iv[i][0] < iv[i - 1][1]) return false;
+  return true;
+}
+function isStripAligned(offset, width) {
+  const w = width || 0;
+  if (!w || !isFinite(offset)) return false;
+  const k = offset / w;
+  return Math.abs(k - Math.round(k)) < 1e-9 && k >= -2 && k <= 0;
+}
+
+/**
+ * v0.6.8 翻页落定决策（防队列死锁）：动画回调 finished=false 且
+ * key 仍是当前翻（被 resetPageAnim/手势 terminate 等外部 timing
+ * 停掉）时必须恢复落定——旧版一律早退，pendingTurn 不执行、
+ * flipRef 永真、队列 active 永不释放，后续滑动全堵、松手条带
+ * 停在拖动中间值。只有被更新一翻取代（key 不符）才忽略。
+ */
+function flipLandDecision({ key, currentKey, finished } = {}) {
+  if (key !== currentKey) return 'ignore-superseded';
+  return finished ? 'land' : 'recover-land';
+}
+/** 落定看门狗：native 回调丢失/被停无回调时，时长+500ms 强制落定释放队列。 */
+function flipWatchdogMs(duration) {
+  return Math.max(110, duration || FLIP_MS) + 500;
+}
+/**
+ * 队列孤儿判定：队列有 active 但没有翻页动画在跑（落定回调丢失/
+ * 推进时异常）即死锁，后续请求只会排队/丢弃、条带停中间。
+ * turnPage 入口据此重置队列自愈，不等用户杀 App。
+ */
+function queueOrphaned(snapshot, flipActive) {
+  return !!(snapshot && snapshot.active !== null && !flipActive);
+}
+/**
+ * 松手条带处置：翻页动画中松手只允许把 next/prev 入队，
+ * 其余动作（点按呼栏/小位移/terminate/选区）绝不许 reset 条带
+ * ——reset 的 timing 会停掉翻页动画并触发上面的死锁链。
+ * 非翻页中：next/prev 走翻页队列，其余一律吸附回静止位。
+ */
+function releaseStripDecision({ flipActive, action } = {}) {
+  if (action === 'next' || action === 'prev') return 'turn';
+  return flipActive ? 'ignore-while-flipping' : 'snap-back';
+}
+
 /** 跨章目标页：下一章第 0 页；上一章末页（双页模式对齐到偶数起始页）。 */
 function crossChapterPage(dir, targetChapterPages, dualPage) {
   if (dir > 0) return 0;
@@ -173,4 +229,6 @@ function crossChapterPage(dir, targetChapterPages, dualPage) {
 module.exports = { FLIP_MS, PARALLAX, MAX_DRAG_RATIO, dragOffset, peekDir, flipPlan,
   stripFlipStart, stripRest, FAB_PAIR_SIZE, FAB_PAIR_GAP, fabPairBottom,
   createFlipQueue, footerModel, crossChapterPage, stripFlipRange,
-  createSnapshotCache, snapKey, flipDurationForQueue };
+  createSnapshotCache, snapKey, flipDurationForQueue,
+  stripSlotLeft, stripSlotsDisjoint, isStripAligned,
+  flipLandDecision, flipWatchdogMs, queueOrphaned, releaseStripDecision };

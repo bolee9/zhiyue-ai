@@ -23,15 +23,13 @@ export default function BookCover({ book, size = 'grid', showProgress = true, di
       width: dims.w, height: dims.h, aspectRatio: size === 'grid' ? 0.72 : undefined,
       backgroundColor: dark, borderRadius: dims.radius != null ? dims.radius : 5,
     }]}>
-      {!!book.coverFile && (
-        <Image source={{ uri: FileSystem.documentDirectory + 'covers/' + book.coverFile }}
-          style={styles.realCover} resizeMode="cover" />
-      )}
-      {/* 渐变模拟：右上浅色块 + 斜切光带（有真实封面时不叠加） */}
-      {!book.coverFile && <View style={[styles.glow, { backgroundColor: light }]} />}
-      {!book.coverFile && <View style={styles.band} />}
-      {!book.coverFile && <View style={styles.spine} />}
-      {!book.coverFile && (<View style={[styles.inner, size === 'mini' && styles.innerMini]}>
+      {/* 渐变模拟：右上浅色块 + 斜切光带 */}
+      <View style={[styles.glow, { backgroundColor: light }]} />
+      <View style={styles.band} />
+      <View style={styles.spine} />
+      {/* 生成式封面常驻底层：真实封面加载中/失败时显示书名而非空白，
+          真实封面盖在上层（fadeDuration 0 无淡入闪烁，key 按文件稳定） */}
+      <View style={[styles.inner, size === 'mini' && styles.innerMini]}>
         <Text style={[styles.title, { fontSize: dims.title, lineHeight: Math.round(dims.title * 1.4) }]}
           numberOfLines={size === 'mini' ? 3 : 5}>
           {book.title}
@@ -41,7 +39,13 @@ export default function BookCover({ book, size = 'grid', showProgress = true, di
             {book.author}
           </Text>
         )}
-      </View>)}
+      </View>
+      {!!book.coverFile && (
+        <Image key={book.coverFile} fadeDuration={0}
+          source={{ uri: FileSystem.documentDirectory + 'covers/' + book.coverFile,
+            cache: 'force-cache' }}
+          style={styles.realCover} resizeMode="cover" />
+      )}
       {showProgress && size !== 'mini' && (
         <View style={styles.progressTrack}>
           <View style={[styles.progressFill, { width: Math.round(ratio * 100) + '%' }]} />

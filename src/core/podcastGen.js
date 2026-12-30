@@ -555,23 +555,63 @@ function introOutroPlan(enabled) {
     : { enabled: false, kind: 'none', label: '无片头片尾' };
 }
 
-/** 旧已生成节目兼容：补默认字段 */
+/**
+ * 跳转 nonce 只消费一次（v0.6.8 导航修复）：App 层的 generatedFocus/
+ * historyFocus 在消费后不清空，页面因切 Tab/历史页进出重挂载时 effect
+ * 会拿旧 nonce 再触发一次，把用户送回「AI 生成」详情/历史页（返回一次
+ * 先回 AI 生成、第二次才回正常界面的根因）。每个消费方持一个 gate
+ * 实例（模块级，跨重挂载存活）：同一 nonce 只放行第一次，新 nonce
+ * （新一次生成完成/新一次跳转）照常放行。
+ */
+function createOnceNonceGate() {
+  let last = null;
+  return nonce => {
+    if (!nonce || nonce === last) return false;
+    last = nonce;
+    return true;
+  };
+}
+
+/** 旧节目缺 id 时按 url/标题/时间派生稳定 id（列表 key/进度表不丢行） */
+function legacyEpisodeId(e) {
+  const s = String(e.url || e.audioUrl || e.fileUri || e.uri || '') + '|' +
+    String(e.title || e.name || '') + '|' + String(e.createdAt || e.created_at || '');
+  let h = 0;
+  for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0;
+  return 'gen-legacy-' + h.toString(36);
+}
+
+/**
+ * 旧已生成节目兼容：补默认字段、认别名字段，缺 id/url/title 也不丢弃
+ * （v0.6.6 形状 {id,title,url,script,bookTitle,chapterTitle,modeLabel,
+ * createdAt,durationSec} 与圆桌会简形状 {id,title,url,script,modeLabel,
+ * createdAt,durationSec} 都能读出；更旧/导入数据可能用别名字段）。
+ */
 function normalizeGeneratedEpisode(ep) {
-  const e = ep || {};
+  const e = (ep && typeof ep === 'object') ? ep : {};
   const hosts = normalizeHosts(e.hosts);
+  const bookTitle = e.bookTitle || e.bookName || '';
+  const chapterTitle = e.chapterTitle || e.scopeLabel || e.chapter || '';
+  const createdRaw = e.createdAt || e.created_at || e.date || 0;
+  const createdAt = typeof createdRaw === 'number' ? createdRaw
+    : (Date.parse(createdRaw) || 0);
   return {
     ...e,
-    title: e.title || '未命名节目',
-    bookTitle: e.bookTitle || '', chapterTitle: e.chapterTitle || '',
+    id: e.id || e.epId || legacyEpisodeId(e),
+    title: e.title || e.name ||
+      (bookTitle ? '《' + bookTitle + '》' + chapterTitle : '') || '未命名节目',
+    url: e.url || e.audioUrl || e.fileUri || e.audioUri || e.uri || '',
+    bookTitle, chapterTitle,
     hosts, style: e.style || 'explain', minutes: e.minutes || 0,
     synthMode: e.synthMode || (e.modeLabel && /MOSS/.test(e.modeLabel) ? 'moss' : 'dual'),
     script: Array.isArray(e.script) ? e.script : [],
     segmentFiles: Array.isArray(e.segmentFiles) ? e.segmentFiles : [],
     timeline: Array.isArray(e.timeline) ? e.timeline : [],
-    coverUri: e.coverUri || '', coverSpec: e.coverSpec ||
-      coverSpecFor(e.bookTitle, e.chapterTitle, hosts),
+    coverUri: e.coverUri || e.coverUrl || e.cover || '',
+    coverSpec: e.coverSpec || coverSpecFor(bookTitle, chapterTitle, hosts),
     introOutro: !!e.introOutro, costActual: e.costActual || null,
-    durationSec: e.durationSec || 0, createdAt: e.createdAt || 0,
+    durationSec: e.durationSec || e.durSec || e.duration || 0,
+    createdAt,
     seasonLabel: e.seasonLabel || '',
   };
 }
@@ -579,7 +619,9 @@ function normalizeGeneratedEpisode(ep) {
 /** 生成列表行映射：进度/未听圆点/主播/日期（progress 为播客进度表） */
 function generatedEpisodeRows(episodes, progress, nowId) {
   const prog = progress || {};
-  return (episodes || []).map(raw => {
+  // 存储被写坏成非数组时不崩列表；数组里的旧节目一律归一保留、不丢弃
+  const list = Array.isArray(episodes) ? episodes : [];
+  return list.filter(raw => raw && typeof raw === 'object').map(raw => {
     const ep = normalizeGeneratedEpisode(raw);
     const p = prog[ep.id] || {};
     const pos = Number(p.posSec) || 0;
@@ -617,4 +659,5 @@ Object.assign(module.exports, {
   GEN_JOB_STATUSES, createGenJob, transitionGenJob, nextQueuedJob,
   queueSummary, restoreGenQueue, planSeason, coverSpecFor, introOutroPlan,
   normalizeGeneratedEpisode, generatedEpisodeRows, filterBooksByQuery,
+  createOnceNonceGate, legacyEpisodeId,
 });

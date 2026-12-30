@@ -598,10 +598,6 @@ export default function PodcastGenScreen({ settings, onSettingsChange, initialBo
             placeholder="选择一本书" onChange={pickBook} />
           {books.length === 0 && <Text style={styles.hintInline}>书架还没有书，先去导入或下载。</Text>}
         </View>
-          {books.length === 0 && <Text style={styles.hintInline}>书架还没有书，先去导入或下载。</Text>}
-          {books.length > 0 && filterBooksByQuery(books, bookQuery).length === 0 &&
-            <Text style={styles.hintInline}>没有符合搜索的书</Text>}
-        </View>
 
         {/* 双主播 + 风格 + 时长 */}
         <View style={styles.card} onLayout={markSection('hosts')}>

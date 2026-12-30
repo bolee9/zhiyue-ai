@@ -35,7 +35,7 @@ ok(ai.includes('通用阅读问答') && ai.includes('GENERAL_ACTIONS'), '无书�
 ok(ai.includes('换一本书') && ai.includes('改为通用问答'), '选书后可换/退回通用');
 
 const app = JSON.parse(readSrc('app.json')).expo;
-ok(app.version === '0.6.5', 'version 0.5.7');
+ok(app.version === '0.6.6', 'version 0.5.7');
 
 const brain = readSrc('src/screens/BrainScreen.js');
 ok(!brain.includes('家人音色克隆') && !brain.includes('本版不做'), '删家人音色克隆评估文案');
@@ -118,7 +118,7 @@ ok(pagesW.length === 1 || lastFrag.length >= 3, '减少孤字掉页首: ' + last
 const reader = fs.readFileSync(path.join(__dirname, '..', 'src/screens/ReaderScreen.js'), 'utf8');
 ok(reader.includes('<AiFab') && reader.includes('aiFabPos'), 'AI悬浮球可拖动位置记忆(v0.5.6)');
 ok(!reader.includes("textAlign: 'justify'"), 'v0.6.1 去 justify 防翻页重排抖动');
-ok(reader.includes('isDupTitle(it.text, ch.title)'), '分页标题去重');
+ok(reader.includes('isDupTitle(it.text, snap.title)'), '分页标题去重');
 // 边缘右滑返回
 const { isEdgeSwipeBack, shouldCaptureEdge, EDGE_WIDTH } = require('../src/core/edgeSwipe');
 ok(EDGE_WIDTH === 28, '边缘热区 28px');

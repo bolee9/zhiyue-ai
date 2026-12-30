@@ -111,6 +111,23 @@ function paginateChapter(paragraphs, opts) {
       }
       const gapLines = first && page.items.length ? gap : 0;
       const avail = capacity - used - gapLines;
+      // v0.6.6 标题实际占高计入分页：渲染字号放大 HEADING_SCALE、行高
+      // 再乘 1.25、段前 marginTop 18（readerTextStyle/ReaderScreen），
+      // 旧版按正文行数估算，标题页实际高度超容量、末行压到底部页码。
+      const hl = first ? headingLevel(text) : 0;
+      if (hl) {
+        const scale = [1, 1.35, 1.2, 1.1][hl];
+        const headLines = paraLines(rest, Math.max(4, Math.floor(charsPerLine / scale)));
+        const linePx = opts.linePx || 32;
+        const headNeed = headLines * scale * 1.25 +
+          (page.items.length ? 18 / linePx : 0);
+        if (headNeed <= avail || !page.items.length) {
+          page.items.push({ para, text: rest, start, end: start + rest.length, first, last: true });
+          used += gapLines + headNeed;
+          break;
+        }
+        flush(); continue;
+      }
       const need = paraLines(rest, charsPerLine, opts.imageLines);
       if (need <= avail) {
         page.items.push({ para, text: rest, start, end: start + rest.length, first, last: true });
@@ -235,21 +252,52 @@ const READER_LAYOUT = {
   headerTop: 52,      // 顶部页眉位置（状态栏 44 + 8）
   headerHeight: 16,   // 页眉小字行高
   topPad: 76,         // 正文顶部（页眉 52 + 16 + 间距 8）
-  bottomReserve: 38,  // 正文底部预留（页脚 bottom18 + 行高16 + 间距4）
+  bottomReserve: 44,  // 正文底部预留（页脚 bottom18 + 行高16 + 间距10）
   footerBottom: 18,
+  footerHeight: 16,   // 页脚小字行高
+  footerGap: 10,      // 正文末行与页脚间隙
   titleBlockPx: 46,   // 首页章节标题实际占高（行高30 + 下边距16）
   defaultLineHeight: 1.75, // 行距倍数（微信读书约 1.6-1.8）
   defaultParaSpacing: 14,
 };
 
-/** 按屏高/字号算分页容量（行数可为小数，与实际排版高度一致） */
-function pageCapacity(layoutH, fontSize, lineHeight) {
+/**
+ * 阅读页平台几何单一来源（v0.6.6 安卓上下留白/页码重叠修复）。
+ * 根因：几何按 iOS 全屏（含刘海/状态栏 44+）写死 topPad=76、
+ * footerBottom=18；安卓 RN 容器本身已在状态栏之下、导航栏之上
+ * （layout 实测高不含系统栏），再叠 76/38 即双重留白，上下各多
+ * 一截。且 bottomReserve 与页脚只差 4pt，分页估算稍溢出末行就
+ * 压住页码。修复：安卓 topPad/footerBottom 按容器内坐标收小，
+ * bottomReserve 一律由 footerBottom+footerHeight+footerGap 导出，
+ * 正文 padding、分页容量、页脚定位共用同一份几何。
+ */
+function readerGeometry(platform) {
+  const base = platform === 'android'
+    ? { topPad: 28, footerBottom: 10, barTopPad: 12, barBottomPad: 14 }
+    : { topPad: READER_LAYOUT.topPad, footerBottom: READER_LAYOUT.footerBottom,
+        barTopPad: 54, barBottomPad: 26 };
+  const footerHeight = READER_LAYOUT.footerHeight;
+  const footerGap = READER_LAYOUT.footerGap;
+  return {
+    ...base, footerHeight, footerGap,
+    bottomReserve: base.footerBottom + footerHeight + footerGap,
+  };
+}
+
+/**
+ * 按实测容器高/字号算分页容量。容量取整行：分数行容量会让末行
+ * 只剩半行高、贴着页脚渲染（估算误差即重叠），整行后页底至多
+ * 留不到一行的自然空白。titleBlockPx 可由调用方按标题实际行数传。
+ */
+function pageCapacity(layoutH, fontSize, lineHeight, geometry, titleBlockPx) {
+  const g = geometry || readerGeometry('ios');
   const linePx = fontSize * lineHeight;
   const linesPerPage = Math.max(6,
-    (layoutH - READER_LAYOUT.topPad - READER_LAYOUT.bottomReserve) / linePx);
+    Math.floor((layoutH - g.topPad - g.bottomReserve) / linePx));
   return {
     linesPerPage,
-    firstPageLines: Math.max(5, linesPerPage - READER_LAYOUT.titleBlockPx / linePx),
+    firstPageLines: Math.max(5,
+      linesPerPage - (titleBlockPx || READER_LAYOUT.titleBlockPx) / linePx),
   };
 }
 
@@ -279,6 +327,6 @@ module.exports = {
   snapPageOffset,
   charWeight, textWidth, paraLines, paginateChapter, pageOfParagraph, firstParaOfPage,
   pageContainsParagraph, resolvePageSync, turnTarget, classifyPageGesture,
-  READER_LAYOUT, pageCapacity, migrateReaderLayout,
+  READER_LAYOUT, readerGeometry, pageCapacity, migrateReaderLayout,
   adjustCut, headingLevel, isDupTitle, anchorOfPage, pageOfAnchor,
 };

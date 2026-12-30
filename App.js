@@ -37,6 +37,7 @@ import {
 } from './src/core/store';
 import { resolveReadStart, resolveListenStart, samePos, shouldShowMiniPlayer } from './src/core/listen';
 import { Player } from './src/core/player';
+import { createSerialQueue, decidePodcastTap } from './src/core/audioGate';
 import { COLORS } from './src/theme';
 import {
   REMOTE_CONFIG_URL, EMPTY_CONFIG, normalizeRemoteConfig, updateAvailable,
@@ -79,6 +80,17 @@ export default function App() {
   const [showPodcastPlayer, setShowPodcastPlayer] = useState(false);
   const [podcastProgress, setPodcastProgress] = useState({});
   const podcastSoundRef = useRef(null);
+  // v0.6.6 连点重音修复：播客全部操作串行队列 + 最新状态 ref 决策。
+  // 加载期间 podcastNow/soundRef 尚未写入，旧版靠 state 判断同节目，
+  // 连点会再建一个 shouldPlay 实例叠出重音（见 core/audioGate）。
+  const podcastQueueRef = useRef(createSerialQueue());
+  const podcastNowRef = useRef(null);
+  const [podcastLoadingId, setPodcastLoadingId] = useState(null);
+  const setPodcastNowSync = next => {
+    podcastNowRef.current = typeof next === 'function'
+      ? next(podcastNowRef.current) : next;
+    setPodcastNow(podcastNowRef.current);
+  };
   const podcastProgressRef = useRef({});
   const podcastSaveRef = useRef(0);
   useEffect(() => {
@@ -386,89 +398,113 @@ export default function App() {
     podcastProgressRef.current = next; setPodcastProgress(next);
     savePodcastProgress(next).catch(() => {});
   }, []);
-  const pausePodcast = useCallback(async () => {
+  // 播客内部实现（只在串行队列里执行，决策读最新 ref 不读点击时快照）
+  const pausePodcastInner = async () => {
     if (podcastSoundRef.current) {
       try { await podcastSoundRef.current.pauseAsync(); } catch (e) {}
     }
-    setPodcastNow(prev => prev ? { ...prev, playing: false } : prev);
-  }, []);
-  const stopPodcast = useCallback(async () => {
+    setPodcastNowSync(prev => prev ? { ...prev, playing: false } : prev);
+  };
+  const pausePodcast = useCallback(
+    () => podcastQueueRef.current.run(pausePodcastInner), []); // eslint-disable-line
+  const stopPodcast = useCallback(() => podcastQueueRef.current.run(async () => {
     if (podcastSoundRef.current) {
-      try { await podcastSoundRef.current.stopAsync(); await podcastSoundRef.current.unloadAsync(); } catch (e) {}
-      podcastSoundRef.current = null;
+      const snd = podcastSoundRef.current; podcastSoundRef.current = null;
+      try { await snd.stopAsync(); await snd.unloadAsync(); } catch (e) {}
     }
-    setPodcastNow(null); setShowPodcastPlayer(false);
-  }, []);
-  const playPodcastEpisode = useCallback(async (sub, ep, episodes) => {
-    try {
-      if (podcastNow && podcastNow.ep.id === ep.id && podcastSoundRef.current) {
-        if (podcastNow.playing) await pausePodcast();
-        else {
-          if (playerRef.current && playing) await playerRef.current.pause();
-          await initAudioMode(); // 恢复播放前重置会话，防录音后听筒残留
-          await podcastSoundRef.current.playAsync();
-          setActiveSource('podcast');
-        }
-        return;
-      }
-      // 同一时间只播一个源：先停听书
-      if (playerRef.current && playing) await playerRef.current.pause();
-      if (podcastSoundRef.current) {
-        try { await podcastSoundRef.current.stopAsync(); await podcastSoundRef.current.unloadAsync(); } catch (e) {}
-        podcastSoundRef.current = null;
-      }
-      await initAudioMode(); // 后台/锁屏继续
-      const resume = resumePosition(podcastProgressRef.current, ep.id);
-      const { sound } = await Audio.Sound.createAsync(
-        { uri: ep.url }, { shouldPlay: true, positionMillis: resume * 1000 });
-      podcastSoundRef.current = sound;
-      recordHistory({ type: 'podcast', epId: ep.id, epUrl: ep.url,
-        title: ep.title || '未命名节目', subName: sub.name || '',
-        posSec: resume, durSec: ep.durationSec || 0, epDate: ep.date || '' });
-      const list = episodes && episodes.length ? episodes : [ep];
-      setPodcastNow({ ep, subName: sub.name, episodes: list,
-        index: Math.max(0, list.findIndex(e => e.id === ep.id)),
-        posSec: resume, durSec: ep.durationSec || 0, playing: true, speed: 1 });
+    setPodcastNowSync(null); setShowPodcastPlayer(false);
+  }), []);
+  const playPodcastInner = async (sub, ep, episodes) => {
+    const now = podcastNowRef.current;
+    const act = decidePodcastTap(now && now.ep.id, !!(now && now.playing), ep.id);
+    if (act !== 'load' && podcastSoundRef.current) {
+      if (act === 'pause') { await pausePodcastInner(); return; }
+      // resume：同一实例继续，不新建；先停听书保互斥
+      if (playerRef.current && playerRef.current.playing) await playerRef.current.pause();
+      await initAudioMode(); // 恢复播放前重置会话，防录音后听筒残留
+      await podcastSoundRef.current.playAsync();
+      setPodcastNowSync(prev => prev ? { ...prev, playing: true } : prev);
       setActiveSource('podcast');
-      sound.setOnPlaybackStatusUpdate(st => {
-        if (!st.isLoaded) return;
-        const posSec = (st.positionMillis || 0) / 1000;
-        const durSec = (st.durationMillis || 0) / 1000;
-        setPodcastNow(prev => prev && prev.ep.id === ep.id
-          ? { ...prev, posSec, durSec: durSec || prev.durSec, playing: st.isPlaying } : prev);
-        if (Date.now() - podcastSaveRef.current > 5000 || st.didJustFinish) {
-          podcastSaveRef.current = Date.now();
-          persistPodProgress(savePodProgress(podcastProgressRef.current, ep.id, posSec, durSec));
-          recordHistory({ type: 'podcast', epId: ep.id, epUrl: ep.url,
-            title: ep.title || '未命名节目', subName: sub.name || '',
-            posSec, durSec, epDate: ep.date || '' });
-        }
-      });
-    } catch (e) { Alert.alert('播放失败', e.message); }
-  }, [podcastNow, playing, pausePodcast, persistPodProgress, recordHistory]);
-  const podcastSeekBy = useCallback(async sec => {
-    if (!podcastSoundRef.current || !podcastNow) return;
+      return;
+    }
+    // load：先停听书、停并卸载旧播客实例，再建唯一新实例
+    if (playerRef.current && playerRef.current.playing) await playerRef.current.pause();
+    if (podcastSoundRef.current) {
+      const old = podcastSoundRef.current; podcastSoundRef.current = null;
+      try { await old.stopAsync(); await old.unloadAsync(); } catch (e) {}
+    }
+    await initAudioMode(); // 后台/锁屏继续
+    const resume = resumePosition(podcastProgressRef.current, ep.id);
+    setPodcastLoadingId(ep.id);
+    let sound;
+    try {
+      ({ sound } = await Audio.Sound.createAsync(
+        { uri: ep.url }, { shouldPlay: false, positionMillis: resume * 1000 }));
+    } finally { setPodcastLoadingId(null); }
+    podcastSoundRef.current = sound;
+    recordHistory({ type: 'podcast', epId: ep.id, epUrl: ep.url,
+      title: ep.title || '未命名节目', subName: sub.name || '',
+      posSec: resume, durSec: ep.durationSec || 0, epDate: ep.date || '' });
+    const list = episodes && episodes.length ? episodes : [ep];
+    setPodcastNowSync({ ep, subName: sub.name, episodes: list,
+      index: Math.max(0, list.findIndex(e => e.id === ep.id)),
+      posSec: resume, durSec: ep.durationSec || 0, playing: true, speed: 1 });
+    setActiveSource('podcast');
+    sound.setOnPlaybackStatusUpdate(st => {
+      if (!st.isLoaded || podcastSoundRef.current !== sound) return;
+      const posSec = (st.positionMillis || 0) / 1000;
+      const durSec = (st.durationMillis || 0) / 1000;
+      setPodcastNowSync(prev => prev && prev.ep.id === ep.id
+        ? { ...prev, posSec, durSec: durSec || prev.durSec, playing: st.isPlaying } : prev);
+      if (Date.now() - podcastSaveRef.current > 5000 || st.didJustFinish) {
+        podcastSaveRef.current = Date.now();
+        persistPodProgress(savePodProgress(podcastProgressRef.current, ep.id, posSec, durSec));
+        recordHistory({ type: 'podcast', epId: ep.id, epUrl: ep.url,
+          title: ep.title || '未命名节目', subName: sub.name || '',
+          posSec, durSec, epDate: ep.date || '' });
+      }
+    });
+    await sound.playAsync();
+  };
+  const playPodcastEpisode = useCallback((sub, ep, episodes) =>
+    podcastQueueRef.current.run(async () => {
+      try { await playPodcastInner(sub, ep, episodes); }
+      catch (e) { Alert.alert('播放失败', e.message); }
+    }), [persistPodProgress, recordHistory]); // eslint-disable-line
+  // 切换按钮（迷你条/播放页/继续收听）：执行时读最新一期，连点即播/停交替
+  const togglePodcast = useCallback(() => podcastQueueRef.current.run(async () => {
+    const now = podcastNowRef.current;
+    if (!now) return;
+    try { await playPodcastInner({ name: now.subName }, now.ep, now.episodes); }
+    catch (e) { Alert.alert('播放失败', e.message); }
+  }), [persistPodProgress, recordHistory]); // eslint-disable-line
+  const podcastSeekBy = useCallback(sec => podcastQueueRef.current.run(async () => {
+    const now = podcastNowRef.current;
+    if (!podcastSoundRef.current || !now) return;
     await podcastSoundRef.current
-      .setPositionAsync(Math.max(0, (podcastNow.posSec + sec) * 1000)).catch(() => {});
-  }, [podcastNow]);
-  const podcastSeekTo = useCallback(async ratio => {
-    if (!podcastSoundRef.current || !podcastNow || !podcastNow.durSec) return;
+      .setPositionAsync(Math.max(0, (now.posSec + sec) * 1000)).catch(() => {});
+  }), []);
+  const podcastSeekTo = useCallback(ratio => podcastQueueRef.current.run(async () => {
+    const now = podcastNowRef.current;
+    if (!podcastSoundRef.current || !now || !now.durSec) return;
     await podcastSoundRef.current
-      .setPositionAsync(ratio * podcastNow.durSec * 1000).catch(() => {});
-  }, [podcastNow]);
-  const podcastStep = useCallback(dir => {
-    if (!podcastNow) return;
-    const next = podcastNow.episodes[podcastNow.index + dir];
-    if (next) playPodcastEpisode({ name: podcastNow.subName }, next, podcastNow.episodes);
-  }, [podcastNow, playPodcastEpisode]);
-  const podcastSpeed = useCallback(async sp => {
-    setPodcastNow(prev => prev ? { ...prev, speed: sp } : prev);
+      .setPositionAsync(ratio * now.durSec * 1000).catch(() => {});
+  }), []);
+  const podcastStep = useCallback(dir => podcastQueueRef.current.run(async () => {
+    const now = podcastNowRef.current; // 连点上下期按最新 index 推进
+    if (!now) return;
+    const next = now.episodes[now.index + dir];
+    if (!next) return;
+    try { await playPodcastInner({ name: now.subName }, next, now.episodes); }
+    catch (e) { Alert.alert('播放失败', e.message); }
+  }), [persistPodProgress, recordHistory]); // eslint-disable-line
+  const podcastSpeed = useCallback(sp => podcastQueueRef.current.run(async () => {
+    setPodcastNowSync(prev => prev ? { ...prev, speed: sp } : prev);
     if (podcastSoundRef.current) {
       await podcastSoundRef.current.setRateAsync(sp, true).catch(() => {});
     }
-  }, []);
+  }), []);
 
-  const podcastNowRef = useRef(null); podcastNowRef.current = podcastNow;
   const podcastStepRef = useRef(podcastStep); podcastStepRef.current = podcastStep;
   const podcastSeekByRef = useRef(podcastSeekBy); podcastSeekByRef.current = podcastSeekBy;
   // 锁屏/控制中心正在播放：听书与播客统一上报标题/章节/进度/播放态，
@@ -497,17 +533,29 @@ export default function App() {
   useEffect(() => addRemoteCommandListener(async ({ action, position }) => {
     const p = playerRef.current;
     if (podcastNowRef.current) {
-      if (action === 'play' || action === 'toggle' && !podcastNowRef.current.playing) {
-        await initAudioMode();
-        await podcastSoundRef.current?.playAsync().catch(() => {});
-        setPodcastNow(prev => prev ? { ...prev, playing: true } : prev);
-      } else if (action === 'pause' || action === 'toggle') await pausePodcast();
+      // 锁屏命令与界面连点共用串行队列，决策在执行时按最新状态做
+      if (action === 'play') {
+        await podcastQueueRef.current.run(async () => {
+          const now = podcastNowRef.current;
+          if (!now || now.playing || !podcastSoundRef.current) return;
+          if (playerRef.current && playerRef.current.playing) await playerRef.current.pause();
+          await initAudioMode();
+          await podcastSoundRef.current.playAsync().catch(() => {});
+          setPodcastNowSync(prev => prev ? { ...prev, playing: true } : prev);
+          setActiveSource('podcast');
+        });
+      } else if (action === 'pause') await pausePodcast();
+      else if (action === 'toggle') await togglePodcast();
       else if (action === 'next') podcastStepRef.current(1);
       else if (action === 'previous') podcastStepRef.current(-1);
       else if (action === 'skipForward') podcastSeekByRef.current(15);
       else if (action === 'skipBackward') podcastSeekByRef.current(-15);
-      else if (action === 'seek' && podcastSoundRef.current) {
-        await podcastSoundRef.current.setPositionAsync((position || 0) * 1000).catch(() => {});
+      else if (action === 'seek') {
+        await podcastQueueRef.current.run(async () => {
+          if (podcastSoundRef.current) {
+            await podcastSoundRef.current.setPositionAsync((position || 0) * 1000).catch(() => {});
+          }
+        });
       }
       return;
     }
@@ -517,7 +565,7 @@ export default function App() {
     else if (action === 'toggle') { if (p.playing) await p.pause(); else if (p.pausedOnce) await p.resume(); else await p.play(); }
     else if (action === 'next' || action === 'skipForward') await p.next();
     else if (action === 'previous' || action === 'skipBackward') await p.prev();
-  }), [pausePodcast]);
+  }), [pausePodcast, togglePodcast]);
 
   const togglePlay = useCallback(async () => {
     const p = playerRef.current;
@@ -603,14 +651,13 @@ export default function App() {
         <ListenScreen settings={settings} onSettingsChange={changeSettings} remoteConfig={remoteConfig}
           refreshKey={refreshKey}
           listenSession={listenSession} listenPosition={listenPosition} playing={playing}
-          podcastNow={podcastNow} podcastProgress={podcastProgress}
+          podcastNow={podcastNow} podcastProgress={podcastProgress} podcastLoadingId={podcastLoadingId}
           onPlayEpisode={playPodcastEpisode}
           onListenBook={book => startListen(book)}
           onOpenPlayer={() => { setMiniHidden(false); setShowPlayer(true); }}
           onTogglePlay={togglePlay}
           onOpenPodcastPlayer={() => { setMiniHidden(false); setShowPodcastPlayer(true); }}
-          onTogglePodcast={() => podcastNow &&
-            playPodcastEpisode({ name: podcastNow.subName }, podcastNow.ep, podcastNow.episodes)}
+          onTogglePodcast={togglePodcast}
           miniPlayerVisible={miniVisible}
           onGoShelf={() => goTab('shelf')}
           onPodcastGen={(book, content) => setPodcastGen({ book, content })}
@@ -789,7 +836,7 @@ export default function App() {
             progressRatio={podcastNow.durSec ? podcastNow.posSec / podcastNow.durSec : 0}
             playing={podcastNow.playing}
             onOpen={() => { setMiniHidden(false); setShowPodcastPlayer(true); }}
-            onToggle={() => playPodcastEpisode({ name: podcastNow.subName }, podcastNow.ep, podcastNow.episodes)}
+            onToggle={togglePodcast}
             onClose={() => setMiniHidden(true)} // ×真关闭：只隐藏，音频/进度/后台不受影响
           />
         ) : (
@@ -854,8 +901,7 @@ export default function App() {
         visible={showPodcastPlayer}
         now={podcastNow}
         onClose={() => setShowPodcastPlayer(false)}
-        onToggle={() => podcastNow &&
-          playPodcastEpisode({ name: podcastNow.subName }, podcastNow.ep, podcastNow.episodes)}
+        onToggle={togglePodcast}
         onSeekBy={podcastSeekBy}
         onSeekTo={podcastSeekTo}
         onPrevEp={() => podcastStep(-1)}

@@ -32,7 +32,7 @@ import { COLORS } from '../theme';
 export default function ListenScreen({
   settings, onSettingsChange, refreshKey,
   listenSession, listenPosition, playing,
-  podcastNow, podcastProgress, onPlayEpisode,
+  podcastNow, podcastProgress, podcastLoadingId, onPlayEpisode,
   onListenBook, onOpenPlayer, onTogglePlay,
   onGoShelf, miniPlayerVisible, remoteConfig, onPodcastGen, onResumeHistory,
 }) {
@@ -294,7 +294,7 @@ export default function ListenScreen({
       </View>
       <View style={[styles.flex, hideChrome && styles.detailWrap,
         view !== 'podcast' && styles.hiddenView]}>
-          <PodcastCenter podcastNow={podcastNow} podcastProgress={podcastProgress}
+          <PodcastCenter podcastNow={podcastNow} podcastProgress={podcastProgress} podcastLoadingId={podcastLoadingId}
             remoteConfig={remoteConfig}
             onPlayEpisode={onPlayEpisode} onDetailChange={setPodcastDetail}
             bottomPadding={bottomPad} />

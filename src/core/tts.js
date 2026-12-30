@@ -224,9 +224,23 @@ export function speakParagraph(text, settings, { onDone, onError, onFallback, vo
           throw e;
         }
         if (stopped || token !== playToken) return;
+        // 新段开始先停卸旧实例，防旧段未停与新段叠声
+        if (sound) {
+          const old = sound; sound = null;
+          try { await old.stopAsync(); await old.unloadAsync(); } catch (e) {}
+        }
+        if (stopped || token !== playToken) return;
         const { sound: s } = await Audio.Sound.createAsync(
-          { uri }, { shouldPlay: true, rate: 1.0, shouldCorrectPitch: true });
+          { uri }, { shouldPlay: false, rate: 1.0, shouldCorrectPitch: true });
+        // v0.6.6 加载竞态：createAsync 期间被 stop/新段取代时，旧版
+        // shouldPlay 已出声且成孤儿与新段重音；完成后再查 token，
+        // 作废实例立即停卸，确认有效才 play。
+        if (stopped || token !== playToken) {
+          try { await s.stopAsync(); await s.unloadAsync(); } catch (e) {}
+          return;
+        }
         sound = s;
+        await s.playAsync();
         s.setOnPlaybackStatusUpdate(st => {
           if (st.didJustFinish && !stopped && token === playToken) onDone && onDone();
         });

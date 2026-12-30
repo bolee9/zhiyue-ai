@@ -80,7 +80,7 @@ ok(READER_LAYOUT.marginH >= 20 && READER_LAYOUT.marginH <= 24, '左右边距 20-
 ok(READER_LAYOUT.headerTop - 44 === 8, '页眉在状态栏下 8pt');
 ok(READER_LAYOUT.topPad === READER_LAYOUT.headerTop + READER_LAYOUT.headerHeight + 8,
   '正文在页眉下 8pt 开始');
-ok(READER_LAYOUT.topPad + READER_LAYOUT.bottomReserve <= 114,
+ok(READER_LAYOUT.topPad + READER_LAYOUT.bottomReserve <= 120,
   '上下预留合计克制（页眉+极简页脚），正文高度充足');
 ok(READER_LAYOUT.defaultLineHeight >= 1.6 && READER_LAYOUT.defaultLineHeight <= 1.8, '默认行距 1.6-1.8');
 const mixedParas = Array.from({ length: 80 }, (_, i) =>

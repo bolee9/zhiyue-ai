@@ -272,3 +272,27 @@ allowFontScaling=false 锁系统字号；无 adjustsFontSizeToFit/onTextLayout�
 snap.key 绝对定位+快照身份缓存，落定目标页不卸载净位移为零；邻页/
 选区片段落定后 idle 70/130ms 挂载，队列邻页就绪后推进。
 test/v063（17 项）。待真机录屏复验正反/连翻/跨章。
+
+## v0.6.6 三项真机反馈修复（2026-12-31）
+1. 播客连点重音：根因 createAsync 加载期 podcastNow/soundRef 未写入，
+   连点判定为新节目再建 shouldPlay 实例叠声。修复 core/audioGate
+   串行队列（播放/暂停/停止/seek/倍速/上下期/锁屏命令全进同一队列，
+   执行时按最新 ref 用 decidePodcastTap 决策，同节目只暂停/继续不新建，
+   切换先停卸旧实例，加载中暂停排队不被反超）；节目行加载转圈。
+   听书互斥同队列；TTS createAsync 完成复查 token 作废即停卸、
+   新段先卸旧实例；Player.play/resume 防重入。
+2. 安卓阅读上下留白/页码重叠：根因几何按 iOS 全屏写死 topPad=76，
+   安卓容器已在系统栏内双重留白；bottomReserve 与页脚仅差 4pt，
+   标题占高/长章名折行/安卓字宽估算溢出即压页码。修复
+   pagination.readerGeometry 平台几何单一来源（安卓 topPad=28、
+   footerBottom=10，bottomReserve=footerBottom+16+10 导出，正文/
+   分页/页脚/工具栏共用），容量取整行，标题按实际字号行高计占高，
+   章名按折行计，安卓字宽系数 +0.03，有效边距统一。
+3. 图片页闪烁：根因邻页裸 Image 落定换交互页 TouchableOpacity>Image，
+   type/key/层级全变卸载重挂重解码，安卓默认 300ms 淡入。修复
+   纯文本/交互共用 PageBody 同一棵树（interactive 只切片段测量/点按），
+   图片 key=段落+文件名恒定（core/readerImage），ReaderImage source
+   记忆+fadeDuration=0，邻页图片 Image.prefetch 预解码。
+test/v066 连点序列/几何/图片 key 回归；全量单测通过（sync-v1 在
+HEAD 通过，工作区未提交同步改动使其失败，与本版无关未纳入）。
+待真机：连点播客、安卓留白与末行、图片页翻页手感。

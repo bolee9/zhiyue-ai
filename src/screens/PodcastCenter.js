@@ -32,7 +32,7 @@ import { featureOn } from '../core/remoteConfig';
  * embedded=true 时（工具箱内嵌）不用 FlatList/下拉刷新，避免嵌套滚动冲突。
  */
 export default function PodcastCenter({
-  podcastNow, podcastProgress, onPlayEpisode, embedded, onDetailChange, bottomPadding, remoteConfig,
+  podcastNow, podcastProgress, podcastLoadingId, onPlayEpisode, embedded, onDetailChange, bottomPadding, remoteConfig,
 }) {
   const [subs, setSubs] = useState(null);
   const progress = podcastProgress || {};
@@ -264,8 +264,10 @@ export default function PodcastCenter({
           </Text>
         </View>
         <View style={styles.epIcon}>
-          <PlayerIcon name={playingNow ? 'pause' : 'play'} size={18}
-            color={isNow ? COLORS.accent : COLORS.faint} />
+          {podcastLoadingId === ep.id
+            ? <ActivityIndicator size="small" color={COLORS.accent} />
+            : <PlayerIcon name={playingNow ? 'pause' : 'play'} size={18}
+                color={isNow ? COLORS.accent : COLORS.faint} />}
         </View>
       </TouchableOpacity>
     );

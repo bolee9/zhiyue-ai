@@ -88,6 +88,7 @@ export class Player {
   }
 
   async play() {
+    if (this.playing) return; // 连点防重入：已在播不重复 speakCurrent 叠声
     await initAudioMode();
     this.playing = true;
     this.onState('playing');
@@ -225,6 +226,7 @@ export class Player {
   }
 
   async resume() {
+    if (this.playing) return;
     this.playing = true;
     this.onState('playing');
     if (this._pendingAdvance) {

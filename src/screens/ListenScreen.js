@@ -1,4 +1,5 @@
 import React, { useEffect, useState, useCallback, useRef } from 'react';
+import { SCREEN_GEO } from '../components/screenGeo';
 import {
   View, Text, TouchableOpacity, StyleSheet, ScrollView, Switch, RefreshControl,
   useWindowDimensions, Animated, Easing,
@@ -308,12 +309,12 @@ const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: COLORS.paper },
   flex: { flex: 1 },
   hiddenView: { display: 'none' },
-  detailWrap: { paddingTop: 48 },
+  detailWrap: { paddingTop: SCREEN_GEO.detailTopPad },
   chrome: { paddingHorizontal: LISTEN_UI.pagePadding },
   content: { paddingHorizontal: LISTEN_UI.pagePadding, paddingTop: 18 },
   titleRow: {
     flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
-    marginTop: 48,
+    marginTop: SCREEN_GEO.detailTopPad,
   },
   title: { fontSize: 28, lineHeight: 38, fontWeight: '800', color: COLORS.ink },
   moreBtn: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
@@ -391,7 +392,7 @@ const styles = StyleSheet.create({
   historySub: { fontSize: 12.5, color: COLORS.sub, marginTop: 2 },
   historyDel: { fontSize: 15, color: COLORS.faint, paddingHorizontal: 4 },
   historyHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
-    paddingHorizontal: LISTEN_UI.pagePadding, marginTop: 48, marginBottom: 8 },
+    paddingHorizontal: LISTEN_UI.pagePadding, marginTop: SCREEN_GEO.detailTopPad, marginBottom: 8 },
   historyBack: { fontSize: 16, color: COLORS.accent, fontWeight: '600' },
   historyPageTitle: { fontSize: 19, fontWeight: '800', color: COLORS.ink },
   historyResume: { fontSize: 13, fontWeight: '700', color: COLORS.accent },

@@ -1,4 +1,5 @@
 import React, { useMemo, useState, useEffect, useRef } from 'react';
+import { SCREEN_GEO } from '../components/screenGeo';
 import { useWindowDimensions } from 'react-native';
 import { View, Text, TouchableOpacity, StyleSheet, Modal, ScrollView, Alert, Share, TextInput } from 'react-native';
 import { Audio } from 'expo-av';
@@ -8,7 +9,6 @@ import VoicePicker from '../components/VoicePicker';
 import PlayerChrome from '../components/PlayerChrome';
 import PlayerIcon from '../components/PlayerIcon';
 import Accordion from '../components/Accordion';
-import EdgeSwipeBack from '../components/EdgeSwipeBack';
 import { coverSize, seekBySeconds, positionFromRatio } from '../core/playerLayout';
 import { voicesForPlatform, resolveActiveConfig } from '../core/ttsConfig';
 import {
@@ -591,7 +591,6 @@ export default function PlayerScreen({
       )}
       <VoicePicker visible={showVoicePicker} settings={settings}
         onSettingsChange={onSettingsChange} onClose={() => setShowVoicePicker(false)} />
-      <EdgeSwipeBack onBack={onClose} />
     </Modal>
   );
 }
@@ -600,7 +599,7 @@ export default function PlayerScreen({
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: '#1F3D33', paddingHorizontal: 24, paddingBottom: 34 },
   header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
-            paddingTop: 54, paddingBottom: 10 },
+            paddingTop: SCREEN_GEO.headerTopPad, paddingBottom: 10 },
   headerIcon: { fontSize: 30, lineHeight: 38, color: '#fff', width: 32 },
   headerText: { fontSize: 14, lineHeight: 20, color: 'rgba(255,255,255,0.85)' },
   infoRow: { flexDirection: 'row', alignItems: 'center', gap: 14, marginTop: 8 },

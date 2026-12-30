@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
+import { SCREEN_GEO } from '../components/screenGeo';
 import {
   View, Text, TouchableOpacity, StyleSheet, ScrollView, TextInput, Alert, Share,
-  LayoutAnimation, Platform, UIManager, ActivityIndicator,
+  LayoutAnimation, Platform, UIManager, ActivityIndicator, PanResponder, BackHandler,
 } from 'react-native';
 import * as FileSystem from 'expo-file-system';
 import * as DocumentPicker from 'expo-document-picker';
@@ -14,7 +15,6 @@ import {
 import { exportBackup, importBackup, cacheSize, clearCache } from '../core/store';
 import { STYLE_OPTIONS } from '../core/ssml';
 import { COLORS, THEMES, FONT_OPTIONS } from '../theme';
-import EdgeSwipeBack from '../components/EdgeSwipeBack';
 import Constants from 'expo-constants';
 import { Ionicons } from '@expo/vector-icons';
 import { scheduleDailyReminder, cancelDailyReminder } from '../core/reminder';
@@ -24,6 +24,7 @@ import {
   restoreFromDrive, isDriveConnected, loadDriveMeta,
 } from '../core/drive';
 import { formatBackupTime, formatBytes as formatDriveBytes } from '../core/driveBackup';
+import { shouldDismissSheet } from '../core/sheetDismiss';
 
 function Card({ title, children }) {
   return (
@@ -215,6 +216,29 @@ export default function SettingsScreen({ settings, onChange, onBack, onDataResto
     } finally { setTestingId(null); }
   };
 
+  // 添加/编辑语音弹层收起：横线点按/下拉、空白 backdrop、取消、系统返回
+  // 共用一条路径；有未保存修改时先确认放弃，不静默丢输入
+  const closeVoiceForm = () => {
+    if (!voiceDirty) { setVoiceForm(null); setVoiceFormBase(null); return; }
+    Alert.alert('有未保存的修改', '关闭将放弃未保存的语音配置输入，确定关闭吗？', [
+      { text: '继续编辑', style: 'cancel' },
+      { text: '放弃关闭', style: 'destructive',
+        onPress: () => { setVoiceForm(null); setVoiceFormBase(null); } },
+    ]);
+  };
+  const closeVoiceRef = React.useRef(closeVoiceForm);
+  closeVoiceRef.current = closeVoiceForm;
+  const sheetGrantAtRef = React.useRef(0);
+  const sheetPan = React.useMemo(() => PanResponder.create({
+    onStartShouldSetPanResponder: () => true,
+    onMoveShouldSetPanResponder: (_, g) => g.dy > 6,
+    onPanResponderGrant: () => { sheetGrantAtRef.current = Date.now(); },
+    onPanResponderRelease: (_, g) => {
+      // 下拉收起；横线短按也收起（panHandlers 会吞 TouchableOpacity onPress）
+      const tap = Math.abs(g.dy) < 10 && Date.now() - sheetGrantAtRef.current < 300;
+      if (shouldDismissSheet(g) || tap) closeVoiceRef.current();
+    },
+  }), []);
   const SECTION_TITLES = { reading: '阅读偏好', voice: '朗读与音色', ai: 'AI 服务',
     reminder: '提醒与通知', experimental: '实验性功能', data: '数据与备份', privacy: '隐私说明' };
   const goBack = () => { if (section) setSection(null); else onBack && onBack(); };
@@ -228,6 +252,17 @@ export default function SettingsScreen({ settings, onChange, onBack, onDataResto
   };
 
   useEffect(() => { cacheSize().then(setCacheBytes); ttsCacheStats().then(setTtsCache); }, []);
+  // 安卓系统返回：语音弹层开着先关弹层，子页先回设置列表，不直接退出
+  useEffect(() => {
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (voiceForm) { closeVoiceRef.current(); return true; }
+      if (section) { handleBack(); return true; }
+      return false;
+    });
+    return () => sub.remove();
+    // handleBack 随 section/aiDirty/voiceDirty 变化重注册
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [voiceForm, section, aiDirty, voiceDirty]);
 
   const doExport = async () => {
     setBusy(true);
@@ -424,7 +459,7 @@ export default function SettingsScreen({ settings, onChange, onBack, onDataResto
 
       </>)}
       {section === 'voice' && (<>
-      <Card title="朗读与音色（多平台语音）">
+      <Card title="朗读偏好">
         <OptionRow label="语速">
           <GridChips value={migrated.ttsSpeed} onChange={v => set({ ttsSpeed: v })}
             options={[0.8, 1.0, 1.25, 1.5, 2.0, 2.5].map(n => ({ value: n, label: n + 'x' }))} />
@@ -461,15 +496,19 @@ export default function SettingsScreen({ settings, onChange, onBack, onDataResto
           <Toggle value={!!migrated.ttsDialogueVoice}
             onChange={v => set({ ttsDialogueVoice: v })} />
         </Row>
-        <Row label="语速自适应">
+        <Row label="语速自适应" last>
           <Toggle value={!!migrated.ttsAdaptiveSpeed}
             onChange={v => set({ ttsAdaptiveSpeed: v })} />
         </Row>
+      </Card>
+      <Card title="朗读功能">
         <Row label="整本导出有声书"><Toggle value={!!settings.featAudiobook} onChange={v => set({ featAudiobook: v })} /></Row>
         <Row label="睡前模式"><Toggle value={!!settings.featSleep} onChange={v => set({ featSleep: v })} /></Row>
         <Row label="章节摘要片头"><Toggle value={!!settings.featSummaryHead} onChange={v => set({ featSummaryHead: v })} /></Row>
         <Row label="角色配音"><Toggle value={!!settings.featRoleVoicing} onChange={v => set({ featRoleVoicing: v })} /></Row>
         <Row label="语音陪读" last><Toggle value={!!settings.featVoiceCompanion} onChange={v => set({ featVoiceCompanion: v })} /></Row>
+      </Card>
+      <Card title="语音配置">
         <View style={styles.configList}>
           <TouchableOpacity style={[styles.configItem, !activeConfig && styles.configItemOn]}
             onPress={() => applySettings(setActiveConfig(migrated, 'system'), '已切换为系统语音')}>
@@ -753,12 +792,18 @@ export default function SettingsScreen({ settings, onChange, onBack, onDataResto
     </ScrollView>
       {!!voiceForm && (
         <View style={styles.sheetMask}>
+          <TouchableOpacity style={styles.sheetBackdrop} activeOpacity={1}
+            onPress={closeVoiceForm} />
           <View style={styles.sheetCard}>
-            <View style={styles.sheetHandle} />
+            <TouchableOpacity style={styles.sheetHandleWrap} activeOpacity={0.7}
+              onPress={closeVoiceForm} {...sheetPan.panHandlers}>
+              <View style={styles.sheetHandle} />
+            </TouchableOpacity>
             <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 30 }}>
               <Text style={styles.formTitle}>
                 {voiceForm.id ? '编辑语音配置' : '添加语音配置'}{voiceDirty ? ' · 未保存' : ''}
               </Text>
+              <Text style={styles.formGroup}>1 · 选择平台</Text>
               <View style={[styles.chips, { justifyContent: 'flex-start', marginBottom: 12 }]}>
                 {PLATFORMS.map(pl => (
                   <TouchableOpacity key={pl.key}
@@ -769,6 +814,7 @@ export default function SettingsScreen({ settings, onChange, onBack, onDataResto
                 ))}
               </View>
               <Text style={styles.formHint}>{PLATFORMS.find(pl => pl.key === voiceForm.platform)?.desc}</Text>
+              <Text style={styles.formGroup}>2 · 填写连接</Text>
               <Text style={styles.inputLabel}>名称</Text>
               <TextInput style={styles.input} placeholder="如：我的 Azure 代理"
                 placeholderTextColor={COLORS.faint} value={voiceForm.name}
@@ -818,7 +864,7 @@ export default function SettingsScreen({ settings, onChange, onBack, onDataResto
                   </Text>
                 </>
               )}
-              <Text style={[styles.inputLabel, { marginTop: 14 }]}>默认音色</Text>
+              <Text style={[styles.formGroup, { marginTop: 18 }]}>3 · 默认音色</Text>
               <View style={[styles.chips, { justifyContent: 'flex-start' }]}>
                 {voicesForPlatform(voiceForm.platform).map(v => (
                   <TouchableOpacity key={v.id}
@@ -843,8 +889,7 @@ export default function SettingsScreen({ settings, onChange, onBack, onDataResto
                     ? <ActivityIndicator size="small" color={COLORS.accent} />
                     : <Text style={styles.testBtnText}>测试</Text>}
                 </TouchableOpacity>
-                <TouchableOpacity style={styles.testBtn}
-                  onPress={() => { setVoiceForm(null); setVoiceFormBase(null); }}>
+                <TouchableOpacity style={styles.testBtn} onPress={closeVoiceForm}>
                   <Text style={styles.testBtnText}>取消</Text>
                 </TouchableOpacity>
               </View>
@@ -877,14 +922,13 @@ export default function SettingsScreen({ settings, onChange, onBack, onDataResto
         <Text style={styles.feedbackText}>✓ {feedback}</Text>
       </View>
     )}
-    <EdgeSwipeBack onBack={handleBack} />
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: COLORS.paper },
-  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 22, paddingTop: 54, paddingBottom: 10, backgroundColor: COLORS.paper, borderBottomWidth: 0.5, borderBottomColor: COLORS.line, zIndex: 10 },
+  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 22, paddingTop: SCREEN_GEO.headerTopPad, paddingBottom: 10, backgroundColor: COLORS.paper, borderBottomWidth: 0.5, borderBottomColor: COLORS.line, zIndex: 10 },
   back: { fontSize: 16, lineHeight: 22, color: COLORS.accent, width: 52 },
   title: { fontSize: 22, lineHeight: 31, fontWeight: '700', color: COLORS.ink },
   cardWrap: { marginTop: 26, paddingHorizontal: 20 },
@@ -947,8 +991,12 @@ const styles = StyleSheet.create({
                backgroundColor: 'rgba(30,35,30,0.45)', justifyContent: 'flex-end' },
   sheetCard: { backgroundColor: COLORS.paper, borderTopLeftRadius: 22, borderTopRightRadius: 22,
                maxHeight: '88%', paddingHorizontal: 20, paddingTop: 10 },
-  sheetHandle: { alignSelf: 'center', width: 40, height: 5, borderRadius: 3,
-                 backgroundColor: COLORS.line, marginBottom: 14 },
+  sheetBackdrop: { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0 },
+  sheetHandleWrap: { alignSelf: 'stretch', alignItems: 'center',
+                     paddingTop: 2, paddingBottom: 14 },
+  sheetHandle: { width: 40, height: 5, borderRadius: 3, backgroundColor: COLORS.line },
+  formGroup: { fontSize: 13, lineHeight: 18, fontWeight: '700', color: COLORS.accent,
+               marginBottom: 10 },
   urlError: { fontSize: 12, lineHeight: 17, color: COLORS.danger, marginTop: 6 },
   formTitle: { fontSize: 16, lineHeight: 22, fontWeight: '700', color: COLORS.ink, marginBottom: 12 },
   formHint: { fontSize: 12, lineHeight: 18, color: COLORS.faint, marginBottom: 12 },

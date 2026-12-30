@@ -1,10 +1,11 @@
-import React from 'react';
-import { View, Text, TouchableOpacity, StyleSheet, ScrollView } from 'react-native';
+import React, { useMemo, useRef } from 'react';
+import { View, Text, TouchableOpacity, StyleSheet, ScrollView, PanResponder } from 'react-native';
 import { COLORS } from '../theme';
 import {
   PLATFORMS, voicesForPlatform, resolveActiveConfig,
   setActiveConfig, setActiveVoice, migrateTtsSettings,
 } from '../core/ttsConfig';
+import { shouldDismissSheet } from '../core/sheetDismiss';
 
 /**
  * 原地切换语音配置与音色（弹层，不跳页面）。
@@ -15,6 +16,18 @@ export default function VoicePicker({ visible, settings, onSettingsChange, onClo
   const active = resolveActiveConfig(s);
   const voices = active ? voicesForPlatform(active.platform) : [];
 
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+  const sheetGrantAtRef = useRef(0);
+  const sheetPan = useMemo(() => PanResponder.create({
+    onStartShouldSetPanResponder: () => true,
+    onMoveShouldSetPanResponder: (_, g) => g.dy > 6,
+    onPanResponderGrant: () => { sheetGrantAtRef.current = Date.now(); },
+    onPanResponderRelease: (_, g) => {
+      const tap = Math.abs(g.dy) < 10 && Date.now() - sheetGrantAtRef.current < 300;
+      if ((shouldDismissSheet(g) || tap) && closeRef.current) closeRef.current();
+    },
+  }), []);
   const pickConfig = id => onSettingsChange(setActiveConfig(s, id));
   const pickVoice = id => onSettingsChange(setActiveVoice(s, id));
 
@@ -24,6 +37,10 @@ export default function VoicePicker({ visible, settings, onSettingsChange, onClo
     <View style={styles.overlay}>
       <TouchableOpacity style={styles.mask} activeOpacity={1} onPress={onClose} />
       <View style={styles.sheet}>
+        <TouchableOpacity style={styles.sheetHandleWrap} activeOpacity={0.7}
+          onPress={onClose} {...sheetPan.panHandlers}>
+          <View style={styles.sheetHandle} />
+        </TouchableOpacity>
         <View style={styles.header}>
           <Text style={styles.title}>语音配置与音色</Text>
           <TouchableOpacity onPress={onClose} hitSlop={10}>
@@ -80,8 +97,11 @@ const styles = StyleSheet.create({
   mask: { flex: 1, backgroundColor: 'rgba(30,26,20,0.35)' },
   sheet: { maxHeight: '78%', backgroundColor: COLORS.paper, borderTopLeftRadius: 20,
            borderTopRightRadius: 20, paddingBottom: 30 },
+  sheetHandleWrap: { alignSelf: 'stretch', alignItems: 'center',
+                     paddingTop: 10, paddingBottom: 2 },
+  sheetHandle: { width: 40, height: 5, borderRadius: 3, backgroundColor: COLORS.line },
   header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',
-            paddingHorizontal: 22, paddingVertical: 18 },
+            paddingHorizontal: 22, paddingTop: 10, paddingBottom: 14 },
   title: { fontSize: 18, lineHeight: 25, fontWeight: '700', color: COLORS.ink },
   done: { color: COLORS.accent, fontSize: 16, lineHeight: 22 },
   section: { fontSize: 13, lineHeight: 18, color: COLORS.sub, marginHorizontal: 22,

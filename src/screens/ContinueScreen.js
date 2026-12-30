@@ -1,4 +1,5 @@
 import React, { useEffect, useState, useCallback } from 'react';
+import { SCREEN_GEO } from '../components/screenGeo';
 import { View, Text, FlatList, TouchableOpacity, StyleSheet, ScrollView } from 'react-native';
 import { listBooks, loadStats } from '../core/store';
 import { sortBooks, bookStatus, STATUS_LABEL, relativeTime, lastReadTime } from '../core/library';
@@ -108,7 +109,7 @@ export default function ContinueScreen({ settings, onOpen, onListen, onGoShelf, 
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: COLORS.paper, paddingTop: 50 },
+  root: { flex: 1, backgroundColor: COLORS.paper, paddingTop: SCREEN_GEO.rootTopPad },
   title: { fontSize: 30, lineHeight: 42, fontWeight: '700', color: COLORS.ink, letterSpacing: 1, paddingHorizontal: 22 },
   goalCard: { marginHorizontal: 20, marginTop: 20, backgroundColor: COLORS.accent, borderRadius: 18,
               padding: 20 },

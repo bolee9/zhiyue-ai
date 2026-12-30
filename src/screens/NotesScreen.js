@@ -1,4 +1,5 @@
 import React, { useEffect, useState, useCallback } from 'react';
+import { SCREEN_GEO } from '../components/screenGeo';
 import { View, Text, FlatList, TouchableOpacity, StyleSheet, Alert } from 'react-native';
 import { listBooks, deleteNote } from '../core/store';
 import { COLORS } from '../theme';
@@ -64,7 +65,7 @@ export default function NotesScreen({ onBack, onOpenNote, refreshKey }) {
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: COLORS.paper, paddingTop: 50 },
+  root: { flex: 1, backgroundColor: COLORS.paper, paddingTop: SCREEN_GEO.rootTopPad },
   header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 22, paddingBottom: 10, backgroundColor: COLORS.paper, borderBottomWidth: 0.5, borderBottomColor: COLORS.line, zIndex: 10 },
   back: { fontSize: 16, lineHeight: 22, color: COLORS.accent, width: 52 },
   title: { fontSize: 22, lineHeight: 31, fontWeight: '700', color: COLORS.ink },

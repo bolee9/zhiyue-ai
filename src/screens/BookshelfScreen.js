@@ -1,4 +1,5 @@
 import React, { useEffect, useState, useCallback, useMemo } from 'react';
+import { SCREEN_GEO } from '../components/screenGeo';
 import {
   View, Text, FlatList, TouchableOpacity, StyleSheet, Alert, TextInput,
   ActivityIndicator, ScrollView,
@@ -275,7 +276,7 @@ export default function BookshelfScreen({ settings, onSettingsChange, onOpen, on
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: COLORS.paper, paddingTop: 50 },
+  root: { flex: 1, backgroundColor: COLORS.paper, paddingTop: SCREEN_GEO.rootTopPad },
   header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-end',
             paddingHorizontal: 22 },
   logo: { fontSize: 30, lineHeight: 42, fontWeight: '700', color: COLORS.ink, letterSpacing: 1 },

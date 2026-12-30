@@ -1,4 +1,5 @@
 import React, { useEffect, useState, useCallback } from 'react';
+import { SCREEN_GEO } from '../components/screenGeo';
 import {
   View, Text, TouchableOpacity, StyleSheet, ScrollView, TextInput, Alert, Switch,
 } from 'react-native';
@@ -289,7 +290,7 @@ export default function AccountScreen({ onBack, onSynced }) {
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: COLORS.paper },
-  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 20, paddingTop: 54, paddingBottom: 10, backgroundColor: COLORS.paper, borderBottomWidth: 0.5, borderBottomColor: COLORS.line, zIndex: 10 },
+  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 20, paddingTop: SCREEN_GEO.headerTopPad, paddingBottom: 10, backgroundColor: COLORS.paper, borderBottomWidth: 0.5, borderBottomColor: COLORS.line, zIndex: 10 },
   back: { fontSize: 16, lineHeight: 22, color: COLORS.accent, width: 52 },
   title: { fontSize: 20, lineHeight: 28, fontWeight: '700', color: COLORS.ink },
   notice: { textAlign: 'center', color: COLORS.accent, fontSize: 13, lineHeight: 19, marginTop: 10 },

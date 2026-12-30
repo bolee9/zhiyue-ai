@@ -1,4 +1,5 @@
 import React, { useEffect, useState, useCallback } from 'react';
+import { SCREEN_GEO } from '../components/screenGeo';
 import { View, Text, TouchableOpacity, StyleSheet, ScrollView } from 'react-native';
 import { listBooks, loadStats, loadWishlist, loadVocab } from '../core/store';
 import { summarize, formatDuration } from '../core/stats';
@@ -79,7 +80,7 @@ export default function MineScreen({ settings, onOpenStats, onOpenNotes, onOpenV
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: COLORS.paper, paddingTop: 50 },
+  root: { flex: 1, backgroundColor: COLORS.paper, paddingTop: SCREEN_GEO.rootTopPad },
   title: { fontSize: 30, lineHeight: 42, fontWeight: '700', color: COLORS.ink, letterSpacing: 1, paddingHorizontal: 22 },
   subTitle: { fontSize: 12, lineHeight: 17, color: COLORS.sub, marginTop: 4, paddingHorizontal: 22 },
   dataCard: { marginHorizontal: 20, marginTop: 22, backgroundColor: COLORS.accent, borderRadius: 18,

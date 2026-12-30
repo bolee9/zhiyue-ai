@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { SCREEN_GEO } from '../components/screenGeo';
 import {
   View, Text, TouchableOpacity, StyleSheet, ScrollView, TextInput, Alert,
   ActivityIndicator,
@@ -354,7 +355,7 @@ export default function PodcastGenScreen({ settings, initialBook, initialContent
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: COLORS.paper },
-  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 20, paddingTop: 54, paddingBottom: 10, backgroundColor: COLORS.paper, borderBottomWidth: 0.5, borderBottomColor: COLORS.line, zIndex: 10 },
+  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 20, paddingTop: SCREEN_GEO.headerTopPad, paddingBottom: 10, backgroundColor: COLORS.paper, borderBottomWidth: 0.5, borderBottomColor: COLORS.line, zIndex: 10 },
   back: { fontSize: 16, lineHeight: 22, color: COLORS.accent, width: 52 },
   title: { fontSize: 20, lineHeight: 28, fontWeight: '700', color: COLORS.ink },
   hint: { fontSize: 12, lineHeight: 18, color: COLORS.sub, marginTop: 8, paddingHorizontal: 20 },

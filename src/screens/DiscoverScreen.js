@@ -1,4 +1,5 @@
 import React, { useEffect, useState, useCallback } from 'react';
+import { SCREEN_GEO } from '../components/screenGeo';
 import {
   View, Text, FlatList, TouchableOpacity, StyleSheet, Alert, TextInput,
   ActivityIndicator, ScrollView, Image, Linking,
@@ -611,7 +612,7 @@ export default function DiscoverScreen({ settings, onSettingsChange, onImported,
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: COLORS.paper, paddingTop: 50 },
+  root: { flex: 1, backgroundColor: COLORS.paper, paddingTop: SCREEN_GEO.rootTopPad },
   title: { fontSize: 27, lineHeight: 38, fontWeight: '700', color: COLORS.ink, letterSpacing: 1 },
   headerRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 22 },
   sourcesBtn: { borderWidth: 0.5, borderColor: COLORS.line, borderRadius: 16, paddingHorizontal: 14, paddingVertical: 8, backgroundColor: '#FFFDF7' },

@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   View, Text, FlatList, TouchableOpacity, StyleSheet, Modal, ScrollView,
-  Alert, TextInput, Dimensions, Animated, Easing, PanResponder, Image, TouchableWithoutFeedback, Pressable, Platform,
+  Alert, TextInput, Dimensions, Animated, Easing, PanResponder, Image, TouchableWithoutFeedback, Pressable, Platform, BackHandler,
 } from 'react-native';
 import {
   paginateChapter, firstParaOfPage, resolvePageSync, turnTarget,
@@ -29,10 +29,11 @@ import { loadStats } from '../core/store';
 import { summarize, formatDuration } from '../core/stats';
 import AiFab from '../components/AiFab';
 import { captureRef } from 'react-native-view-shot';
-import { isEdgeSwipeBack } from '../core/edgeSwipe';
+import { classifyEdgeGesture } from '../core/edgeSwipe';
+import { shouldAcceptLayout } from '../core/layout';
 import { dragOffset, stripFlipRange, fabPairBottom,
   createFlipQueue, footerModel, crossChapterPage,
-  createSnapshotCache, snapKey } from '../core/pageFlip';
+  createSnapshotCache, snapKey, flipDurationForQueue } from '../core/pageFlip';
 import { StatusBar } from 'expo-status-bar';
 import { readerTextStyles } from '../core/readerTextStyle';
 import { readerImageKey, snapshotImageUris } from '../core/readerImage';
@@ -48,8 +49,8 @@ import {
 
 const { width: SCREEN_W, height: SCREEN_H } = Dimensions.get('window');
 
-// v0.6.6 平台几何单一来源：正文 padding/分页容量/页脚/工具栏共用。
-// 安卓容器已在系统栏内，不再叠 iOS 刘海区留白（上下留白根因）。
+// 平台几何单一来源：正文/分页/页眉/页脚/工具栏共用（v0.6.7 页眉
+// headerTop 一并进几何，修安卓顶栏压正文第一行、页脚切底）。
 const GEO = readerGeometry(Platform.OS);
 
 
@@ -159,7 +160,6 @@ export default function ReaderScreen({
   const flipAnimRef = useRef(null); // stripAnim 动画单一所有者，可 stop
   const snapCacheRef = useRef(createSnapshotCache()); // 快照身份缓存（跨翻页同引用）
   const pendingTurnRef = useRef(null); // 落定才执行的换页（动画中不 setPage）
-  const [neighborsReady, setNeighborsReady] = useState(true); // 落定后邻页 idle 挂载
   const [interactiveReady, setInteractiveReady] = useState(true); // 落定后选区片段 idle 挂载
   const landTimersRef = useRef([]);
   const footerAnim = useRef(new Animated.Value(1)).current; // 页脚翻页淡出/落定淡入
@@ -261,7 +261,7 @@ export default function ReaderScreen({
     const result = getPages(chapter);
     pagesRef.current = result;
     return result;
-  }, [ch, content, chapter, layout, dualPage, settings.fontSize, settings.lineHeight, effMargin, settings.paraSpacing, settings.fontFamily]);
+  }, [ch, content, chapter, layout.w, layout.h, dualPage, settings.fontSize, settings.lineHeight, effMargin, settings.paraSpacing, settings.fontFamily]);
 
   // 位置→页码同步：当前页已含位置段落（含跨页续段）则不动页码，
   // 否则手动翻到续段开头的页会被拉回上一页（「翻两次才生效」根因）；
@@ -494,7 +494,7 @@ export default function ReaderScreen({
     const next = flipQueueRef.current.finish();
     if (next !== null && executeTurnRef.current) executeTurnRef.current(next);
   };
-  const startFlip = dir => {
+  const startFlip = (dir, extraSnap = null) => {
     // v0.6.3 交接零重活：动画开始时不 setPage、不换槽位、不挂载任何页面。
     // 条带三页（prev/当前交互页/next）原样保留，只对拖动中的同一 stripAnim
     // 起 native timing；换页（setPage/跨章 jump）延后到落定回调 pendingTurn。
@@ -504,13 +504,14 @@ export default function ReaderScreen({
     if (flipAnimRef.current) flipAnimRef.current.stop();
     landTimersRef.current.forEach(clearTimeout); landTimersRef.current = [];
     const w = layoutRef.current.w || SCREEN_W;
-    const plan = stripFlipRange(dir, w, dragOffsetRef.current);
+    const plan = stripFlipRange(dir, w, dragOffsetRef.current,
+      flipDurationForQueue(flipQueueRef.current.snapshot().queued.length));
     dragOffsetRef.current = 0; // 已折算进计划，连翻不重复继承
     const key = ++flipKeyRef.current;
     flipRef.current = true;
     // 翻页开始自动收工具栏/面板并瞬时去遮罩阴影层，滑动中不叠半透明层掉帧
     setShowBars(false); setPanel(null); barAnim.setValue(0);
-    setFlip({ dir, plan, key });
+    setFlip({ dir, plan, key, extraSnap });
     Animated.timing(footerAnim, { toValue: 0, duration: 90, useNativeDriver: true }).start();
     stripAnim.setValue(plan.start);
     const anim = Animated.timing(stripAnim, {
@@ -529,19 +530,24 @@ export default function ReaderScreen({
       setFlip(null);
       stripAnim.setValue(-(layoutRef.current.w || SCREEN_W));
       dragOffsetRef.current = 0;
-      flushPendingJump(); // 停稳才更新页码进度与存储
       Animated.timing(footerAnim, { toValue: 1, duration: 140, useNativeDriver: true }).start();
-      // 邻页与选区片段挂载推迟到运动停止后的 idle：落定帧只换页码状态，
-      // 数百字形簇挂载不再挤占任何动画帧；队列在邻页就绪后推进，
-      // 连翻时下一翻的目标页必然已预挂载。
-      setNeighborsReady(false); setInteractiveReady(false);
-      landTimersRef.current = [
-        setTimeout(() => { setNeighborsReady(true); advanceFlipQueue(); }, 70),
-        setTimeout(() => {
-          setInteractiveReady(true);
-          scheduleLayoutUpdate(); // 交互片段挂载后刷新选区帧索引
-        }, 130),
-      ];
+      // v0.6.7 快速连翻：邻页全程保持挂载（旧版落定卸载两邻页、70ms 后
+      // 与下一翻同帧重挂两页数百字形簇，是连翻卡顿主因）；远邻页已在
+      // 本翻动画中预挂（extraSnap），落定零同步挂载，队列立即推进。
+      // 进度只在队列排空时提交一次（连翻中途不落盘不触发 App 重渲染）；
+      // 选区片段仍推迟到排空后 idle 挂载，不挤占动画帧。
+      setInteractiveReady(false);
+      if (flipQueueRef.current.snapshot().queued.length > 0) {
+        advanceFlipQueue();
+      } else {
+        flushPendingJump(); // 停稳（队列排空）才落盘
+        landTimersRef.current = [
+          setTimeout(() => {
+            setInteractiveReady(true);
+            scheduleLayoutUpdate(); // 交互片段挂载后刷新选区帧索引
+          }, 130),
+        ];
+      }
     });
   };
   const executeTurn = (dir, opts = {}) => {
@@ -561,14 +567,14 @@ export default function ReaderScreen({
         pageAnchorRef.current = { chapter, para: a.para, offset: a.offset };
         pendingJumpRef.current = { chapter, paragraph: firstParaOfPage(pages, target.page) };
       };
-      startFlip(dir);
+      startFlip(dir, adjacentSnapshot(dir, target.page));
     } else if (target.kind === 'nextChapter' && chapter < content.chapters.length - 1) {
       // 跨章落点同样延后到落定：setPage(0) 与 jump 同批，首帧即新章第 1 页
       pendingTurnRef.current = () => {
         setPage(crossChapterPage(1, 1, dualPage));
         nextChapter();
       };
-      startFlip(dir);
+      startFlip(dir); // 跨章远邻页落定后挂载（跨章低频，不预挂错章页）
     } else if (target.kind === 'prevChapter' && chapter > 0) {
       const adj = adjacentSnapshot(-1);
       const prevParas = content.chapters[chapter - 1].paragraphs.length;
@@ -576,7 +582,7 @@ export default function ReaderScreen({
         setPage(adj ? adj.page : crossChapterPage(-1, 1, dualPage));
         jump(chapter - 1, Math.max(0, prevParas - 1));
       };
-      startFlip(dir);
+      startFlip(dir); // 跨章远邻页落定后挂载（同上）
     } else {
       resetPageAnim(); // 书首/书尾边界：不翻页，但必须推进队列防卡死
       advanceFlipQueue();
@@ -629,6 +635,29 @@ export default function ReaderScreen({
   };
   const selGestureRef = useRef({});
   selGestureRef.current = { startSelectionAt, dragSelectionTo };
+
+  // 左边缘返回去重：热区 overlay 与分页手势可能同报一次，500ms 内只退一级
+  const backAtRef = useRef(0);
+  const backOnce = () => {
+    const now = Date.now();
+    if (now - backAtRef.current < 500) return;
+    backAtRef.current = now;
+    onBack && onBack();
+  };
+  const backOnceRef = useRef(backOnce);
+  backOnceRef.current = backOnce;
+  // 安卓系统返回：面板/选区打开时先关它们，否则交 App 逐级 pop（退阅读页）
+  useEffect(() => {
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (selMenu || selection) { clearSelection(); return true; }
+      if (panel) { setPanel(null); return true; }
+      if (showBars) { setShowBars(false); return true; }
+      return false;
+    });
+    return () => sub.remove();
+    // clearSelection 为稳定语义的本地函数
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selMenu, selection, panel, showBars]);
 
   const panResponder = useMemo(() => PanResponder.create({
     onStartShouldSetPanResponder: () => true,
@@ -687,7 +716,10 @@ export default function ReaderScreen({
         }
         if (selectionRef.current) { clearSelection(); return; } // 点空白取消选区
       }
-      if (isEdgeSwipeBack(g)) { onBack && onBack(); resetPageAnim(200); }
+      if (classifyEdgeGesture({ screen: 'reader', x0: g.x0, dx: g.dx, dy: g.dy,
+            vx: g.vx, width: layoutRef.current.w || SCREEN_W }) === 'back') {
+        backOnceRef.current(); resetPageAnim(200);
+      }
       else if (action === 'next') turnRef.current(1); // turnPage 内已回正，不再叠加动画
       else if (action === 'prev') turnRef.current(-1);
       else { if (action === 'bars') toggleBars(); resetPageAnim(200); }
@@ -1100,8 +1132,8 @@ export default function ReaderScreen({
   const bookmarkExists = (book.bookmarks || [])
     .some(m => m.chapter === chapter && m.paragraph === paragraph);
   const totalChars = chapterChars.reduce((n, c) => n + c, 0);
-  const chapterExcerpt = ch.paragraphs
-    .filter(t => !isImagePara(t)).join('\n').slice(0, 6000);
+  const chapterExcerpt = useMemo(() => ch.paragraphs
+    .filter(t => !isImagePara(t)).join('\n').slice(0, 6000), [ch]);
   const shareCurrent = () => {
     const excerpt = (ch.paragraphs[paragraph] || '').slice(0, 300);
     Share.share({ title: book.title,
@@ -1129,7 +1161,7 @@ export default function ReaderScreen({
       { text: '取消', style: 'cancel' },
     ]);
   };
-  const noteItems = [
+  const noteItems = useMemo(() => [
     ...(book.bookmarks || []).map((m, i) =>
       ({ ...m, id: 'mark-' + (m.at || i), kind: 'bookmark', markIndex: i })),
     ...[...notes].reverse(),
@@ -1138,7 +1170,9 @@ export default function ReaderScreen({
     if (!q) return true;
     return (item.excerpt || '').includes(q) || (item.text || '').includes(q) ||
       (content.chapters[item.chapter]?.title || '').includes(q);
-  });
+    // notes 引用随 book.notes 变化
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }), [book.bookmarks, book.notes, noteQuery, content]);
 
   // v0.5.8 三页条带邻页快照：页码/章节/排版变化时预计算并预挂载，
   // 拖动与翻页动画中不再临时挂载邻页（旧窥视层拖动首帧才挂载致掉帧）
@@ -1161,16 +1195,23 @@ export default function ReaderScreen({
   const stripCur = flip ? stripFrozenRef.current.cur : curSnap;
   const stripNext = flip ? stripFrozenRef.current.next : nextSnap;
   // 邻页/当前页图片提前预解码：翻到图片页时已在缓存，不等挂载才解码
+  const prefetchedRef = useRef(new Set());
   useEffect(() => {
     const dir = FileSystem.documentDirectory + 'images/' + book.id + '/';
     snapshotImageUris([stripPrev, stripCur, stripNext], dir)
-      .forEach(uri => { Image.prefetch(uri).catch(() => {}); });
+      .filter(uri => !prefetchedRef.current.has(uri))
+      .forEach(uri => { prefetchedRef.current.add(uri);
+        Image.prefetch(uri).catch(() => {}); });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [stripPrev, stripCur, stripNext, book.id]);
 
   return (
     <View style={[styles.root, { backgroundColor: theme.bg }]}
-      onLayout={e => setLayout({ w: e.nativeEvent.layout.width, h: e.nativeEvent.layout.height })}>
+      onLayout={e => {
+        const next = { w: e.nativeEvent.layout.width, h: e.nativeEvent.layout.height };
+        // 状态栏显隐的容器高小差不重分页/不整树重渲染（见 core/layout）
+        if (shouldAcceptLayout(layoutRef.current, next)) setLayout(next);
+      }}>
       {/* 全屏沉浸：隐藏顶部状态栏，呼出工具栏时恢复显示 */}
       <StatusBar hidden={!showBars} animated
         style={settings.theme === 'night' ? 'light' : 'dark'} />
@@ -1207,7 +1248,7 @@ export default function ReaderScreen({
             ] }}>
             {/* 槽位按 snap.key 绝对定位：落定换页时目标页组件不卸载只移 left，
                 与 stripAnim 归位净位移为零，交接/落定帧均无页面挂载 */}
-            {stripPrev && (neighborsReady || flip) ? (
+            {stripPrev ? (
               <View key={stripPrev.key} style={{ position: 'absolute', top: 0, bottom: 0, left: 0,
                 width: layout.w || SCREEN_W, overflow: 'hidden', backgroundColor: theme.bg }}>
                 {renderPageBody(stripPrev, false)}
@@ -1221,7 +1262,7 @@ export default function ReaderScreen({
               overflow: 'hidden', backgroundColor: theme.bg }}>
               {renderPageBody(stripCur, interactiveReady)}
             </View>
-            {stripNext && (neighborsReady || flip) ? (
+            {stripNext ? (
               <View key={stripNext.key} style={{ position: 'absolute', top: 0, bottom: 0,
                 left: (layout.w || SCREEN_W) * 2, width: layout.w || SCREEN_W,
                 overflow: 'hidden', backgroundColor: theme.bg }}>
@@ -1231,6 +1272,14 @@ export default function ReaderScreen({
               <View key="slot-next-empty" style={{ position: 'absolute', top: 0, bottom: 0,
                 left: (layout.w || SCREEN_W) * 2, width: layout.w || SCREEN_W,
                 backgroundColor: theme.bg }} />
+            )}
+            {flip && flip.extraSnap &&
+              ![stripPrev, stripCur, stripNext].some(x => x && x.key === flip.extraSnap.key) && (
+              <View key={flip.extraSnap.key} style={{ position: 'absolute', top: 0, bottom: 0,
+                left: (flip.dir > 0 ? 3 : -1) * (layout.w || SCREEN_W),
+                width: layout.w || SCREEN_W, overflow: 'hidden', backgroundColor: theme.bg }}>
+                {renderPageBody(flip.extraSnap, false)}
+              </View>
             )}
           </Animated.View>
           {/* 页脚单层渲染：唯一数据源 displayFooter，翻页中淡出、落定切新页淡入 */}
@@ -1410,7 +1459,7 @@ export default function ReaderScreen({
             );
           })()}
 
-      <EdgeSwipeBack onBack={onBack} />
+      <EdgeSwipeBack onBack={backOnce} />
       {/* AI 悬浮球：常驻可拖动贴边、位置记忆；工具栏收起时半透明不挡正文 */}
       {!selMenu && !selection && !panel && !showBars && settings.aiFabAlways && (
         <AiFab width={layout.w || SCREEN_W} height={layout.h || SCREEN_H}
@@ -1481,7 +1530,8 @@ export default function ReaderScreen({
 
       {/* 顶部页眉（微信读书式）：章节标题左、书名右，小字不挤占正文；工具栏弹出时被其覆盖 */}
       <Animated.View pointerEvents="none" style={[styles.pageHeader,
-        { left: settings.marginH ?? READER_LAYOUT.marginH,
+        { top: GEO.headerTop, height: GEO.headerHeight,
+          left: settings.marginH ?? READER_LAYOUT.marginH,
           right: settings.marginH ?? READER_LAYOUT.marginH,
           opacity: barAnim.interpolate({ inputRange: [0, 1], outputRange: [1, 0] }) }]}>
         <Text style={[styles.pageHeaderText, { color: theme.sub }]} numberOfLines={1}>
@@ -2479,7 +2529,7 @@ const styles = StyleSheet.create({
   nextChapterCard: { borderWidth: 0.5, borderRadius: 16, padding: 18 },
   chapterFoot: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 30 },
   footBtn: { borderWidth: 1, borderRadius: 22, paddingHorizontal: 34, paddingVertical: 12 },
-  topBar: { position: 'absolute', top: 0, left: 0, right: 0, zIndex: 8, paddingTop: 54, paddingBottom: 12,
+  topBar: { position: 'absolute', top: 0, left: 0, right: 0, zIndex: 8, paddingTop: GEO.barTopPad, paddingBottom: 12,
             paddingHorizontal: 18, flexDirection: 'row', alignItems: 'center',
             borderBottomWidth: 0.5 },
   topBtn: { fontSize: 15, lineHeight: 21 },
@@ -2519,8 +2569,8 @@ const styles = StyleSheet.create({
   stepValue: { fontSize: 17, lineHeight: 24, fontWeight: '600', minWidth: 28, textAlign: 'center' },
   chips: { flexDirection: 'row', gap: 10 },
   chip: { borderWidth: 1, borderRadius: 17, paddingHorizontal: 16, paddingVertical: 9, justifyContent: 'center' },
-  pageHeader: { position: 'absolute', top: READER_LAYOUT.headerTop, left: 22, right: 22,
-                height: READER_LAYOUT.headerHeight, flexDirection: 'row',
+  pageHeader: { position: 'absolute', top: GEO.headerTop, left: 22, right: 22,
+                height: GEO.headerHeight, flexDirection: 'row',
                 justifyContent: 'space-between', gap: 16 },
   pageHeaderText: { fontSize: 11, lineHeight: 16, flexShrink: 1 },
   pageFooter: { position: 'absolute', bottom: READER_LAYOUT.footerBottom, left: 22, right: 22, flexDirection: 'row', justifyContent: 'space-between', gap: 16 },

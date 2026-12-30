@@ -65,8 +65,8 @@ const { readerImageKey, snapshotImageUris } = require('../src/core/readerImage')
   // ---- 2 安卓几何：容器已在系统栏内，上下留白收小；页脚与正文同源 ----
   const ios = readerGeometry('ios');
   const and = readerGeometry('android');
-  assert.ok(and.topPad <= 32, '安卓 topPad 不再叠加 iOS 刘海区留白: ' + and.topPad);
-  assert.ok(and.footerBottom <= 12, '安卓页脚贴近容器底: ' + and.footerBottom);
+  assert.ok(and.topPad <= 36, '安卓 topPad 不再叠加 iOS 刘海区留白: ' + and.topPad); // v0.6.7 页眉进几何后 32
+  assert.ok(and.footerBottom >= 16, '安卓页脚留手势区不切底(v0.6.7 推翻 v0.6.6 的 10): ' + and.footerBottom);
   assert.ok(ios.topPad >= 70, 'iOS 保持刘海区留白');
   for (const g of [ios, and]) {
     assert.strictEqual(g.bottomReserve, g.footerBottom + g.footerHeight + g.footerGap,

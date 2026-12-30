@@ -64,16 +64,30 @@ function stripRest(width) { return -(width || 0); }
  * 到 -2w（下一页）/0（上一页），不切换 transform 数据源、不重建 interpolate，
  * 手势与动画交接帧零 JS 重活。时长按剩余距离折算（已拖一半只剩一半路程）。
  */
-function stripFlipRange(dir, width, drag = 0) {
+function stripFlipRange(dir, width, drag = 0, maxMs = FLIP_MS) {
   const w = width || 0;
   const sameSign = (dir > 0 && drag < 0) || (dir < 0 && drag > 0);
   const d = sameSign ? dragOffset(drag, w) : 0;
   const progress = w ? Math.min(MAX_DRAG_RATIO, Math.abs(d) / w) : 0;
+  const cap = Math.max(110, Math.min(FLIP_MS, maxMs || FLIP_MS));
   return {
     start: -w + d,
     end: dir > 0 ? -2 * w : 0,
-    duration: Math.max(110, Math.min(FLIP_MS, Math.round(FLIP_MS * (1 - progress)))),
+    duration: Math.max(110, Math.min(cap, Math.round(cap * (1 - progress)))),
   };
+}
+
+/**
+ * v0.6.7 快速连翻加速：队列有积压时逐级缩短单翻时长排空积压
+ * （单翻 280ms 完整动画不变；积压 1→210、2→170、>=3→140），
+ * 不关动画、不瞬移。旧版每翻恒 280ms+落定后等 70ms idle 才推进
+ * 队列，连点积压以 ~350ms/页缓慢排空，手感即「快速翻页卡顿」。
+ */
+function flipDurationForQueue(queued) {
+  if (!queued || queued <= 0) return FLIP_MS;
+  if (queued === 1) return 210;
+  if (queued === 2) return 170;
+  return 140;
 }
 
 /**
@@ -159,4 +173,4 @@ function crossChapterPage(dir, targetChapterPages, dualPage) {
 module.exports = { FLIP_MS, PARALLAX, MAX_DRAG_RATIO, dragOffset, peekDir, flipPlan,
   stripFlipStart, stripRest, FAB_PAIR_SIZE, FAB_PAIR_GAP, fabPairBottom,
   createFlipQueue, footerModel, crossChapterPage, stripFlipRange,
-  createSnapshotCache, snapKey };
+  createSnapshotCache, snapKey, flipDurationForQueue };

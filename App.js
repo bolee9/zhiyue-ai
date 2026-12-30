@@ -1,8 +1,10 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
-import { View, Text, TouchableOpacity, StyleSheet, Alert, AppState, Linking } from 'react-native';
+import { View, Text, TouchableOpacity, StyleSheet, Alert, AppState, Linking, BackHandler } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Constants from 'expo-constants';
 import { StatusBar } from 'expo-status-bar';
+import { SCREEN_GEO } from './src/components/screenGeo';
+import { decideBack } from './src/core/edgeSwipe';
 import BookshelfScreen from './src/screens/BookshelfScreen';
 import ReaderScreen from './src/screens/ReaderScreen';
 import SettingsScreen from './src/screens/SettingsScreen';
@@ -110,6 +112,8 @@ export default function App() {
   // 关闭只隐藏不清空书籍状态，避免收起动画中闪「先打开一本书」
   const closeAiPanel = () => { setAiVisible(false); setPendingExplain(null); };
   const [refreshKey, setRefreshKey] = useState(0);
+  const [exitHint, setExitHint] = useState(false); // 根部首次系统返回提示（二次才退出）
+  const exitArmedAtRef = useRef(0);
   const [settingsSection, setSettingsSection] = useState(null); // 设置子页深链（如 AI 未配置直达 AI 服务）
   const playerRef = useRef(null);
   const settingsRef = useRef(settings);
@@ -595,6 +599,44 @@ export default function App() {
     setRefreshKey(k => k + 1);
   };
 
+  // 安卓系统返回（左右边缘手势导航/返回键）逐级 pop，永不一划退 App：
+  // 旧版未注册 BackHandler，任何页面边缘划都走系统默认直接退出。
+  useEffect(() => {
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      const action = decideBack({
+        aiVisible, showBrain, showRoundtable, podcastGen: !!podcastGen,
+        showPlayer, showPodcastPlayer, inReader, minePage, showSources, tab,
+        exitArmed: Date.now() - exitArmedAtRef.current < 2000,
+      });
+      if (action === 'exit') return false; // 根部二次确认，放行系统退出
+      if (action === 'closeAi') closeAiPanel();
+      else if (action === 'closeOverlay') {
+        if (showBrain) setShowBrain(false);
+        else if (showRoundtable) setShowRoundtable(false);
+        else if (podcastGen) setPodcastGen(null);
+        else if (showPlayer) setShowPlayer(false);
+        else if (showPodcastPlayer) setShowPodcastPlayer(false);
+      } else if (action === 'exitReader') {
+        readerBookIdRef.current = null;
+        setReaderBookId(null); setRefreshKey(k => k + 1);
+      } else if (action === 'popSecondary') {
+        if (showSources) setShowSources(false);
+        else if (minePage === 'sources') setMinePage('settings');
+        else setMinePage(null);
+      } else if (action === 'goShelf') goTab('shelf');
+      else if (action === 'exitHint') {
+        exitArmedAtRef.current = Date.now();
+        setExitHint(true);
+        setTimeout(() => setExitHint(false), 2000);
+      }
+      return true;
+    });
+    return () => sub.remove();
+    // closeAiPanel/goTab 为本地稳定语义函数
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [aiVisible, showBrain, showRoundtable, podcastGen, showPlayer,
+      showPodcastPlayer, inReader, minePage, showSources, tab]);
+
   const openSettings = section => { setSettingsSection(section || null); setTab('mine'); setMinePage('settings'); };
 
   /** 历史续播：听书跳回章节段落，播客按记录位置续播 */
@@ -853,6 +895,11 @@ export default function App() {
         )
       )}
 
+      {exitHint && (
+        <View pointerEvents="none" style={styles.exitHint}>
+          <Text style={styles.exitHintText}>再返回一次退出知阅 AI</Text>
+        </View>
+      )}
       {!inReader && (
         <View style={styles.tabBar}>
           {TABS.map(t => (
@@ -1021,7 +1068,7 @@ const styles = StyleSheet.create({
   brainOverlay: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: COLORS.paper, zIndex: 50 },
   annBanner: {
     flexDirection: 'row', alignItems: 'center', gap: 10,
-    marginHorizontal: 16, marginTop: 48, marginBottom: 4,
+    marginHorizontal: 16, marginTop: SCREEN_GEO.bannerTop, marginBottom: 4,
     backgroundColor: COLORS.accentSoft, borderRadius: 14,
     borderWidth: 0.5, borderColor: COLORS.line, paddingHorizontal: 14, paddingVertical: 10,
   },
@@ -1031,8 +1078,12 @@ const styles = StyleSheet.create({
   tabBar: {
     flexDirection: 'row', backgroundColor: '#FFFDF7',
     borderTopWidth: 0.5, borderTopColor: COLORS.line,
-    paddingTop: 8, paddingBottom: 26,
+    paddingTop: 8, paddingBottom: SCREEN_GEO.tabBarBottomPad,
   },
+  exitHint: { position: 'absolute', left: 60, right: 60, bottom: 96, zIndex: 60,
+              backgroundColor: 'rgba(31,61,51,0.92)', borderRadius: 20,
+              paddingVertical: 10, alignItems: 'center' },
+  exitHintText: { color: '#fff', fontSize: 14, lineHeight: 20, fontWeight: '600' },
   tabBtn: { flex: 1, alignItems: 'center' },
   tabLabel: { fontSize: 12, lineHeight: 17, marginTop: 4 },
   shelfIcon: { flexDirection: 'row', alignItems: 'flex-end', height: 20 },

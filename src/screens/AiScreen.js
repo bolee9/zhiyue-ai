@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { SCREEN_GEO } from '../components/screenGeo';
 import {
   View, Text, FlatList, TouchableOpacity, StyleSheet, TextInput, Alert,
   ActivityIndicator, ScrollView, KeyboardAvoidingView, Platform,
@@ -66,6 +67,13 @@ export default function AiScreen({ settings, book: propBook, content: propConten
   ].filter(Boolean);
   const quickActions = [...baseActions, ...sceneActions];
   const showBrainEntry = !!(onOpenBrain && featureOn(remoteConfig, 'brain'));
+  // 点功能卡片后自动收起功能面板，给对话让位（旧版靠 messages>0 副作用
+  // 收起，配置未就绪/跳转类功能不产生消息时面板一直占屏）
+  const collapseAndRun = a => {
+    setAiFuncOpen(false);
+    if (a.fn) { a.fn(); return; }
+    send(a.prompt, a.bookLevel, a.label); // 气泡只显示动作名，隐藏内部 Prompt
+  };
 
   useEffect(() => {
     loadAiChats().then(chats => setMessages(chats[bookId] || []));
@@ -229,16 +237,14 @@ export default function AiScreen({ settings, book: propBook, content: propConten
           {quickActions.map(a => (
             <TouchableOpacity key={a.key} disabled={busy}
               style={[styles.quickChip, { flexBasis: quickActions.length <= 4 ? '48%' : '31.5%' }]}
-              onPress={() => {
-                if (a.fn) { a.fn(); return; }
-                send(a.prompt, a.bookLevel, a.label); // 气泡只显示动作名，隐藏内部 Prompt
-              }}>
+              onPress={() => collapseAndRun(a)}>
               <Text style={styles.quickText} numberOfLines={1}>{a.label}</Text>
             </TouchableOpacity>
           ))}
         </View>
         {showBrainEntry && (
-          <TouchableOpacity style={styles.brainCard} onPress={onOpenBrain}>
+          <TouchableOpacity style={styles.brainCard}
+            onPress={() => { setAiFuncOpen(false); onOpenBrain && onOpenBrain(); }}>
             <View style={{ flex: 1 }}>
               <Text style={styles.brainTitle}>脑洞版</Text>
               <Text style={styles.brainSub}>人物聊天 · 场景氛围 · 关系图谱 · 结局改写 · 辩论 · 年度报告</Text>
@@ -331,7 +337,7 @@ export default function AiScreen({ settings, book: propBook, content: propConten
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: COLORS.paper, paddingTop: 50 },
+  root: { flex: 1, backgroundColor: COLORS.paper, paddingTop: SCREEN_GEO.rootTopPad },
   header: { flexDirection: 'row', alignItems: 'flex-end', paddingHorizontal: 22 },
   title: { fontSize: 30, lineHeight: 42, fontWeight: '700', color: COLORS.ink, letterSpacing: 1 },
   subTitle: { fontSize: 12, lineHeight: 17, color: COLORS.sub, marginTop: 4 },
@@ -381,7 +387,7 @@ const styles = StyleSheet.create({
   pickedRow: { flexDirection: 'row', gap: 22, paddingHorizontal: 22, marginTop: 12 },
   pickedBtn: { fontSize: 14, lineHeight: 20, color: COLORS.accent, fontWeight: '600' },
   pickerOverlay: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0,
-                   backgroundColor: COLORS.paper, paddingTop: 50, zIndex: 20 },
+                   backgroundColor: COLORS.paper, paddingTop: SCREEN_GEO.overlayTopPad, zIndex: 20 },
   pickerHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
                   paddingHorizontal: 22, paddingBottom: 10 },
   pickerTitle: { fontSize: 22, lineHeight: 31, fontWeight: '700', color: COLORS.ink },

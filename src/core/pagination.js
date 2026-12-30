@@ -262,24 +262,35 @@ const READER_LAYOUT = {
 };
 
 /**
- * 阅读页平台几何单一来源（v0.6.6 安卓上下留白/页码重叠修复）。
- * 根因：几何按 iOS 全屏（含刘海/状态栏 44+）写死 topPad=76、
- * footerBottom=18；安卓 RN 容器本身已在状态栏之下、导航栏之上
- * （layout 实测高不含系统栏），再叠 76/38 即双重留白，上下各多
- * 一截。且 bottomReserve 与页脚只差 4pt，分页估算稍溢出末行就
- * 压住页码。修复：安卓 topPad/footerBottom 按容器内坐标收小，
- * bottomReserve 一律由 footerBottom+footerHeight+footerGap 导出，
- * 正文 padding、分页容量、页脚定位共用同一份几何。
+ * 阅读页平台几何单一来源（v0.6.6 安卓留白 + v0.6.7 顶栏压正文/页脚切底）。
+ * v0.6.6 只收小了 topPad/footerBottom，却漏了页眉位置：pageHeader 样式
+ * 仍写死 iOS headerTop=52，安卓正文 topPad=28 起排，页眉（52..68）
+ * 正压住正文第一行；footerBottom=10 又贴进手势导航区，页脚被底边
+ * 切一半。修复：headerTop/headerHeight/headerGap 与 topPad 一起进
+ * 几何，topPad 恒由 headerTop+headerHeight+headerGap 导出（页眉永不
+ * 压正文）；安卓 footerBottom 至少留手势区 16。insets 为容器内实测
+ * 覆盖区（如状态栏/手势条压进容器时注入），几何整体平移不重叠。
+ * 正文 padding、分页容量、页眉、页脚、工具栏共用同一份几何。
  */
-function readerGeometry(platform) {
-  const base = platform === 'android'
-    ? { topPad: 28, footerBottom: 10, barTopPad: 12, barBottomPad: 14 }
-    : { topPad: READER_LAYOUT.topPad, footerBottom: READER_LAYOUT.footerBottom,
-        barTopPad: 54, barBottomPad: 26 };
+function readerGeometry(platform, insets) {
+  const topInset = Math.max(0, (insets && insets.top) || 0);
+  const bottomInset = Math.max(0, (insets && insets.bottom) || 0);
+  const headerHeight = READER_LAYOUT.headerHeight;
+  const headerGap = 8;
   const footerHeight = READER_LAYOUT.footerHeight;
   const footerGap = READER_LAYOUT.footerGap;
+  const base = platform === 'android'
+    ? { headerTop: 8 + topInset,
+        footerBottom: Math.max(16, bottomInset + 10),
+        barTopPad: 12 + topInset,
+        barBottomPad: Math.max(18, bottomInset + 14) }
+    : { headerTop: READER_LAYOUT.headerTop + topInset,
+        footerBottom: Math.max(READER_LAYOUT.footerBottom, bottomInset + 10),
+        barTopPad: 54 + topInset,
+        barBottomPad: Math.max(26, bottomInset + 14) };
   return {
-    ...base, footerHeight, footerGap,
+    ...base, headerHeight, headerGap, footerHeight, footerGap,
+    topPad: base.headerTop + headerHeight + headerGap,
     bottomReserve: base.footerBottom + footerHeight + footerGap,
   };
 }

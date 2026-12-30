@@ -127,9 +127,11 @@ ok(!isEdgeSwipeBack({ x0: 120, dx: 90, dy: 10, vx: 0.2 }), '非边缘不返回�
 ok(!isEdgeSwipeBack({ x0: 10, dx: 80, dy: 90, vx: 0.2 }), '纵向占优不返回');
 ok(isEdgeSwipeBack({ x0: 5, dx: 40, dy: 5, vx: 0.6 }), '快速甩动返回');
 ok(shouldCaptureEdge({ x0: 10, dx: 20, dy: 5 }) && !shouldCaptureEdge({ x0: 100, dx: 20, dy: 5 }), 'capture 抢占判定');
-for (const f of ['ReaderScreen', 'PlayerScreen', 'SettingsScreen']) {
+// v0.6.7 推翻：边缘返回热区仅阅读页，非阅读页靠系统返回逐级 pop 不退出
+ok(reader.includes('EdgeSwipeBack'), 'ReaderScreen 接入边缘返回');
+for (const f of ['PlayerScreen', 'SettingsScreen']) {
   const src = fs.readFileSync(path.join(__dirname, '..', 'src/screens', f + '.js'), 'utf8');
-  ok(src.includes('EdgeSwipeBack'), f + ' 接入边缘返回');
+  ok(!src.includes('EdgeSwipeBack'), f + ' 非阅读页不装边缘热区(v0.6.7)');
 }
 // 划词菜单 Bug 修复
 const { buildSelectionAction } = require('../src/core/ai');

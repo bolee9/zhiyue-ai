@@ -35,7 +35,7 @@ export default function ListenScreen({
   listenSession, listenPosition, playing,
   podcastNow, podcastProgress, podcastLoadingId, onPlayEpisode,
   onListenBook, onOpenPlayer, onTogglePlay,
-  onGoShelf, miniPlayerVisible, remoteConfig, onPodcastGen, onResumeHistory,
+  onGoShelf, miniPlayerVisible, remoteConfig, onPodcastGen, onResumeHistory, generatedFocus,
 }) {
   const [books, setBooks] = useState([]);
   const [view, setView] = useState('listen'); // listen | podcast
@@ -140,6 +140,12 @@ export default function ListenScreen({
       </TouchableOpacity>
     );
   };
+
+  // 生成完成跳播客列表该期：切到播客分段（详情由 PodcastCenter 打开）
+  useEffect(() => {
+    if (generatedFocus && generatedFocus.nonce) switchView('podcast');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [generatedFocus && generatedFocus.nonce]);
 
   const hideChrome = view === 'podcast' && podcastDetail;
 
@@ -297,7 +303,7 @@ export default function ListenScreen({
         view !== 'podcast' && styles.hiddenView]}>
           <PodcastCenter podcastNow={podcastNow} podcastProgress={podcastProgress} podcastLoadingId={podcastLoadingId}
             remoteConfig={remoteConfig}
-            onPlayEpisode={onPlayEpisode} onDetailChange={setPodcastDetail}
+            onPlayEpisode={onPlayEpisode} onDetailChange={setPodcastDetail} generatedFocus={generatedFocus}
             bottomPadding={bottomPad} />
       </View>
       </>)}

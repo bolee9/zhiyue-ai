@@ -1,13 +1,16 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  View, Text, TouchableOpacity, StyleSheet, Modal, ScrollView, Share,
-  useWindowDimensions,
+  View, Text, TouchableOpacity, StyleSheet, Modal, ScrollView, Share, Alert, Image,
+  useWindowDimensions, ActivityIndicator,
 } from 'react-native';
 import { formatTime } from '../core/podcast';
 import PlayerChrome from '../components/PlayerChrome';
 import PlayerIcon from '../components/PlayerIcon';
 import { coverSize, formatPlayerTime } from '../core/playerLayout';
-import { currentSegmentIndex } from '../core/podcastGen';
+import {
+  currentSegmentIndex, segmentIndexAtTime, segmentSeekRatio, buildTimeline,
+  rerecordPlan, actualCostText, normalizeHosts,
+} from '../core/podcastGen';
 
 const SPEEDS = [0.8, 1.0, 1.25, 1.5, 2.0];
 const TIMERS = [
@@ -18,11 +21,12 @@ const TIMERS = [
 /** 播客全屏播放页：与听书共用统一播放器外壳（PlayerChrome），真进度拖动 seek */
 export default function PodcastPlayerScreen({
   visible, now, onClose, onToggle, onSeekBy, onSeekTo, onPrevEp, onNextEp, onSpeed,
-  onSelectEpisode,
+  onSelectEpisode, onRerecordSegment,
 }) {
   const [showText, setShowText] = useState(true);
   const [panel, setPanel] = useState(null); // speed|timer|list|sleep|more
   const [timerMin, setTimerMin] = useState(0);
+  const [rerecording, setRerecording] = useState(-1);
   const timerRef = useRef(null);
   const { width: screenW } = useWindowDimensions();
 
@@ -49,7 +53,26 @@ export default function PodcastPlayerScreen({
         sourceLabel={'播客 · ' + (subName || '')}
         title={ep.title}
         subtitle={subName}
-        coverNode={(
+        coverNode={ep.coverUri ? (
+          <Image source={{ uri: ep.coverUri }}
+            style={{ width: coverDims.width, height: coverDims.height,
+              borderRadius: coverDims.radius, resizeMode: 'cover' }} />
+        ) : ep.coverSpec ? (
+          <View style={[styles.cover, {
+            width: coverDims.width, height: coverDims.height,
+            borderRadius: coverDims.radius, backgroundColor: ep.coverSpec.bg,
+            padding: 18, alignItems: 'flex-start', justifyContent: 'space-between',
+          }]}>
+            <Text style={{ color: ep.coverSpec.fg, fontSize: 13, fontWeight: '800' }}>
+              AI 生成 · {ep.coverSpec.hostsLabel}
+            </Text>
+            <Text style={{ color: '#fff', fontSize: 24, lineHeight: 33, fontWeight: '800' }}
+              numberOfLines={3}>{ep.coverSpec.bookTitle || ep.title}</Text>
+            <Text style={{ color: 'rgba(255,255,255,0.8)', fontSize: 14 }} numberOfLines={2}>
+              {ep.coverSpec.scopeLabel || ''}
+            </Text>
+          </View>
+        ) : (
           <View style={[styles.cover, {
             width: coverDims.width, height: coverDims.height,
             borderRadius: coverDims.radius,
@@ -59,28 +82,69 @@ export default function PodcastPlayerScreen({
           </View>
         )}
         scriptNode={(
-          <TouchableOpacity style={{ flex: 1 }} activeOpacity={0.9}
-            onPress={() => setShowText(v => !v)}>
+          <View style={{ flex: 1 }}>
             {showText ? (
               <ScrollView showsVerticalScrollIndicator={false}>
-                {Array.isArray(ep.script) && ep.script.length ? (
-                  ep.script.map((seg, i) => (
-                    <Text key={i} style={[styles.script,
-                      i === currentSegmentIndex(ep.script, posSec, durSec) && styles.scriptOn]}>
-                      {seg.speaker}：{seg.text}
-                    </Text>
-                  ))
-                ) : (
+                {Array.isArray(ep.script) && ep.script.length ? (() => {
+                  const timeline = ep.timeline && ep.timeline.length === ep.script.length
+                    ? ep.timeline : buildTimeline(ep.script, durSec || ep.durationSec || 0);
+                  const cur = ep.timeline && ep.timeline.length
+                    ? segmentIndexAtTime(timeline, posSec, durSec)
+                    : currentSegmentIndex(ep.script, posSec, durSec);
+                  const hosts = normalizeHosts(ep.hosts);
+                  return ep.script.map((seg, i) => (
+                    <View key={i} style={[styles.segRow, i === cur && styles.segRowOn]}>
+                      <TouchableOpacity style={{ flex: 1 }} activeOpacity={0.8}
+                        onPress={() => onSeekTo && onSeekTo(segmentSeekRatio(timeline, i))}>
+                        <Text style={[styles.script, i === cur && styles.scriptOn]}>
+                          {(seg.speaker === 'B' ? hosts.b.name : hosts.a.name) + '：' + seg.text}
+                        </Text>
+                        {!!(seg.source || ep.chapterTitle) && (
+                          <Text style={styles.segSource}>
+                            原文出处：{seg.source || ep.chapterTitle}
+                          </Text>
+                        )}
+                      </TouchableOpacity>
+                      {!!onRerecordSegment && (
+                        <TouchableOpacity hitSlop={6} activeOpacity={0.8}
+                          disabled={rerecording >= 0}
+                          onPress={() => {
+                            const plan = rerecordPlan(ep, i, ep.synthMode);
+                            if (!plan.ok) { Alert.alert('无法单句重录', plan.reason); return; }
+                            Alert.alert('重录这一句', plan.hint, [
+                              { text: '取消', style: 'cancel' },
+                              { text: '确认重录', onPress: async () => {
+                                setRerecording(i);
+                                try {
+                                  await onRerecordSegment(ep, i);
+                                  Alert.alert('重录完成', '这一句已替换，其余句子不变。');
+                                } catch (e) { Alert.alert('重录失败', e.message); }
+                                finally { setRerecording(-1); }
+                              } },
+                            ]);
+                          }}>
+                          {rerecording === i
+                            ? <ActivityIndicator size="small" color="#E8C87E" />
+                            : <Text style={styles.rerecordText}>重录</Text>}
+                        </TouchableOpacity>
+                      )}
+                    </View>
+                  ));
+                })() : (
                   <Text style={styles.script}>{ep.desc || ep.title}</Text>
                 )}
                 {!!ep.date && <Text style={styles.scriptMeta}>{ep.date}</Text>}
+                {!!actualCostText(ep.costActual) && (
+                  <Text style={styles.scriptMeta}>{actualCostText(ep.costActual)}</Text>
+                )}
               </ScrollView>
             ) : (
-              <View style={styles.hidden}>
+              <TouchableOpacity style={styles.hidden} activeOpacity={0.9}
+                onPress={() => setShowText(true)}>
                 <Text style={styles.hint}>文稿已隐藏，点按显示</Text>
-              </View>
+              </TouchableOpacity>
             )}
-          </TouchableOpacity>
+          </View>
         )}
         progressRatio={ratio}
         posLabel={formatPlayerTime(posSec)}
@@ -146,8 +210,10 @@ export default function PodcastPlayerScreen({
                 <View>
                   <TouchableOpacity style={styles.sheetRow}
                     onPress={() => { setPanel(null);
-                      Share.share({ title: ep.title, message: ep.title + '\n' + ep.url }); }}>
-                    <Text style={styles.sheetLabel}>分享本期</Text>
+                      Share.share(ep.url && ep.url.startsWith('file:')
+                        ? { title: ep.title, url: ep.url, message: ep.title }
+                        : { title: ep.title, message: ep.title + '\n' + ep.url }); }}>
+                    <Text style={styles.sheetLabel}>{ep.url && ep.url.startsWith('file:') ? '导出/分享音频文件' : '分享本期'}</Text>
                     <Text style={styles.sheetValue}>›</Text>
                   </TouchableOpacity>
                   <TouchableOpacity style={styles.sheetRow}
@@ -176,6 +242,13 @@ const styles = StyleSheet.create({
   coverText: { color: '#fff', fontSize: 20, lineHeight: 28, fontWeight: '700' },
   script: { fontSize: 18, lineHeight: 30, color: '#fff' },
   scriptOn: { color: '#E8C87E', fontWeight: '700' },
+  segRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 10,
+    paddingVertical: 7, paddingHorizontal: 8, borderRadius: 10 },
+  segRowOn: { backgroundColor: 'rgba(232,200,126,0.14)' },
+  segSource: { fontSize: 11, lineHeight: 16, color: 'rgba(255,255,255,0.45)', marginTop: 2 },
+  rerecordText: { fontSize: 12, lineHeight: 18, color: '#E8C87E', fontWeight: '700',
+    borderWidth: 0.5, borderColor: 'rgba(232,200,126,0.6)', borderRadius: 10,
+    paddingHorizontal: 8, paddingVertical: 3, overflow: 'hidden' },
   scriptMeta: { fontSize: 13, lineHeight: 19, color: 'rgba(255,255,255,0.5)', marginTop: 16 },
   hidden: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   hint: { fontSize: 13, lineHeight: 19, color: 'rgba(255,255,255,0.55)' },

@@ -482,9 +482,9 @@ export default function SettingsScreen({ settings, onChange, onBack, onDataResto
         </Row>
         <Row label="迷你播放器">
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-            <Text style={styles.miniHint}>{migrated.miniPlayerAlwaysShow ? '常驻显示' : '点 × 关闭'}</Text>
-            <Toggle value={!!migrated.miniPlayerAlwaysShow}
-              onChange={v => set({ miniPlayerAlwaysShow: v })} />
+            <Text style={styles.miniHint}>{migrated.miniPlayerEnabled !== false ? '右下悬浮窗 · ×停播' : '已彻底关闭'}</Text>
+            <Toggle value={migrated.miniPlayerEnabled !== false}
+              onChange={v => set({ miniPlayerEnabled: v })} />
           </View>
         </Row>
         <Row label="段落间停顿">

@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
 import {
   View, Text, TouchableOpacity, StyleSheet, Alert, TextInput, ActivityIndicator, Image,
-  ScrollView, FlatList, RefreshControl, LayoutAnimation,
+  ScrollView, FlatList, RefreshControl, LayoutAnimation, Share,
 } from 'react-native';
 import * as DocumentPicker from 'expo-document-picker';
 import * as FileSystem from 'expo-file-system';
@@ -9,7 +9,9 @@ import { COLORS } from '../theme';
 import {
   loadPodcastSubs, savePodcastSubs, loadPodcastEpisodesCache,
   savePodcastEpisodesCache, loadPlayHistory,
+  loadGeneratedPodcasts, saveGeneratedPodcasts,
 } from '../core/store';
+import { generatedEpisodeRows, normalizeGeneratedEpisode } from '../core/podcastGen';
 import { normalizeHistory } from '../core/playHistory';
 import {
   DEFAULT_PODCAST_SUBS, parsePodcastFeed, addSubscription,
@@ -32,7 +34,7 @@ import { featureOn } from '../core/remoteConfig';
  * embedded=true 时（工具箱内嵌）不用 FlatList/下拉刷新，避免嵌套滚动冲突。
  */
 export default function PodcastCenter({
-  podcastNow, podcastProgress, podcastLoadingId, onPlayEpisode, embedded, onDetailChange, bottomPadding, remoteConfig,
+  podcastNow, podcastProgress, podcastLoadingId, onPlayEpisode, embedded, onDetailChange, bottomPadding, remoteConfig, generatedFocus,
 }) {
   const [subs, setSubs] = useState(null);
   const progress = podcastProgress || {};
@@ -51,6 +53,21 @@ export default function PodcastCenter({
   const episodesCacheRef = useRef({});
   const [menuOpen, setMenuOpen] = useState(false);
   const [opmlDraft, setOpmlDraft] = useState('');
+  const [generated, setGenerated] = useState([]);
+  const reloadGenerated = useCallback(async () => {
+    const list = await loadGeneratedPodcasts().catch(() => []);
+    setGenerated((list || []).map(normalizeGeneratedEpisode));
+  }, []);
+  useEffect(() => { reloadGenerated(); }, [reloadGenerated]);
+  // 生成完成跳列表该期：刷新生成列表并打开「AI 生成」详情
+  useEffect(() => {
+    if (generatedFocus && generatedFocus.nonce) {
+      reloadGenerated();
+      setQuery(''); setFilter('all'); setMenuOpen(false);
+      setDetail({ type: 'generated', focusId: generatedFocus.epId || '' });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [generatedFocus && generatedFocus.nonce]);
   const [showOpmlPaste, setShowOpmlPaste] = useState(false);
   const now = podcastNow;
   const autoFetchedRef = useRef(false);
@@ -120,6 +137,8 @@ export default function PodcastCenter({
 
   /** 下拉刷新：详情页刷当前源，首页刷全部；结果 Toast 一闪而过 */
   const onRefresh = useCallback(async () => {
+    reloadGenerated();
+    if (detail && detail.type === 'generated') return;
     if (!subs || !subs.length || refreshing) return;
     setRefreshing(true);
     try {
@@ -135,7 +154,7 @@ export default function PodcastCenter({
     } catch (e) {
       showToast('刷新失败：' + e.message);
     } finally { setRefreshing(false); }
-  }, [subs, detail, refreshing, fetchFeed, showToast]);
+  }, [subs, detail, refreshing, fetchFeed, showToast, reloadGenerated]);
 
   const openDetail = sub => {
     setQuery(''); setFilter('all'); setMenuOpen(false);
@@ -224,7 +243,11 @@ export default function PodcastCenter({
   const detailSub = detail && detail.type === 'sub'
     ? subs.find(s => s.id === detail.id) : null;
   const latest = latestEpisodes(episodes, subs, LISTEN_V053.latestLimit);
-  const detailItems = detail
+  const generatedRows = generatedEpisodeRows(generated, progress, now && now.ep.id)
+    .filter(r => !query || r.title.toLowerCase().includes(query.toLowerCase()));
+  const detailItems = detail && detail.type === 'generated'
+    ? generatedRows.map(r => ({ ...r.ep, _sub: { name: 'AI 生成' }, _row: r }))
+    : detail
     ? filterEpisodes(
         detail.type === 'all'
           ? latestEpisodes(episodes, subs, 0).map(x => ({ ...x.ep, _sub: x.sub }))
@@ -273,12 +296,96 @@ export default function PodcastCenter({
     );
   };
 
+  const generatedCover = (ep, size, radius) => {
+    if (ep.coverUri) {
+      return <Image source={{ uri: ep.coverUri }} fadeDuration={0}
+        style={{ width: size, height: size, borderRadius: radius, resizeMode: 'cover',
+          backgroundColor: COLORS.accentSoft }} />;
+    }
+    const spec = ep.coverSpec || {};
+    return (
+      <View style={{ width: size, height: size, borderRadius: radius,
+        backgroundColor: spec.bg || COLORS.accent, padding: 6,
+        justifyContent: 'space-between' }}>
+        <Text style={{ color: spec.fg || '#E8C87E', fontSize: 9, lineHeight: 12,
+          fontWeight: '800' }}>AI 生成</Text>
+        <Text style={{ color: '#fff', fontSize: Math.max(10, size * 0.22),
+          lineHeight: Math.max(13, size * 0.3), fontWeight: '800' }} numberOfLines={2}>
+          {spec.bookTitle || ep.bookTitle || ep.title}
+        </Text>
+      </View>
+    );
+  };
+
+  const removeGenerated = ep => {
+    Alert.alert('删除节目', ep.title + '\n确定删除吗？', [
+      { text: '取消', style: 'cancel' },
+      { text: '删除', style: 'destructive', onPress: async () => {
+        const next = generated.filter(x => x.id !== ep.id);
+        await saveGeneratedPodcasts(next);
+        setGenerated(next);
+        FileSystem.deleteAsync(ep.url, { idempotent: true }).catch(() => {});
+        (ep.segmentFiles || []).forEach(f =>
+          FileSystem.deleteAsync(f, { idempotent: true }).catch(() => {}));
+      } },
+    ]);
+  };
+
+  /** AI 生成每期一行：原书封面/标题/双主播/时长/日期/进度或未听圆点 */
+  const generatedRow = item => {
+    const r = item._row; const ep = item;
+    const isNow = now && now.ep.id === ep.id;
+    const focused = detail && detail.focusId === ep.id;
+    return (
+      <View key={ep.id} style={[styles.epRow, focused && styles.genRowFocus]}>
+        <TouchableOpacity style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 12 }}
+          activeOpacity={0.7}
+          onPress={() => onPlayEpisode && onPlayEpisode({ name: 'AI 生成' }, ep, generated)}>
+          {generatedCover(ep, LISTEN_V053.epCoverSize, LISTEN_V053.epCoverRadius)}
+          <View style={styles.epMeta}>
+            <Text style={[styles.epTitle, isNow && styles.epTitleNow]} numberOfLines={2}>
+              {r.title}
+            </Text>
+            <Text style={styles.epSub} numberOfLines={1}>
+              {[r.hostsLabel, r.durationLabel, r.dateLabel].filter(Boolean).join(' · ')}
+            </Text>
+            {!!r.costLabel && <Text style={styles.epSub} numberOfLines={1}>{r.costLabel}</Text>}
+            {r.progressRatio > 0 && !r.finished ? (
+              <View style={styles.genTrack}>
+                <View style={[styles.genFill, { width: (r.progressRatio * 100) + '%' }]} />
+              </View>
+            ) : null}
+          </View>
+          {r.unplayed && <View style={styles.unplayedDot} />}
+          <View style={styles.epIcon}>
+            {podcastLoadingId === ep.id
+              ? <ActivityIndicator size="small" color={COLORS.accent} />
+              : <PlayerIcon name={isNow && now.playing ? 'pause' : 'play'} size={18}
+                  color={isNow ? COLORS.accent : COLORS.faint} />}
+          </View>
+        </TouchableOpacity>
+        <View style={styles.genActions}>
+          <TouchableOpacity hitSlop={6} activeOpacity={0.75}
+            onPress={() => Share.share({ title: ep.title, url: ep.url, message: ep.title }).catch(() => {})}>
+            <Text style={styles.genActionText}>导出</Text>
+          </TouchableOpacity>
+          <TouchableOpacity hitSlop={6} activeOpacity={0.75} onPress={() => removeGenerated(ep)}>
+            <Text style={[styles.genActionText, { color: COLORS.danger }]}>删除</Text>
+          </TouchableOpacity>
+        </View>
+      </View>
+    );
+  };
+
   const searchFilterBar = (
     <View>
       <TextInput style={styles.searchInput} placeholder="搜索节目"
         placeholderTextColor={COLORS.faint} value={query} onChangeText={setQuery}
         autoCapitalize="none" returnKeyType="search" />
       <View style={styles.chipRow}>
+        {detail && detail.type === 'generated' ? (
+          <Text style={styles.countText}>{detailItems.length} 期 · 点一期播放，进继续收听与历史</Text>
+        ) : (<>
         {(detail && detail.type === 'all'
           ? [['all', '全部'], ['unfinished', '未听完'], ['history', '播放历史']]
           : [['all', '全部'], ['unplayed', '未播'], ['played', '已播']]).map(([k, label]) => (
@@ -288,6 +395,7 @@ export default function PodcastCenter({
           </TouchableOpacity>
         ))}
         <Text style={styles.countText}>{detailItems.length} 期</Text>
+        </>)}
       </View>
     </View>
   );
@@ -300,7 +408,9 @@ export default function PodcastCenter({
           <Text style={styles.backText}>‹ 返回</Text>
         </TouchableOpacity>
         <Text style={styles.detailTitle} numberOfLines={1}>
-          {detail && detail.type === 'all' ? '全部节目' : (detailSub && detailSub.name) || ''}
+          {detail && detail.type === 'all' ? '全部节目'
+            : detail && detail.type === 'generated' ? 'AI 生成'
+            : (detailSub && detailSub.name) || ''}
         </Text>
         {!!detailSub && (
           <TouchableOpacity style={styles.moreBtn} activeOpacity={0.7}
@@ -327,7 +437,9 @@ export default function PodcastCenter({
         ? <ActivityIndicator color={COLORS.accent} style={{ margin: 20 }} /> : null}
       {!busyId && detailItems.length === 0 ? (
         <Text style={styles.emptyHint}>
-          {query || filter !== 'all' ? '没有符合条件的节目' : '暂无节目，下拉刷新试试'}
+          {detail && detail.type === 'generated'
+            ? '还没有 AI 生成的节目，去听书页右上角菜单「AI 生成播客」生成第一期'
+            : query || filter !== 'all' ? '没有符合条件的节目' : '暂无节目，下拉刷新试试'}
         </Text>
       ) : null}
     </View>
@@ -335,6 +447,26 @@ export default function PodcastCenter({
 
   const homeHeader = (
     <View>
+      <TouchableOpacity style={styles.genCard} activeOpacity={0.85}
+        onPress={() => { setQuery(''); setFilter('all'); setMenuOpen(false);
+          reloadGenerated(); setDetail({ type: 'generated', focusId: '' }); }}>
+        {generated.length
+          ? generatedCover(generated[0], 52, 12)
+          : (
+            <View style={[styles.coverFallback, { width: 52, height: 52, borderRadius: 12 }]}>
+              <PlayerIcon name="voice" size={24} color={COLORS.accent} />
+            </View>
+          )}
+        <View style={{ flex: 1 }}>
+          <Text style={styles.genCardTitle}>AI 生成</Text>
+          <Text style={styles.epSub} numberOfLines={1}>
+            {generated.length
+              ? generated.length + ' 期双人对话播客 · 最新：' + generated[0].title
+              : '用书生成双人对话播客，生成后会出现在这里'}
+          </Text>
+        </View>
+        <Text style={styles.genCardChevron}>›</Text>
+      </TouchableOpacity>
       <View style={styles.headerRow}>
         <Text style={styles.sectionTitle}>我的订阅</Text>
         <TouchableOpacity style={styles.addBtn} onPress={toggleAdd} activeOpacity={0.75}
@@ -448,7 +580,8 @@ export default function PodcastCenter({
         {detail ? (
           <>
             {detailHeader}
-            {detailItems.map(ep => episodeRow(ep, ep._sub, detailItems))}
+            {detailItems.map(ep => detail.type === 'generated'
+              ? generatedRow(ep) : episodeRow(ep, ep._sub, detailItems))}
           </>
         ) : (
           <>
@@ -468,7 +601,8 @@ export default function PodcastCenter({
       <FlatList
         data={listData}
         keyExtractor={ep => ep.id}
-        renderItem={({ item }) => episodeRow(item, item._sub, queue)}
+        renderItem={({ item }) => detail && detail.type === 'generated'
+          ? generatedRow(item) : episodeRow(item, item._sub, queue)}
         ListHeaderComponent={detail ? detailHeader : homeHeader}
         contentContainerStyle={[styles.listContent,
           { paddingBottom: bottomPadding != null ? bottomPadding : 24 }]}
@@ -597,6 +731,17 @@ const styles = StyleSheet.create({
   countText: { flex: 1, textAlign: 'right', fontSize: 12, color: COLORS.faint },
 
   // Toast：2 秒自动消失，不常驻占位
+  genCard: { flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 6,
+    marginBottom: 10, backgroundColor: COLORS.accentSoft, borderRadius: 16,
+    borderWidth: 0.5, borderColor: COLORS.line, padding: 12 },
+  genCardTitle: { fontSize: 16, lineHeight: 22, fontWeight: '800', color: COLORS.ink },
+  genCardChevron: { fontSize: 22, lineHeight: 28, color: COLORS.faint },
+  genRowFocus: { backgroundColor: COLORS.accentSoft, borderRadius: 12, paddingHorizontal: 8 },
+  genTrack: { height: 3, borderRadius: 2, backgroundColor: COLORS.line, marginTop: 6, overflow: 'hidden' },
+  genFill: { height: 3, backgroundColor: COLORS.accent },
+  unplayedDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: COLORS.accent },
+  genActions: { gap: 10, paddingLeft: 6 },
+  genActionText: { fontSize: 12, lineHeight: 17, color: COLORS.accent, fontWeight: '600' },
   toast: {
     position: 'absolute', bottom: 28, alignSelf: 'center', maxWidth: '86%',
     backgroundColor: COLORS.accent, borderRadius: 20,

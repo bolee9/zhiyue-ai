@@ -21,6 +21,7 @@ const PODCAST_PROGRESS_KEY = 'zhiyue.podcastProgress.v1';
 const GENERATED_PODCASTS_KEY = 'zhiyue.generatedPodcasts.v1';
 const PLAY_HISTORY_KEY = 'zhiyue.playHistory.v1';
 const PODCAST_EPISODES_CACHE_KEY = 'zhiyue.podcastEpisodesCache.v1';
+const GEN_QUEUE_KEY = 'zhiyue.podcastGenQueue.v1';
 const BOOK_DIR = FileSystem.documentDirectory + 'books/';
 const COVER_DIR = FileSystem.documentDirectory + 'covers/';
 const IMAGE_DIR = FileSystem.documentDirectory + 'images/';
@@ -248,6 +249,9 @@ export const savePlayHistory = h => setJson(PLAY_HISTORY_KEY, h);
 /** 播客节目本地缓存（subId -> {episodes, fetchedAt}）：进页先显缓存防闪烁消失 */
 export const loadPodcastEpisodesCache = () => getJson(PODCAST_EPISODES_CACHE_KEY, {});
 export const savePodcastEpisodesCache = c => setJson(PODCAST_EPISODES_CACHE_KEY, c);
+/** 双人播客后台生成队列（持久化状态，重启恢复排队） */
+export const loadGenQueue = () => getJson(GEN_QUEUE_KEY, []);
+export const saveGenQueue = q => setJson(GEN_QUEUE_KEY, q);
 
 export async function recordReadingSeconds(seconds, mode) {
   const stats = addSeconds(await loadStats(), seconds, Date.now(), mode);
@@ -268,7 +272,13 @@ export const DEFAULT_SETTINGS = {
   // 不放默认值，否则会掩盖旧配置导致迁移不触发
   sleepTimer: 'off', // off | 15 | 30 | 60 | chapter
   syncReadListenProgress: false, // 听书/阅读进度同步开关（默认关：独立保存互不覆盖）
-  miniPlayerAlwaysShow: false, // 迷你播放器常驻显示（默认关：×真关闭不重现；开=常驻）
+  miniPlayerAlwaysShow: false, // 旧字段保留兼容（v0.6.7 起 mini 改 B 站式悬浮窗，×停播）
+  miniPlayerEnabled: true, // mini 播放器总开关（关=彻底不显示小窗，全屏播放页仍可用）
+  podcastHosts: null, // 双人播客主播 {a,b:{platform,voiceId,name,persona}}，空=默认 claire×alex
+  podcastStyle: 'explain', // explain|academic|casual|debate
+  podcastMinutes: 10, // 5|10|20
+  podcastSynthMode: 'dual', // dual=双音色逐段（音色生效/可单句重录）| moss=MOSS 双人模型
+  podcastIntroOutro: true, // 片头片尾提示音（顺序播放）
   ttsSkipTitle: true, // 跳过章节标题朗读（默认跳过=旧行为，关掉则先读标题）
   ttsParaPauseMs: 0, // 段落间停顿毫秒（0/300/600/1000）
   // v0.5.3 拆工具箱按场景归位：场景功能默认开、直接可用，开关收进对应设置分区；

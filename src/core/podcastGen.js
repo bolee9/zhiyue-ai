@@ -4,12 +4,14 @@
 const MOSS_MODEL = 'fnlp/MOSS-TTSD-v0.5';
 const COSY_MODEL = 'FunAudioLLM/CosyVoice2-0.5B';
 
-function buildScriptPrompt(bookTitle, chapterTitle, chapterText) {
+function buildScriptPrompt(bookTitle, chapterTitle, chapterText, opts) {
   const text = String(chapterText || '').slice(0, 12000);
+  const o = normalizeGenOptions(opts);
   return [
     '请把下面这一章改写成双人对话播客剧本。',
-    '主持人 A（女声，负责引入与提问）和 B（男声，负责讲解与举例）自然对话，口语化、有来有回，不要照读原文，不要编造原文没有的事实。',
-    '总字数 900~1400 字（约 5~8 分钟），每段 40~120 字，开头有开场、结尾有收束。',
+    hostPromptLine(o) + '自然对话，口语化、有来有回，不要照读原文，不要编造原文没有的事实。',
+    stylePromptLine(o),
+    '总字数约 ' + o.targetChars + ' 字（约 ' + o.minutes + ' 分钟，上下浮动 15%），每段 40~120 字，开头有开场、结尾有收束。' + nextPreviewLine(o),
     '只输出 JSON 数组，不要任何解释或 Markdown 代码块，格式：[{"speaker":"A","text":"..."},{"speaker":"B","text":"..."}]',
     '书名：《' + (bookTitle || '') + '》章节：' + (chapterTitle || ''),
     '原文：\n' + text,
@@ -144,16 +146,19 @@ function chapterRangeLabel(indices, chapters) {
 }
 
 /** 多章合并剧本 Prompt：按章均分字符预算防超 token */
-function buildMultiChapterPrompt(bookTitle, chapters) {
+function buildMultiChapterPrompt(bookTitle, chapters, opts) {
+  const o = normalizeGenOptions(opts);
   const list = chapters || [];
   const per = Math.max(1500, Math.floor(14000 / Math.max(1, list.length)));
   const body = list.map(c =>
     '【' + (c.title || '') + '】\n' + String(c.text || '').slice(0, per)).join('\n\n');
-  const target = list.length <= 2 ? '1200~1800' : '1500~2200';
+  const target = opts && opts.minutes ? String(o.targetChars)
+    : (list.length <= 2 ? '1200~1800' : '1500~2200');
   return [
     '请把下面 ' + list.length + ' 章合并改写成一期双人对话播客剧本，串联各章脉络、点明章与章之间的逻辑关系。',
-    '主持人 A（女声，引入与提问）和 B（男声，讲解与举例）自然对话，口语化，不要照读原文，不要编造原文没有的事实。',
-    '总字数 ' + target + ' 字，每段 40~120 字，开头有开场、结尾有收束。',
+    hostPromptLine(o) + '自然对话，口语化，不要照读原文，不要编造原文没有的事实。',
+    stylePromptLine(o),
+    '总字数约 ' + target + ' 字，每段 40~120 字，开头有开场、结尾有收束。' + nextPreviewLine(o),
     '只输出 JSON 数组，不要解释或 Markdown 代码块，格式：[{"speaker":"A","text":"..."},{"speaker":"B","text":"..."}]',
     '书名：《' + (bookTitle || '') + '》',
     '原文：\n' + body,
@@ -193,11 +198,13 @@ function buildDigestPrompt(bookTitle, batch) {
   ].join('\n');
 }
 
-function buildWholeBookPrompt(bookTitle, digests) {
+function buildWholeBookPrompt(bookTitle, digests, opts) {
+  const o = normalizeGenOptions(opts);
   return [
     '请基于下面全书各章要点，写一期「全书精华」双人对话播客剧本，讲清这本书的核心主张、论证脉络、最值得记住的 3~5 个观点和适用边界。',
-    '主持人 A（女声，引入与提问）和 B（男声，讲解与举例）自然对话，口语化，不要编造要点之外的事实。',
-    '总字数 1800~2700 字（约 10~15 分钟），每段 40~120 字，开头点明这本书解决什么问题，结尾给出听众可带走的行动启发。',
+    hostPromptLine(o) + '自然对话，口语化，不要编造要点之外的事实。',
+    stylePromptLine(o),
+    '总字数约 ' + o.targetChars + ' 字（约 ' + o.minutes + ' 分钟，上下浮动 15%），每段 40~120 字，开头点明这本书解决什么问题，结尾给出听众可带走的行动启发。' + nextPreviewLine(o),
     '只输出 JSON 数组，不要解释或 Markdown 代码块，格式：[{"speaker":"A","text":"..."},{"speaker":"B","text":"..."}]',
     '书名：《' + (bookTitle || '') + '》',
     '各章要点：\n' + (digests || []).join('\n\n'),
@@ -229,3 +236,385 @@ module.exports.buildDigestPrompt = buildDigestPrompt;
 module.exports.buildWholeBookPrompt = buildWholeBookPrompt;
 module.exports.estimateGenCost = estimateGenCost;
 module.exports.chapterText = chapterText;
+
+/* ---------- v0.6.7 第二批：双主播/风格/时长费用/队列/逐字稿/生成列表 ---------- */
+const { SILICONFLOW_VOICES, AZURE_VOICES } = require('./ttsConfig');
+
+/** 可选主播音色：硅基流动 8 音色 + Azure 5 音色，带默认人设名 */
+const HOST_VOICES = [
+  ...SILICONFLOW_VOICES.map(v => ({ platform: 'siliconflow', voiceId: v.id,
+    label: v.name, defaultName: v.name.split(' ')[0],
+    persona: /女/.test(v.name) ? '负责引入与提问，亲切好奇' : '负责讲解与举例，沉稳清晰' })),
+  ...AZURE_VOICES.map(v => ({ platform: 'azure', voiceId: v.id,
+    label: 'Azure · ' + v.name, defaultName: v.name.split(' · ')[0],
+    persona: /女/.test(v.name) ? '负责引入与提问，亲切好奇' : '负责讲解与举例，沉稳清晰' })),
+];
+
+const PODCAST_STYLES = [
+  { key: 'explain', label: '讲解提问', prompt: '搭配风格：讲解提问——A 提问追问，B 系统讲解并举例，节奏明快。' },
+  { key: 'academic', label: '严肃学术', prompt: '搭配风格：严肃学术——用语严谨，交代概念定义、论证结构与适用边界，少闲聊。' },
+  { key: 'casual', label: '轻松闲聊', prompt: '搭配风格：轻松闲聊——像朋友聊天，可带生活化比喻与轻微幽默，但不编造原文事实。' },
+  { key: 'debate', label: '正反辩论', prompt: '搭配风格：正反辩论——A 站支持方、B 站质疑方（或互换），围绕核心观点交锋，最后归纳共识与分歧。' },
+];
+
+const DURATION_OPTIONS = [5, 10, 20];
+const CHARS_PER_MIN = 180; // 与 scriptStats.estMin 同口径
+
+function findHostVoice(platform, voiceId) {
+  return HOST_VOICES.find(v => v.platform === platform && v.voiceId === voiceId) || null;
+}
+
+function normalizeHost(host, fallbackVoice) {
+  const fb = fallbackVoice || HOST_VOICES[0];
+  const v = (host && findHostVoice(host.platform, host.voiceId)) || fb;
+  return {
+    platform: v.platform, voiceId: v.voiceId,
+    name: String((host && host.name) || '').trim() || v.defaultName,
+    persona: String((host && host.persona) || '').trim() || v.persona,
+  };
+}
+
+function normalizeHosts(hosts) {
+  const h = hosts || {};
+  return {
+    a: normalizeHost(h.a, HOST_VOICES[0]), // claire 温柔女声
+    b: normalizeHost(h.b, HOST_VOICES[4]), // alex 沉稳男声
+  };
+}
+
+function targetCharsForMinutes(minutes) {
+  const m = DURATION_OPTIONS.includes(Number(minutes)) ? Number(minutes) : 10;
+  return m * CHARS_PER_MIN;
+}
+
+function normalizeGenOptions(opts) {
+  const o = opts || {};
+  const minutes = DURATION_OPTIONS.includes(Number(o.minutes)) ? Number(o.minutes) : 10;
+  const style = PODCAST_STYLES.some(s => s.key === o.style) ? o.style : 'explain';
+  return {
+    hosts: normalizeHosts(o.hosts), style, minutes,
+    targetChars: targetCharsForMinutes(minutes),
+    nextPreview: String(o.nextPreview || '').trim(),
+  };
+}
+
+function hostPromptLine(o) {
+  const h = o.hosts;
+  return '主持人 A「' + h.a.name + '」（' + h.a.persona + '）和 B「' + h.b.name +
+    '」（' + h.b.persona + '）';
+}
+function stylePromptLine(o) {
+  return PODCAST_STYLES.find(s => s.key === o.style).prompt;
+}
+function nextPreviewLine(o) {
+  return o.nextPreview
+    ? '结尾用一两句预告下一期：「' + o.nextPreview + '」，吊起听众兴趣，但不要剧透细节。' : '';
+}
+
+/**
+ * 双主播合成计划：逐段模式按主播平台/音色分配配置（音色真生效、支持单句重录）；
+ * MOSS 模式整段对话模型（[S1]/[S2]，主播音色不生效，界面须明说）。
+ * 缺对应平台配置时返回 {mode:'none', reason}，不假装能合成。
+ */
+function chooseHostTtsPlan(settings, hosts, synthMode) {
+  const configs = (settings && settings.ttsConfigs) || [];
+  const silicon = configs.find(c => c.platform === 'siliconflow' && c.token);
+  const h = normalizeHosts(hosts);
+  if (synthMode === 'moss') {
+    if (!silicon) return { mode: 'none', reason: 'MOSS 双人模型需要硅基流动配置（填 Key 后可用）' };
+    return { mode: 'moss', config: silicon, model: MOSS_MODEL, hosts: h,
+      fallback: null };
+  }
+  const configFor = host => {
+    if (host.platform === 'siliconflow') return silicon || null;
+    return configs.find(c => c.platform === 'azure' || c.platform === 'custom') || null;
+  };
+  const configA = configFor(h.a); const configB = configFor(h.b);
+  if (!configA || !configB) {
+    const missing = [!configA && h.a, !configB && h.b].filter(Boolean)
+      .map(x => x.name + '（' + (x.platform === 'siliconflow' ? '硅基流动' : 'Azure 代理') + '）');
+    return { mode: 'none', hosts: h,
+      reason: '主播 ' + missing.join('、') + ' 缺少对应语音配置，请到「设置 → 朗读与音色」添加，或换一位已有配置的音色' };
+  }
+  return { mode: 'dual', hosts: h, configA, configB,
+    modelA: configA.platform === 'siliconflow' ? COSY_MODEL : (configA.model || ''),
+    modelB: configB.platform === 'siliconflow' ? COSY_MODEL : (configB.model || ''),
+    voiceA: h.a.voiceId, voiceB: h.b.voiceId };
+}
+
+/** 某句的合成配置（逐段/MOSS 共用入口，单句重录同路径） */
+function segmentSynthConfig(plan, segment) {
+  if (!plan || plan.mode === 'none') return null;
+  if (plan.mode === 'moss') {
+    return { config: { ...plan.config, model: plan.model, voice: 'claire' },
+      text: mossText(segment) };
+  }
+  const isB = segment.speaker === 'B';
+  const base = isB ? plan.configB : plan.configA;
+  return {
+    config: { ...base, model: isB ? plan.modelB : plan.modelA,
+      voice: isB ? plan.voiceB : plan.voiceA },
+    text: segment.text,
+  };
+}
+
+/**
+ * 费用预估（估算，标注口径）：现有配置说明只写「按字符计费、价格以官网为准」，
+ * 无可靠单价可写死，故分别估 AI 调用/输入输出字符与合成字符，不编造金额。
+ */
+function estimateGenCostV2({ mode, minutes, chapterCount, digestBatches, inputChars }) {
+  const target = targetCharsForMinutes(minutes);
+  const aiCalls = mode === 'whole' ? (digestBatches || 0) + 1 : 1;
+  const aiInputChars = Math.max(0, Math.round(inputChars || 0));
+  return {
+    aiCalls, aiInputChars, scriptChars: target, ttsChars: target,
+    minutes: DURATION_OPTIONS.includes(Number(minutes)) ? Number(minutes) : 10,
+    hint: '估算：AI 调用约 ' + aiCalls + ' 次（输入约 ' + aiInputChars +
+      ' 字、剧本输出约 ' + target + ' 字）；语音合成约 ' + target +
+      ' 字。按你的 AI/TTS 服务商字符单价计费，价格以官网为准。',
+  };
+}
+
+function sumEstimates(list) {
+  const items = list || [];
+  const sum = k => items.reduce((n, x) => n + (x[k] || 0), 0);
+  return { episodes: items.length, aiCalls: sum('aiCalls'),
+    aiInputChars: sum('aiInputChars'), scriptChars: sum('scriptChars'),
+    ttsChars: sum('ttsChars'),
+    hint: '共 ' + items.length + ' 期估算：AI 调用约 ' + sum('aiCalls') +
+      ' 次（输入约 ' + sum('aiInputChars') + ' 字、剧本约 ' + sum('scriptChars') +
+      ' 字）；语音合成约 ' + sum('ttsChars') + ' 字。按服务商字符单价计费，价格以官网为准。' };
+}
+
+/** 生成后实际记账展示（实际字符数，非金额） */
+function actualCostText(actual) {
+  if (!actual) return '';
+  const parts = [];
+  if (actual.aiCalls) parts.push('AI 调用 ' + actual.aiCalls + ' 次');
+  if (actual.aiInputChars) parts.push('AI 输入 ' + actual.aiInputChars + ' 字');
+  if (actual.aiOutputChars) parts.push('剧本 ' + actual.aiOutputChars + ' 字');
+  if (actual.ttsChars) parts.push('合成 ' + actual.ttsChars + ' 字');
+  if (actual.rerecordChars) parts.push('重录 ' + actual.rerecordChars + ' 字');
+  return parts.length ? '实际用量：' + parts.join(' · ') + '（按服务商字符单价计费）' : '';
+}
+
+/** 剧本折叠状态（纯逻辑）：默认展开，生成完成后可折叠腾屏 */
+function nextScriptFold(state, action) {
+  if (action === 'toggle') return { folded: !state.folded };
+  if (action === 'fold') return { folded: true };
+  if (action === 'unfold') return { folded: false };
+  return state;
+}
+
+/** 单句重录计划：分段文件齐全才可替换；旧节目无分段文件如实提示整期重生成 */
+function rerecordPlan(episode, segmentIndex, synthMode) {
+  const script = (episode && episode.script) || [];
+  const seg = script[segmentIndex];
+  if (!seg) return { ok: false, reason: '找不到这一句' };
+  const files = (episode && episode.segmentFiles) || [];
+  if (files.length !== script.length || !files[segmentIndex]) {
+    return { ok: false, needsRegenerate: true,
+      reason: '这期是旧版整段合成、没有分段音频文件，无法只换一句；请重新生成本期（新版逐段合成后可单句重录）' };
+  }
+  return { ok: true, index: segmentIndex, chars: seg.text.length,
+    mode: synthMode || episode.synthMode || 'dual',
+    hint: '重录这一句约合成 ' + seg.text.length + ' 字，按服务商字符单价计费；其余句子不变。' };
+}
+
+/** 逐字稿时间轴：按句字数占比估算每句起止（有实际段时长时优先用实际边界） */
+function buildTimeline(script, durationSec, segmentDurations) {
+  const list = script || [];
+  const totalChars = list.reduce((n, x) => n + x.text.length, 0) || 1;
+  const dur = Math.max(0, Number(durationSec) || 0);
+  const actual = Array.isArray(segmentDurations) &&
+    segmentDurations.length === list.length &&
+    segmentDurations.every(d => Number(d) > 0);
+  const totalActual = actual ? segmentDurations.reduce((a, b) => a + Number(b), 0) : 0;
+  let acc = 0;
+  return list.map((seg, i) => {
+    const ratio = actual ? Number(segmentDurations[i]) / totalActual
+      : seg.text.length / totalChars;
+    const startSec = acc * dur;
+    acc += ratio;
+    return { index: i, speaker: seg.speaker, startSec: Math.round(startSec * 10) / 10,
+      endSec: Math.round(acc * dur * 10) / 10, startRatio: startSec / (dur || 1),
+      source: seg.source || '' };
+  });
+}
+
+function segmentIndexAtTime(timeline, posSec, durSec) {
+  if (!timeline || !timeline.length) return 0;
+  if (!durSec) return 0;
+  const pos = Math.min(durSec, Math.max(0, Number(posSec) || 0));
+  // 时间轴按生成时估算时长存，播放时按实际总时长等比缩放定位
+  const storedDur = timeline[timeline.length - 1].endSec || durSec;
+  const scaled = storedDur ? pos / durSec * storedDur : pos;
+  for (let i = 0; i < timeline.length; i++) {
+    if (scaled < timeline[i].endSec) return i;
+  }
+  return timeline.length - 1;
+}
+
+function segmentSeekRatio(timeline, index) {
+  if (!timeline || !timeline[index]) return 0;
+  const dur = timeline[timeline.length - 1].endSec || 1;
+  return Math.min(1, Math.max(0, timeline[index].startSec / dur));
+}
+
+/* ----- 后台生成队列状态机（纯逻辑，runner 负责执行与持久化） ----- */
+const GEN_JOB_STATUSES = ['queued', 'running', 'paused', 'done', 'failed', 'cancelled'];
+
+function createGenJob(fields, now) {
+  return {
+    id: fields.id || ('job-' + (now || Date.now()) + '-' +
+      Math.random().toString(36).slice(2, 7)),
+    kind: fields.kind || 'full', // full=剧本+合成 | synth=已有剧本只合成
+    status: 'queued', progress: '', progressRatio: 0,
+    bookId: fields.bookId || '', bookTitle: fields.bookTitle || '',
+    coverFile: fields.coverFile || '', mode: fields.mode || 'single',
+    chapterIndices: fields.chapterIndices || [], scopeLabel: fields.scopeLabel || '',
+    hosts: normalizeHosts(fields.hosts), style: fields.style || 'explain',
+    minutes: fields.minutes || 10, synthMode: fields.synthMode || 'dual',
+    introOutro: fields.introOutro !== false,
+    script: fields.script || null, nextPreview: fields.nextPreview || '',
+    seasonId: fields.seasonId || '', seasonLabel: fields.seasonLabel || '',
+    estimate: fields.estimate || null, aiActual: fields.aiActual || null,
+    episodeId: '', error: '', createdAt: now || Date.now(),
+  };
+}
+
+/** 状态迁移：非法迁移原样返回（防暂停/取消竞态把终态改活） */
+function transitionGenJob(job, action, patch) {
+  const allowed = {
+    start: ['queued'], pause: ['queued', 'running'],
+    resume: ['paused'], cancel: ['queued', 'running', 'paused'],
+    done: ['running'], fail: ['running', 'queued'],
+    requeue: ['failed', 'running'],
+  };
+  if (!allowed[action] || !allowed[action].includes(job.status)) return job;
+  const status = { start: 'running', pause: 'paused', resume: 'queued',
+    cancel: 'cancelled', done: 'done', fail: 'failed', requeue: 'queued' }[action];
+  return { ...job, ...(patch || {}), status };
+}
+
+function nextQueuedJob(queue) {
+  return (queue || []).find(j => j.status === 'queued') || null;
+}
+
+function queueSummary(queue) {
+  const list = queue || [];
+  const count = s => list.filter(j => j.status === s).length;
+  return { total: list.length, queued: count('queued'), running: count('running'),
+    paused: count('paused'), done: count('done'), failed: count('failed'),
+    cancelled: count('cancelled'),
+    active: count('queued') + count('running') + count('paused') };
+}
+
+/** 持久化恢复：重启时 running 任务回到 queued 从头跑（不假装断点续合成） */
+function restoreGenQueue(saved) {
+  return (Array.isArray(saved) ? saved : [])
+    .filter(j => j && GEN_JOB_STATUSES.includes(j.status))
+    .map(j => j.status === 'running'
+      ? { ...j, status: 'queued', progress: '上次生成中断，已重新排队' } : j)
+    .filter(j => ['queued', 'paused', 'failed'].includes(j.status));
+}
+
+/** 连续剧计划：整本书按章一季，每期带下期预告 */
+function planSeason(bookTitle, chapters, opts) {
+  const list = selectableChapters(chapters).filter(x => !x.filtered);
+  return list.map((item, i) => ({
+    chapterIndex: item.index, chapterTitle: item.title,
+    scopeLabel: item.title,
+    nextPreview: i + 1 < list.length
+      ? '《' + bookTitle + '》' + list[i + 1].title : '',
+    estimate: estimateGenCostV2({ mode: 'single', minutes: (opts || {}).minutes,
+      inputChars: Math.min(12000, item.chars) }),
+  }));
+}
+
+/** 自动封面规格：原书封面优先，程序化封面卡兜底（色板按书名哈希稳定） */
+const COVER_PALETTES = [
+  ['#1F3D33', '#E8C87E'], ['#3A2E4F', '#E8C87E'], ['#5B2A2A', '#F0D9A8'],
+  ['#22455B', '#A8D8EA'], ['#4A3B1F', '#F5EFE0'], ['#2E4A2E', '#CFE8C8'],
+];
+function coverSpecFor(bookTitle, scopeLabel, hosts) {
+  const s = String(bookTitle || '');
+  let h = 0;
+  for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0;
+  const [bg, fg] = COVER_PALETTES[h % COVER_PALETTES.length];
+  const hs = normalizeHosts(hosts);
+  return { bg, fg, bookTitle: s, scopeLabel: scopeLabel || '',
+    hostsLabel: hs.a.name + ' × ' + hs.b.name, badge: 'AI 生成' };
+}
+
+/** 片头片尾方案：无内置音乐资源，用程序生成提示音顺序播放（非混音，明说） */
+function introOutroPlan(enabled) {
+  return enabled
+    ? { enabled: true, kind: 'chime-sequence',
+        label: '片头/片尾提示音（顺序播放，非背景音乐混音）' }
+    : { enabled: false, kind: 'none', label: '无片头片尾' };
+}
+
+/** 旧已生成节目兼容：补默认字段 */
+function normalizeGeneratedEpisode(ep) {
+  const e = ep || {};
+  const hosts = normalizeHosts(e.hosts);
+  return {
+    ...e,
+    title: e.title || '未命名节目',
+    bookTitle: e.bookTitle || '', chapterTitle: e.chapterTitle || '',
+    hosts, style: e.style || 'explain', minutes: e.minutes || 0,
+    synthMode: e.synthMode || (e.modeLabel && /MOSS/.test(e.modeLabel) ? 'moss' : 'dual'),
+    script: Array.isArray(e.script) ? e.script : [],
+    segmentFiles: Array.isArray(e.segmentFiles) ? e.segmentFiles : [],
+    timeline: Array.isArray(e.timeline) ? e.timeline : [],
+    coverUri: e.coverUri || '', coverSpec: e.coverSpec ||
+      coverSpecFor(e.bookTitle, e.chapterTitle, hosts),
+    introOutro: !!e.introOutro, costActual: e.costActual || null,
+    durationSec: e.durationSec || 0, createdAt: e.createdAt || 0,
+    seasonLabel: e.seasonLabel || '',
+  };
+}
+
+/** 生成列表行映射：进度/未听圆点/主播/日期（progress 为播客进度表） */
+function generatedEpisodeRows(episodes, progress, nowId) {
+  const prog = progress || {};
+  return (episodes || []).map(raw => {
+    const ep = normalizeGeneratedEpisode(raw);
+    const p = prog[ep.id] || {};
+    const pos = Number(p.posSec) || 0;
+    const dur = Number(p.durSec) || ep.durationSec || 0;
+    const ratio = dur > 0 ? Math.min(1, pos / dur) : 0;
+    const d = ep.createdAt ? new Date(ep.createdAt) : null;
+    return {
+      ep, id: ep.id, title: ep.title,
+      hostsLabel: ep.hosts.a.name + ' × ' + ep.hosts.b.name,
+      durationLabel: ep.durationSec
+        ? '约 ' + Math.max(1, Math.round(ep.durationSec / 60)) + ' 分钟' : '',
+      dateLabel: d ? (d.getMonth() + 1) + '月' + d.getDate() + '日' : '',
+      progressRatio: ratio, unplayed: pos <= 0,
+      finished: ratio >= 0.98, current: !!nowId && ep.id === nowId,
+      costLabel: actualCostText(ep.costActual),
+    };
+  });
+}
+
+/** 选书搜索（书名/作者，不截断展示由 UI 负责） */
+function filterBooksByQuery(books, query) {
+  const q = String(query || '').trim().toLowerCase();
+  if (!q) return books || [];
+  return (books || []).filter(b =>
+    String(b.title || '').toLowerCase().includes(q) ||
+    String(b.author || '').toLowerCase().includes(q));
+}
+
+Object.assign(module.exports, {
+  HOST_VOICES, PODCAST_STYLES, DURATION_OPTIONS, CHARS_PER_MIN,
+  findHostVoice, normalizeHost, normalizeHosts, targetCharsForMinutes,
+  normalizeGenOptions, chooseHostTtsPlan, segmentSynthConfig,
+  estimateGenCostV2, sumEstimates, actualCostText, nextScriptFold,
+  rerecordPlan, buildTimeline, segmentIndexAtTime, segmentSeekRatio,
+  GEN_JOB_STATUSES, createGenJob, transitionGenJob, nextQueuedJob,
+  queueSummary, restoreGenQueue, planSeason, coverSpecFor, introOutroPlan,
+  normalizeGeneratedEpisode, generatedEpisodeRows, filterBooksByQuery,
+});

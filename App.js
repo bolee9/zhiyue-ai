@@ -37,7 +37,10 @@ import {
   loadSettings, saveSettings, DEFAULT_SETTINGS, loadBookContent, recordReadingSeconds, listBooks,
   updateBook, loadPodcastProgress, savePodcastProgress, saveProgress, saveListenProgress,
 } from './src/core/store';
-import { resolveReadStart, resolveListenStart, samePos, shouldShowMiniPlayer } from './src/core/listen';
+import { resolveReadStart, resolveListenStart, samePos } from './src/core/listen';
+import { shouldShowMini, decideMiniClose, nextSpeed, podcastPlaylistRows, listenPlaylistRows } from './src/core/miniPlayer';
+import { initGenRunner, subscribeGenQueue, rerecordSegment } from './src/core/podcastGenRunner';
+import { queueSummary } from './src/core/podcastGen';
 import { Player } from './src/core/player';
 import { createSerialQueue, decidePodcastTap } from './src/core/audioGate';
 import { COLORS } from './src/theme';
@@ -73,8 +76,7 @@ export default function App() {
   const contentCacheRef = useRef(new Map());
   const [playing, setPlaying] = useState(false);
   const [showPlayer, setShowPlayer] = useState(false);
-  // 迷你播放器显示状态与播放状态分离：×只隐藏，不停音频不清进度
-  const [miniHidden, setMiniHidden] = useState(false);
+  const [miniHidden, setMiniHidden] = useState(false); // 旧字段保留（v0.6.7 mini ×停播，不再隐藏）
   // 全局统一播放器：播客状态在 App 层，切 Tab/切页面不中断，与听书互斥
   const [podcastNow, setPodcastNow] = useState(null);
   // 全局唯一活跃音源：迷你播放器只显示最近开始播放的源（听书时不显示旧播客）
@@ -104,6 +106,10 @@ export default function App() {
   const [aiVisible, setAiVisible] = useState(false);
   const [showBrain, setShowBrain] = useState(false); // 脑洞版：从 AI 助手快捷区进入
   const [podcastGen, setPodcastGen] = useState(null); // {book,content} AI 生成双人播客页
+  const [genBanner, setGenBanner] = useState(null); // {episode, notified} 生成完成横幅
+  const [genQueueState, setGenQueueState] = useState([]);
+  const [generatedFocus, setGeneratedFocus] = useState(null); // {epId, nonce} 跳播客列表该期
+  const podcastGenRef = useRef(null); podcastGenRef.current = podcastGen;
   const [showRoundtable, setShowRoundtable] = useState(false); // 书架圆桌会
   const openAiPanel = (book, content, position, actions, pendingAction) => {
     setAiPanel({ book, content, position, actions, pendingAction });
@@ -139,6 +145,28 @@ export default function App() {
       settingsLoadedRef.current = true; setSettings(s);
       settingsRef.current = s; tryRemoteDefaults(remoteCfgRef.current);
     });
+  }, []); // eslint-disable-line
+
+  // 双人播客后台生成队列：App 级运行，离开生成页继续；完成横幅/通知，点横幅跳播客列表该期
+  useEffect(() => {
+    initGenRunner({ getSettings: () => settingsRef.current });
+    const unsub = subscribeGenQueue((q, event) => {
+      setGenQueueState([...q]);
+      if (event && event.type === 'done' && event.episode) {
+        if (podcastGenRef.current) {
+          // 还在生成页：生成完直接跳播客列表该期
+          setPodcastGen(null);
+          setTab('listen');
+          setGeneratedFocus({ epId: event.episode.id, nonce: Date.now() });
+        } else {
+          setGenBanner({ episode: event.episode, notified: event.notified });
+        }
+      }
+      if (event && event.type === 'failed') {
+        Alert.alert('AI 播客生成失败', event.error || '请到生成页查看队列重试');
+      }
+    });
+    return unsub;
   }, []); // eslint-disable-line
 
   // 远程配置（后台管理）：先用缓存展示，再拉取最新；失败不阻塞、不报错
@@ -412,12 +440,33 @@ export default function App() {
   const pausePodcast = useCallback(
     () => podcastQueueRef.current.run(pausePodcastInner), []); // eslint-disable-line
   const stopPodcast = useCallback(() => podcastQueueRef.current.run(async () => {
+    const nowStop = podcastNowRef.current;
+    if (nowStop) { // ×停播不清进度：先落盘当前位
+      persistPodProgress(savePodProgress(podcastProgressRef.current,
+        nowStop.ep.id, nowStop.posSec || 0, nowStop.durSec || 0));
+    }
     if (podcastSoundRef.current) {
       const snd = podcastSoundRef.current; podcastSoundRef.current = null;
       try { await snd.stopAsync(); await snd.unloadAsync(); } catch (e) {}
     }
     setPodcastNowSync(null); setShowPodcastPlayer(false);
-  }), []);
+  }), [persistPodProgress]);
+  // 片头/片尾提示音：expo-av 顺序播放（无内置音乐、非混音），走同一串行队列不叠声
+  const outroPlayedRef = useRef('');
+  const playChime = async uri => {
+    if (!uri) return;
+    try {
+      const { sound: chime } = await Audio.Sound.createAsync(
+        { uri }, { shouldPlay: true, volume: 0.7 });
+      await new Promise(resolve => {
+        const timer = setTimeout(resolve, 2200);
+        chime.setOnPlaybackStatusUpdate(st => {
+          if (st.didJustFinish || st.error) { clearTimeout(timer); resolve(); }
+        });
+      });
+      await chime.unloadAsync().catch(() => {});
+    } catch (e) { /* 提示音失败不挡正片 */ }
+  };
   const playPodcastInner = async (sub, ep, episodes) => {
     const now = podcastNowRef.current;
     const act = decidePodcastTap(now && now.ep.id, !!(now && now.playing), ep.id);
@@ -456,6 +505,11 @@ export default function App() {
     setActiveSource('podcast');
     sound.setOnPlaybackStatusUpdate(st => {
       if (!st.isLoaded || podcastSoundRef.current !== sound) return;
+      if (st.didJustFinish && ep.introOutro && ep.chimeUri &&
+          outroPlayedRef.current !== ep.id + ':' + Math.round(st.positionMillis || 0)) {
+        outroPlayedRef.current = ep.id + ':' + Math.round(st.positionMillis || 0);
+        podcastQueueRef.current.run(() => playChime(ep.chimeUri));
+      }
       const posSec = (st.positionMillis || 0) / 1000;
       const durSec = (st.durationMillis || 0) / 1000;
       setPodcastNowSync(prev => prev && prev.ep.id === ep.id
@@ -468,6 +522,7 @@ export default function App() {
           posSec, durSec, epDate: ep.date || '' });
       }
     });
+    if (ep.introOutro && ep.chimeUri && resume < 2) await playChime(ep.chimeUri);
     await sound.playAsync();
   };
   const playPodcastEpisode = useCallback((sub, ep, episodes) =>
@@ -508,6 +563,20 @@ export default function App() {
       await podcastSoundRef.current.setRateAsync(sp, true).catch(() => {});
     }
   }), []);
+
+  // 单句重录（生成节目）：替换分段并重合并；正在播该期则同位置重载
+  const handleRerecordSegment = useCallback(async (ep, index) => {
+    const updated = await rerecordSegment(ep, index, settingsRef.current);
+    const now = podcastNowRef.current;
+    if (now && now.ep.id === ep.id) {
+      const pos = now.posSec || 0; const wasPlaying = now.playing;
+      persistPodProgress(savePodProgress(podcastProgressRef.current, ep.id, pos, now.durSec || 0));
+      await stopPodcast();
+      await playPodcastEpisode({ name: now.subName }, updated, now.episodes);
+      if (!wasPlaying) await pausePodcast();
+    }
+    return updated;
+  }, [persistPodProgress, stopPodcast, playPodcastEpisode, pausePodcast]);
 
   const podcastStepRef = useRef(podcastStep); podcastStepRef.current = podcastStep;
   const podcastSeekByRef = useRef(podcastSeekBy); podcastSeekByRef.current = podcastSeekBy;
@@ -703,7 +772,7 @@ export default function App() {
           miniPlayerVisible={miniVisible}
           onGoShelf={() => goTab('shelf')}
           onPodcastGen={(book, content) => setPodcastGen({ book, content })}
-          onResumeHistory={resumeHistory} />
+          onResumeHistory={resumeHistory} generatedFocus={generatedFocus} />
       );
     }
     if (tab === 'reading') {
@@ -774,27 +843,26 @@ export default function App() {
     );
   };
 
-  // 迷你播放器：只在 5 个一级 Tab 显示，二级页（阅读/设置子页/书源/脑洞/圆桌/
-  // AI生成/AI面板/全屏播放）自动隐藏；常驻开关只豁免×与暂停自动收起，不豁免二级页
+  // B 站式 mini 播放器（v0.6.7）：右下角悬浮窗，×停播；设置可彻底关闭；
+  // 只在 5 个一级 Tab 浮窗（二级页/阅读/全屏播放不遮挡），暂停不再自动收起
   const onPrimaryTab = !inReader && !minePage && !showSources && !showBrain &&
     !podcastGen && !showRoundtable && !aiVisible;
-  const miniVisible = onPrimaryTab && shouldShowMiniPlayer({
-    hasSession: !!(podcastNow || listenSession), hidden: miniHidden,
-    alwaysShow: !!settings.miniPlayerAlwaysShow,
+  const miniVisible = shouldShowMini({
+    enabled: settings.miniPlayerEnabled !== false,
+    hasSession: !!(podcastNow || listenSession),
     fullscreenOpen: showPlayer || showPodcastPlayer,
+    onPrimaryTab,
   });
-  // 暂停超过 15 秒平滑收起（常驻开关开时不收；恢复播放/主动进播放器重新显示）
   const miniIsPodcast = activeSource === 'podcast' ? !!podcastNow
     : activeSource === 'listen' ? false
     : !!(podcastNow && podcastNow.playing) || (!playing && !!podcastNow && !listenSession);
   const miniPlaying = miniIsPodcast ? podcastNow.playing : playing;
-  useEffect(() => {
-    if (miniPlaying || settings.miniPlayerAlwaysShow) return undefined;
-    if (!podcastNow && !listenSession) return undefined;
-    const t = setTimeout(() => setMiniHidden(true), 15000);
-    return () => clearTimeout(t);
-  }, [miniPlaying, settings.miniPlayerAlwaysShow, podcastNow, listenSession]);
-  useEffect(() => { if (miniPlaying) setMiniHidden(false); }, [miniPlaying]);
+  const closeMini = () => {
+    const decision = decideMiniClose(miniIsPodcast ? 'podcast' : 'listen');
+    if (!decision.stopPlayback) return;
+    if (miniIsPodcast) stopPodcast(); // 停播并清会话，进度已落盘
+    else closeListenSession(); // 听书停播并清会话，听书进度已落盘
+  };
 
   return (
     <View style={styles.root}>
@@ -873,26 +941,73 @@ export default function App() {
         miniIsPodcast ? (
           <MiniPlayer
             title={podcastNow.ep.title}
-            subtitle={podcastNow.subName + ' · ' + (podcastNow.playing ? '播放中' : '暂停中') +
-              ' ' + formatTime(podcastNow.posSec) + '/' + formatTime(podcastNow.durSec)}
+            subtitle={podcastNow.subName + ' · ' + (podcastNow.playing ? '播放中' : '暂停中')}
+            coverUri={podcastNow.ep.coverUri || podcastNow.ep.cover || podcastNow.ep.coverUrl || ''}
             progressRatio={podcastNow.durSec ? podcastNow.posSec / podcastNow.durSec : 0}
-            playing={podcastNow.playing}
-            onOpen={() => { setMiniHidden(false); setShowPodcastPlayer(true); }}
+            posLabel={formatTime(podcastNow.posSec)} durLabel={formatTime(podcastNow.durSec)}
+            playing={podcastNow.playing} speed={podcastNow.speed || 1} seekable
+            playlist={podcastPlaylistRows(podcastNow.episodes, podcastNow.ep.id)}
+            onOpen={() => setShowPodcastPlayer(true)}
             onToggle={togglePodcast}
-            onClose={() => setMiniHidden(true)} // ×真关闭：只隐藏，音频/进度/后台不受影响
+            onClose={closeMini}
+            onSeekBy={podcastSeekBy} onSeekRatio={podcastSeekTo}
+            onSpeed={() => podcastSpeed(nextSpeed(podcastNow.speed || 1))}
+            onSelectItem={item => {
+              const ep = podcastNow.episodes[item.index];
+              if (ep) playPodcastEpisode({ name: podcastNow.subName }, ep, podcastNow.episodes);
+            }}
           />
         ) : (
           <MiniPlayer
             book={listenSession.book}
-            chapterTitle={'第' + (listenPosition.chapter + 1) + '章'}
+            title={listenSession.book.title}
+            subtitle={'第' + (listenPosition.chapter + 1) + '章 · ' +
+              (listenSession.content.chapters[listenPosition.chapter]?.title || '') +
+              ' · ' + (playing ? '播放中' : '暂停中')}
             progressRatio={listenSession.content.chapters.length
               ? (listenPosition.chapter + 1) / listenSession.content.chapters.length : 0}
-            playing={playing}
-            onOpen={() => { setMiniHidden(false); setShowPlayer(true); }}
+            posLabel={'第' + (listenPosition.chapter + 1) + '章'}
+            durLabel={'共' + listenSession.content.chapters.length + '章'}
+            playing={playing} speed={settings.ttsSpeed || 1} seekable={false}
+            playlist={listenPlaylistRows(listenSession.content.chapters, listenPosition.chapter)}
+            onOpen={() => setShowPlayer(true)}
             onToggle={togglePlay}
-            onClose={() => setMiniHidden(true)} // ×真关闭：只隐藏，音频/进度/后台不受影响
+            onClose={closeMini}
+            onPrevItem={() => playerRef.current?.prev()}
+            onNextItem={() => playerRef.current?.next()}
+            onSpeed={() => changeSettings({ ...settingsRef.current,
+              ttsSpeed: nextSpeed(settingsRef.current.ttsSpeed || 1) })}
+            onSelectItem={item => playerRef.current?.jump(item.index, 0)}
           />
         )
+      )}
+
+      {!!genBanner && (
+        <TouchableOpacity style={styles.genBanner} activeOpacity={0.9}
+          onPress={() => {
+            const ep = genBanner.episode; setGenBanner(null);
+            setTab('listen');
+            setGeneratedFocus({ epId: ep.id, nonce: Date.now() });
+          }}>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.genBannerTitle} numberOfLines={1}>
+              AI 播客生成完成：{genBanner.episode.title}
+            </Text>
+            <Text style={styles.genBannerSub}>
+              点这里去播客列表收听{genBanner.notified ? '' : '（未开通知权限，仅 App 内提示）'}
+            </Text>
+          </View>
+          <TouchableOpacity hitSlop={10} onPress={() => setGenBanner(null)}>
+            <Text style={styles.genBannerClose}>×</Text>
+          </TouchableOpacity>
+        </TouchableOpacity>
+      )}
+      {queueSummary(genQueueState).active > 0 && !podcastGen && (
+        <View style={styles.genQueueHint} pointerEvents="none">
+          <Text style={styles.genQueueHintText}>
+            AI 播客生成中（队列 {queueSummary(genQueueState).active} 期，可离开页面）
+          </Text>
+        </View>
       )}
 
       {exitHint && (
@@ -955,6 +1070,7 @@ export default function App() {
         onNextEp={() => podcastStep(1)}
         onSpeed={podcastSpeed}
         onSelectEpisode={ep => playPodcastEpisode({ name: podcastNow.subName }, ep, podcastNow.episodes)}
+        onRerecordSegment={handleRerecordSegment}
       />
       <AiPanel visible={aiVisible && !showBrain && !podcastGen && !showRoundtable} settings={settings}
         book={aiPanel?.book || null} content={aiPanel?.content || null}
@@ -988,9 +1104,13 @@ export default function App() {
         onClose={closeAiPanel} />
       {!!podcastGen && (
         <View style={styles.brainOverlay}>
-          <PodcastGenScreen settings={settings}
+          <PodcastGenScreen settings={settings} onSettingsChange={changeSettings}
             initialBook={podcastGen.book} initialContent={podcastGen.content}
             onBack={() => setPodcastGen(null)}
+            onJumpToGenerated={epId => {
+              setPodcastGen(null); setTab('listen');
+              setGeneratedFocus({ epId: epId || '', nonce: Date.now() });
+            }}
             onOpenSettings={section => { setPodcastGen(null); openSettings(section); }}
             onPlayEpisode={(sub, ep, eps) => {
               playPodcastEpisode(sub, ep, eps);
@@ -1084,6 +1204,18 @@ const styles = StyleSheet.create({
               backgroundColor: 'rgba(31,61,51,0.92)', borderRadius: 20,
               paddingVertical: 10, alignItems: 'center' },
   exitHintText: { color: '#fff', fontSize: 14, lineHeight: 20, fontWeight: '600' },
+  genBanner: { position: 'absolute', left: 14, right: 14, top: SCREEN_GEO.bannerTop + 8,
+    zIndex: 70, flexDirection: 'row', alignItems: 'center', gap: 10,
+    backgroundColor: COLORS.accent, borderRadius: 14, paddingHorizontal: 14, paddingVertical: 11,
+    shadowColor: '#3A3226', shadowOpacity: 0.25, shadowRadius: 10,
+    shadowOffset: { width: 0, height: 4 }, elevation: 8 },
+  genBannerTitle: { fontSize: 14, lineHeight: 20, fontWeight: '800', color: '#fff' },
+  genBannerSub: { fontSize: 12, lineHeight: 17, color: 'rgba(255,255,255,0.85)', marginTop: 1 },
+  genBannerClose: { fontSize: 20, lineHeight: 24, color: '#fff', paddingHorizontal: 4 },
+  genQueueHint: { position: 'absolute', left: 14, bottom: 86, zIndex: 40,
+    backgroundColor: 'rgba(31,61,51,0.88)', borderRadius: 16,
+    paddingHorizontal: 12, paddingVertical: 7 },
+  genQueueHintText: { fontSize: 12, lineHeight: 17, color: '#fff', fontWeight: '600' },
   tabBtn: { flex: 1, alignItems: 'center' },
   tabLabel: { fontSize: 12, lineHeight: 17, marginTop: 4 },
   shelfIcon: { flexDirection: 'row', alignItems: 'flex-end', height: 20 },

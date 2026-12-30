@@ -29,7 +29,7 @@ const many = Array.from({ length: 60 }, (_, i) => ({
 const batches = pg.planDigestBatches(many);
 ok(batches.length <= 12 && batches.flat().length === 60, '整书分批上限12覆盖全书');
 ok(pg.buildDigestPrompt('书', batches[0]).includes('要点'), '要点Prompt');
-ok(pg.buildWholeBookPrompt('书', ['要点1']).includes('1800~2700'), '全书精华字数');
+ok(pg.buildWholeBookPrompt('书', ['要点1']).includes('1800'), '全书精华字数（v0.6.7 时长目标）');
 ok(pg.estimateGenCost('whole', 60, 12).aiCalls === 13, '费用估算调用次数');
 ok(pg.estimateGenCost('multi', 3).hint.includes('计费'), '费用提示');
 console.log('v055 ok', n, 'assertions');

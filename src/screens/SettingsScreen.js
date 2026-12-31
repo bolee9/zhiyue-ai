@@ -448,7 +448,6 @@ export default function SettingsScreen({ settings, onChange, onBack, onDataResto
         <Row label="生词本"><Toggle value={!!settings.featVocab} onChange={v => set({ featVocab: v })} /></Row>
         <Row label="对照翻译"><Toggle value={!!settings.featTranslation} onChange={v => set({ featTranslation: v })} /></Row>
         <Row label="金句卡片"><Toggle value={!!settings.featQuoteCard} onChange={v => set({ featQuoteCard: v })} /></Row>
-        <Row label="横屏双页"><Toggle value={!!settings.featDualPage} onChange={v => set({ featDualPage: v })} /></Row>
         <Row label="护眼提醒">
           <Chips value={!settings.featEyeCare ? 0 : (settings.eyeCareMin || 30)}
             onChange={v => set({ featEyeCare: v !== 0, eyeCareMin: v || settings.eyeCareMin || 30 })}
@@ -457,7 +456,7 @@ export default function SettingsScreen({ settings, onChange, onBack, onDataResto
         </Row>
         <Row label="AI 思维导图" last><Toggle value={!!settings.featMindmap} onChange={v => set({ featMindmap: v })} /></Row>
       </Card>
-      <Text style={styles.hint}>划词词典、对照翻译、金句卡片在阅读页选中文字后直接可用；横屏双页与护眼提醒也可在阅读页 Aa 面板调整。</Text>
+      <Text style={styles.hint}>划词词典、对照翻译、金句卡片在阅读页选中文字后直接可用；护眼提醒也可在阅读页 Aa 面板调整。</Text>
 
       </>)}
       {section === 'voice' && (<>

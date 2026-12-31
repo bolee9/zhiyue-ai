@@ -414,7 +414,7 @@ export default function BookshelfScreen({
     }
     Alert.alert('生成 AI 前情回顾？',
       onRecap
-        ? '将调用 AI 服务生成《' + book.title + '》的前情回顾，按服务商 token 价格计费（通常一次几分钱以内，以服务商账单为准）。继续？'
+        ? '将调用你在设置里配置的 AI 服务生成《' + book.title + '》的前情回顾。继续？'
         : recapCostNote(input),
       [
         { text: '取消', style: 'cancel' },
@@ -580,7 +580,7 @@ export default function BookshelfScreen({
         </View>
       </View>
       {recapOn && (
-        <Text style={styles.hintLine}>前情回顾点按才生成，生成前会先确认费用；不点不调用 AI、不产生费用。</Text>
+        <Text style={styles.hintLine}>前情回顾点按才生成，生成前会先确认；不点不调用 AI。</Text>
       )}
       <ScrollView horizontal showsHorizontalScrollIndicator={false}
         snapToInterval={316} decelerationRate="fast"

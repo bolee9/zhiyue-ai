@@ -39,6 +39,12 @@ import { dragOffset, stripFlipRange, fabPairBottom,
 import { StatusBar } from 'expo-status-bar';
 import { readerTextStyles } from '../core/readerTextStyle';
 import { pageFromOffset, tapZone } from '../core/nativePager';
+import NativeReaderView from '../components/NativeReaderView';
+import {
+  buildNativePages, buildNativeStyle, buildNativeHighlights,
+  buildNativeSelection, settledAction, nativeIndexOfPage,
+  parseNativeRects, nativePos,
+} from '../core/nativeReader';
 import { readerImageKey, snapshotImageUris } from '../core/readerImage';
 import {
   AA_PRESETS, presetValues, matchAaPreset, snapshotAaPreset,
@@ -126,12 +132,20 @@ export default function ReaderScreen({
   const theme = resolveTheme(settings);
   const ch = content.chapters[chapter];
   const readMode = settings.readMode || 'page';
-  const nativeMode = readMode === 'page' && settings.pageFlipStyle === 'native';
   const nativeListRef = useRef(null);
   const nativeSyncRef = useRef({ chapter: -1, page: -1 });
   const [layout, setLayout] = useState({ w: SCREEN_W, h: SCREEN_H });
   const layoutRef = useRef({ w: SCREEN_W, h: SCREEN_H }); // 实测宽，手势与条带统一口径（声明必须在赋值前，v0.5.10 热修复）
   layoutRef.current = layout;
+  // 完整原生阅读器（v0.6.11）：TextKit/原生文本布局正文+原生分页。
+  // 双页横屏仍走 JS 条带（原生单页分页口径不同），模块缺失回退原型。
+  const nativeMode = readMode === 'page' && settings.pageFlipStyle === 'native' &&
+    !(settings.featDualPage && layout.w > layout.h);
+  const nativeAvailable = nativeMode && !!NativeReaderView;
+  const [nativeSelRects, setNativeSelRects] = useState([]);
+  const [nativeTarget, setNativeTarget] = useState({ index: 0, nonce: 0, animated: false });
+  const nativeOriginRef = useRef({ chapter: -1, page: -1 }); // 原生落定来源，防外部跳页 effect 回环
+  const nativeBrightnessRef = useRef({ start: null });
   const [page, setPageState] = useState(0);
   const pageRef = useRef(0); // 与 page 同步的 ref：连续手势不等渲染也能拿到最新页码
   const setPage = next => {
@@ -233,7 +247,7 @@ export default function ReaderScreen({
   const imageUri = name => FileSystem.documentDirectory + 'images/' + book.id + '/' + name;
   const selectingRef = useRef(false); // 长按拖选进行中
   const anchorRef = useRef(null);    // 长按落点（拖选锚点）
-  const clearSelection = () => { setSelection(null); setSelMenu(null); setActiveNoteId(null); setShowColors(false); setShowSelMore(false); setDragPoint(null); };
+  const clearSelection = () => { setSelection(null); setSelMenu(null); setActiveNoteId(null); setShowColors(false); setShowSelMore(false); setDragPoint(null); setNativeSelRects([]); };
   // 手势回调（panResponder 只建一次）读最新值：亮度手势开关/跟随系统/
   // 工具栏与选区状态/翻页方式/当前亮度，全部走 ref 不进依赖
   const gestureCtxRef = useRef({});
@@ -382,10 +396,11 @@ export default function ReaderScreen({
     rects: toDisplayRects(rangeRectsFromSegments(activeIndex, highlightRange(note, ch.paragraphs))),
     // eslint-disable-next-line react-hooks/exhaustive-deps
   })), [chapterHighlights, activeIndex, ch, scrollY, readMode]);
-  const selectionRects = useMemo(
+  const jsSelectionRects = useMemo(
     () => (selection ? toDisplayRects(rangeRectsFromSegments(activeIndex, selection)) : []),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [selection, activeIndex, scrollY, readMode]);
+  const selectionRects = nativeAvailable ? nativeSelRects : jsSelectionRects;
   // 手势回调里用的最新值 refs
   const selCtxRef = useRef({});
   selCtxRef.current = { index: activeIndex, paragraphs: ch.paragraphs, highlightRects, readMode };
@@ -726,6 +741,12 @@ export default function ReaderScreen({
   };
   executeTurnRef.current = executeTurn;
   const turnPage = (dir, opts = {}) => {
+    if (nativeAvailable) {
+      if (!opts.keepSelection) clearSelection();
+      const cur = nativeIndexOfPage(pageRef.current, chapter);
+      setNativeTarget(t => ({ index: cur + dir, nonce: t.nonce + 1, animated: true }));
+      return 'start';
+    }
     // 队列自愈：有 active 却无动画在跑=落定丢失的孤儿队列，重置后
     // 本次请求立即执行，不让后续滑动永久排队/丢弃停在中间页
     if (!flipAdvancingRef.current &&
@@ -1406,6 +1427,120 @@ export default function ReaderScreen({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [stripPrev, stripCur, stripNext, book.id]);
 
+  // ---- 完整原生阅读器载荷与事件（v0.6.11）----
+  const nativePagesJson = useMemo(() => {
+    if (!nativeAvailable) return '[]';
+    const prevSnapN = chapter > 0 ? adjacentSnapshot(-1, 0) : null;
+    const nextSnapN = chapter < content.chapters.length - 1
+      ? adjacentSnapshot(1, pages.length - 1) : null;
+    const toSentinel = snap => snap && ({
+      items: snap.items, paragraphs: snap.paragraphs,
+      title: snap.title, pageIndex: snap.page,
+    });
+    return JSON.stringify(buildNativePages({
+      pages, paragraphs: ch.paragraphs, title: ch.title,
+      prev: toSentinel(prevSnapN), next: toSentinel(nextSnapN),
+      imageDir: FileSystem.documentDirectory + 'images/' + book.id + '/',
+    }));
+    // adjacentSnapshot 读 pageOptsRef/缓存，pages/chapter 变化即重算
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [nativeAvailable, pages, chapter, content, book.id]);
+  const nativeStyleJson = useMemo(() => JSON.stringify(buildNativeStyle({
+    fontSize: settings.fontSize, lineHeight: settings.lineHeight,
+    fontFamily: settings.fontFamily || 'default',
+    fontWeight: settings.fontWeight,
+    textColor: theme.text, bgColor: theme.bg, accentColor: theme.accent,
+    marginH: effMargin, topPad: GEO.topPad, bottomReserve: GEO.bottomReserve,
+    paraSpacing: settings.paraSpacing ?? READER_LAYOUT.defaultParaSpacing,
+    indentPx,
+  })), [settings.fontSize, settings.lineHeight, settings.fontFamily,
+    settings.fontWeight, settings.paraSpacing, theme, effMargin, indentPx]);
+  const nativeHighlightsJson = useMemo(
+    () => JSON.stringify(buildNativeHighlights(book.notes, chapter)),
+    [book.notes, chapter]);
+  const nativeSelectionJson = useMemo(
+    () => JSON.stringify(buildNativeSelection(selection)), [selection]);
+
+  // 外部跳页（目录/搜索/进度/听读跟随/切章）同步原生滚动；
+  // 原生落定来源与当前页一致时不回环滚动
+  useEffect(() => {
+    if (!nativeAvailable) return;
+    const origin = nativeOriginRef.current;
+    if (origin.chapter === chapter && origin.page === page) return;
+    nativeOriginRef.current = { chapter, page };
+    setNativeTarget(t => ({
+      index: nativeIndexOfPage(page, chapter), nonce: t.nonce + 1, animated: false,
+    }));
+  }, [nativeAvailable, chapter, page]);
+
+  const onNativeSettled = e => {
+    const idx = e.nativeEvent.index;
+    const action = settledAction(idx, {
+      chapter, chapterCount: content.chapters.length, pageCount: pages.length,
+    });
+    setShowBars(false); setPanel(null); barAnim.setValue(0);
+    if (action.kind === 'prevChapter') {
+      const prevParas = content.chapters[chapter - 1].paragraphs.length;
+      const adj = adjacentSnapshot(-1, 0);
+      if (adj) {
+        setPage(adj.page);
+        nativeOriginRef.current = { chapter: chapter - 1, page: adj.page };
+      }
+      jump(chapter - 1, Math.max(0, prevParas - 1));
+      return;
+    }
+    if (action.kind === 'nextChapter') {
+      setPage(0);
+      nativeOriginRef.current = { chapter: chapter + 1, page: 0 };
+      jump(chapter + 1, 0);
+      return;
+    }
+    nativeOriginRef.current = { chapter, page: action.page };
+    if (action.page !== pageRef.current) {
+      setPage(action.page);
+      const a = anchorOfPage(pages, action.page);
+      pageAnchorRef.current = { chapter, para: a.para, offset: a.offset };
+      jump(chapter, firstParaOfPage(pages, action.page));
+    }
+  };
+  const onNativeSelection = e => {
+    const ev = e.nativeEvent;
+    if (ev.phase === 'clear') { clearSelection(); return; }
+    if (ev.phase === 'end') {
+      selectingRef.current = false;
+      setSelecting(false);
+      const rects = parseNativeRects(ev.rectsJson);
+      if (rects.length) setNativeSelRects(rects);
+      if (selectionRef.current) setSelMenu('selection');
+      return;
+    }
+    const pos = nativePos(ev);
+    if (!pos) return;
+    if (ev.phase === 'start') {
+      anchorRef.current = pos;
+      selectingRef.current = true;
+      setSelecting(true);
+      setActiveNoteId(null);
+      setSelMenu(null);
+      setSelection(expandSelection(ch.paragraphs, pos));
+    } else if (ev.phase === 'drag') {
+      if (anchorRef.current) setSelection(normalizeSelection(anchorRef.current, pos));
+    } else if (ev.phase === 'handle') {
+      const range = selectionRef.current;
+      if (!range) return;
+      const other = ev.which === 'start' ? rangeEnd(range) : rangeStart(range);
+      setSelection(normalizeSelection(pos, other));
+    }
+  };
+  const onNativeHighlightTap = e => {
+    const note = notes.find(n => String(n.id) === String(e.nativeEvent.noteId));
+    if (!note) return;
+    setActiveNoteId(note.id);
+    setSelection(highlightRange(note, ch.paragraphs));
+    setNativeSelRects(parseNativeRects(e.nativeEvent.rectsJson));
+    setSelMenu('highlight');
+  };
+
   return (
     <View style={[styles.root, { backgroundColor: theme.bg }]}
       onLayout={e => {
@@ -1424,7 +1559,101 @@ export default function ReaderScreen({
           ))}
         </View>
       )}
-      {nativeMode ? (
+      {nativeAvailable ? (
+        <View style={{ flex: 1, overflow: 'hidden', backgroundColor: theme.bg }}>
+          {/* 完整原生阅读器（v0.6.11）：TextKit/原生文本布局正文，
+              原生分页滑动+长按选区手柄+划线高亮+听读高亮；
+              哨兵页跨章，选区菜单/划线数据与 JS 模式共用。 */}
+          <NativeReaderView
+            style={{ flex: 1 }}
+            pagesJson={nativePagesJson}
+            styleJson={nativeStyleJson}
+            highlightsJson={nativeHighlightsJson}
+            selectionJson={nativeSelectionJson}
+            listenPara={listenPara}
+            targetIndex={nativeIndexOfPage(page, chapter)}
+            targetAnimated={nativeTarget.animated}
+            targetNonce={nativeTarget.nonce}
+            onPageSettled={onNativeSettled}
+            onSelection={onNativeSelection}
+            onSelectionRects={e => {
+              if (selectionRef.current) {
+                setNativeSelRects(parseNativeRects(e.nativeEvent.rectsJson));
+              }
+            }}
+            onTap={e => {
+              if (e.nativeEvent.zone === 'bars') toggleBars();
+              else { setShowBars(false); setPanel(null); barAnim.setValue(0); }
+            }}
+            onHighlightTap={onNativeHighlightTap}
+            onImageTap={e => setZoomImage(e.nativeEvent.name)}
+            onSelectionEdge={e => maybeEdgeTurn(
+              e.nativeEvent.dir > 0 ? layout.w - 10 : 10)}
+          />
+          {/* 左侧上下滑调亮度热区（28~56px，垂直主导才抢占，
+              与边缘返回/横滑翻页/选区互斥，判定同 JS 模式） */}
+          <View
+            style={{ position: 'absolute', left: 28, top: 0, bottom: 0, width: 28 }}
+            onMoveShouldSetResponderCapture={e => {
+              const t = e.nativeEvent;
+              if (nativeBrightnessRef.current.touchId !== t.identifier) {
+                nativeBrightnessRef.current = {
+                  start: null, touchId: t.identifier, x0: t.pageX, y0: t.pageY,
+                  base: settings.readerBrightness ?? 1,
+                };
+              }
+              const b = nativeBrightnessRef.current;
+              const dx = t.pageX - b.x0;
+              const dy = t.pageY - b.y0;
+              return classifyBrightnessGesture({
+                x0: b.x0, dx, dy,
+                enabled: settings.readerBrightnessGesture !== false,
+                followSystem: !!settings.readerBrightnessFollowSystem,
+                barsOpen: showBars || !!panel,
+                selecting: !!selection || selectingRef.current,
+              }) === 'brightness';
+            }}
+            onResponderGrant={e => {
+              nativeBrightnessRef.current = {
+                start: settings.readerBrightness ?? 1,
+                x0: e.nativeEvent.pageX, y0: e.nativeEvent.pageY,
+                base: settings.readerBrightness ?? 1,
+              };
+            }}
+            onResponderMove={e => {
+              const b = nativeBrightnessRef.current;
+              if (b.start == null) return;
+              const next = brightnessFromDrag(
+                b.base, e.nativeEvent.pageY - b.y0, layout.h || SCREEN_H);
+              setBrightnessPreview(prev => (prev === next ? prev : next));
+            }}
+            onResponderRelease={e => {
+              const b = nativeBrightnessRef.current;
+              nativeBrightnessRef.current = { start: null };
+              setBrightnessPreview(null);
+              if (b.start == null) return;
+              const next = brightnessFromDrag(
+                b.base, e.nativeEvent.pageY - b.y0, layout.h || SCREEN_H);
+              if (next !== (settings.readerBrightness ?? 1)) {
+                applySettings({ ...settings, readerBrightness: next });
+              }
+            }}
+            onResponderTerminate={() => {
+              nativeBrightnessRef.current = { start: null };
+              setBrightnessPreview(null);
+            }}
+          />
+          <View pointerEvents="none" style={[styles.pageFooter,
+            { bottom: GEO.footerBottom, left: effMargin, right: effMargin }]}>
+            <Text style={[styles.pageFooterText, { color: theme.sub }]}>
+              {displayFooter.left}
+            </Text>
+            <Text style={[styles.pageFooterText, { color: theme.sub }]}>
+              {displayFooter.right}
+            </Text>
+          </View>
+        </View>
+      ) : nativeMode ? (
         <View style={{ flex: 1, overflow: 'hidden', backgroundColor: theme.bg }}>
           {/* 原生分页原型：系统原生横向分页滚动（iOS UIScrollView paging /
               Android 原生横滚吸附），与 JS 条带同分页结果 A/B 对比。
@@ -1762,17 +1991,17 @@ export default function ReaderScreen({
       )}
 
       {/* 划线/选区覆盖层（根坐标，分页与滚动共用；翻页过渡中隐藏防残影） */}
-      {!flip && highlightRects.flatMap(h => h.rects.map((r, ri) => (
+      {!flip && !nativeAvailable && highlightRects.flatMap(h => h.rects.map((r, ri) => (
         <View key={h.note.id + '-' + ri} pointerEvents="none"
           style={[styles.hlRect, { left: r.x, top: r.y, width: r.w, height: r.h,
             backgroundColor: highlightColor(h.note.color).bg,
             borderBottomColor: highlightColor(h.note.color).dot }]} />
       )))}
-      {!flip && selectionRects.map((r, ri) => (
+      {!flip && !nativeAvailable && selectionRects.map((r, ri) => (
         <View key={'sel-' + ri} pointerEvents="none"
           style={[styles.selRect, { left: r.x, top: r.y, width: r.w, height: r.h }]} />
       ))}
-      {selection && selectionRects.length > 0 && selMenu !== 'highlight' && (
+      {selection && selectionRects.length > 0 && selMenu !== 'highlight' && !nativeAvailable && (
         <>
           <SelectionHandle x={selectionRects[0].x}
             y={selectionRects[0].y + selectionRects[0].h / 2} stem="down"

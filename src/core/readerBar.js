@@ -50,7 +50,7 @@ const FLIP_MODES = [
   { key: 'slide', label: '滑动', desc: '整页左右平移' },
   { key: 'none', label: '无动画', desc: '整页直接切换' },
   { key: 'scroll', label: '上下滚动', desc: '连续上下滚动阅读' },
-  { key: 'native', label: '原生分页（原型）', desc: '系统原生分页滚动，与滑动模式对比手感；原型暂不支持划线选区' },
+  { key: 'native', label: '原生阅读', desc: '原生文本引擎：流畅翻页、长按划线选区、听读高亮同步' },
 ];
 function flipModeOf(settings) {
   const s = settings || {};

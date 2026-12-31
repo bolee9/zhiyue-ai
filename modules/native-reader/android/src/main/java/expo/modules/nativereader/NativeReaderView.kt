@@ -217,7 +217,8 @@ class NativeReaderView(context: Context, appContext: AppContext) :
         if (newState == RecyclerView.SCROLL_STATE_IDLE) settle()
       }
     })
-    recycler.addOnItemTouchListener(touchListener)
+    // touchListener 在类末尾声明，post 到初始化完成后挂载
+    recycler.post { recycler.addOnItemTouchListener(touchListener) }
   }
 
   override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
@@ -700,9 +701,9 @@ class NativeReaderView(context: Context, appContext: AppContext) :
         val line = layout.getLineForOffset(seg.attrStart)
         val rect = RectF(
           holder.textView.paddingLeft + layout.getLineLeft(line),
-          holder.textView.paddingTop + layout.getLineTop(line),
+          (holder.textView.paddingTop + layout.getLineTop(line)).toFloat(),
           holder.textView.paddingLeft + layout.getLineRight(line),
-          holder.textView.paddingTop + layout.getLineBottom(line)
+          (holder.textView.paddingTop + layout.getLineBottom(line)).toFloat()
         )
         if (rect.contains(pageX, pageY)) {
           onImageTap(mapOf("name" to (seg.imageName ?: "")))

@@ -215,7 +215,7 @@ public final class NativeReaderView: ExpoView, UIScrollViewDelegate, UIGestureRe
 
   private func relayoutPages() {
     scrollView.contentSize = CGSize(width: pageW * CGFloat(max(pages.count, 1)), height: pageH)
-    for pv in pageViews.values {
+    for (idx, pv) in pageViews {
       pv.frame = CGRect(x: CGFloat(idx) * pageW, y: 0, width: pageW, height: pageH)
     }
   }
@@ -503,7 +503,7 @@ public final class NativeReaderView: ExpoView, UIScrollViewDelegate, UIGestureRe
     lm.enumerateEnclosingRects(forGlyphRange: glyphs,
                                withinSelectedGlyphRange: NSRange(location: NSNotFound, length: 0),
                                in: tv.textContainer) { rect, _ in
-      let shifted = rect.offsetBy(dx: style.marginH, dy: style.topPad)
+      let shifted = rect.offsetBy(dx: self.style.marginH, dy: self.style.topPad)
       if shifted.width > 0.5, shifted.height > 0.5, shifted.minY < self.pageH {
         out.append(shifted)
       }

@@ -57,3 +57,9 @@ assert.strictEqual(resolveGenPath('podcast-gen/gen-1/seg-0.mp3', 'file:///doc/')
 const tip = friendlyPlaybackError(new Error('发生未知错误 (-17913) - AVPlayerItem -11800 AVFoundationErrorDomain'), true);
 assert.ok(/修复/.test(tip) && !/AVFoundation/.test(tip));
 console.log('v069 ok');
+// 选书层标签拉伸守卫：横向 ScrollView 必须定高+flexGrow0
+const picker = require('fs').readFileSync('src/components/BookPicker.js', 'utf8');
+assert.ok(/chipScroll: \{ height: 42, flexGrow: 0, flexShrink: 0 \}/.test(picker), '筛选标签行定高防拉伸');
+assert.ok(/chip: \{\s+height: 30/.test(picker), '胶囊标签定高');
+assert.ok(picker.includes('style={styles.chipScroll}'), '标签行用定高样式');
+console.log('v069 picker guard ok');

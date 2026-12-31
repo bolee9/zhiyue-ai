@@ -251,7 +251,7 @@ export default function BookPicker({
 
   const chipRow = (options, current, onPick) => (
     <ScrollView horizontal showsHorizontalScrollIndicator={false}
-      contentContainerStyle={styles.chipRow}>
+      style={styles.chipScroll} contentContainerStyle={styles.chipRow}>
       {options.map(o => (
         <TouchableOpacity key={o.key} activeOpacity={0.75} onPress={() => onPick(o.key)}
           style={[styles.chip, current === o.key && styles.chipOn]}>
@@ -353,7 +353,7 @@ export default function BookPicker({
               <View>
                 <Text style={styles.stripLabel}>最近使用</Text>
                 <ScrollView horizontal showsHorizontalScrollIndicator={false}
-                  contentContainerStyle={styles.stripRow}>
+                  style={styles.stripScroll} contentContainerStyle={styles.stripRow}>
                   {recentStrip.map(b => (
                     <TouchableOpacity key={b.id} style={styles.stripItem}
                       activeOpacity={0.75} onPress={() => pick(b)}
@@ -483,16 +483,20 @@ const styles = StyleSheet.create({
     color: COLORS.ink, backgroundColor: '#fff',
   },
   clearBtn: { fontSize: 14, lineHeight: 20, color: COLORS.accent },
-  chipRow: { gap: 8, paddingVertical: 6, paddingRight: 4 },
+  // 定高弹层 flex 列中横向 ScrollView 必须约束高度，否则被纵向拉伸成长条
+  chipScroll: { height: 42, flexGrow: 0, flexShrink: 0 },
+  chipRow: { gap: 8, paddingVertical: 6, paddingRight: 4, alignItems: 'center' },
   chip: {
-    paddingHorizontal: 12, paddingVertical: 6, borderRadius: 14,
+    height: 30, justifyContent: 'center', alignSelf: 'flex-start',
+    paddingHorizontal: 12, borderRadius: 15,
     backgroundColor: '#EFE9DA',
   },
   chipOn: { backgroundColor: COLORS.accent },
   chipText: { fontSize: 13, lineHeight: 18, color: COLORS.sub },
   chipTextOn: { color: '#fff', fontWeight: '600' },
   stripLabel: { fontSize: 13, lineHeight: 18, fontWeight: '700', color: COLORS.ink, marginTop: 6 },
-  stripRow: { gap: 12, paddingVertical: 8, paddingRight: 4 },
+  stripScroll: { height: 104, flexGrow: 0, flexShrink: 0 },
+  stripRow: { gap: 12, paddingVertical: 8, paddingRight: 4, alignItems: 'flex-start' },
   stripItem: { width: 52, alignItems: 'center' },
   stripTitle: { fontSize: 11, lineHeight: 15, color: COLORS.sub, marginTop: 4, width: 52, textAlign: 'center' },
   gridContent: { paddingTop: 8, paddingBottom: 20 },

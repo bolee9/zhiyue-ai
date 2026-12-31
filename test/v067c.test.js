@@ -159,9 +159,9 @@ ok(reader.includes('readerTextStyles') || reader.includes('readerTextStyle'),
 /* ---- 收尾：版本号统一 ---- */
 const appJson = JSON.parse(read('app.json'));
 const pkg = JSON.parse(read('package.json'));
-eq(appJson.expo.version, '0.6.8'); eq(pkg.version, '0.6.8');
-eq(appJson.expo.android.versionCode, 68);
-eq(appJson.expo.ios.buildNumber, '68');
+eq(appJson.expo.version, '0.6.9'); eq(pkg.version, '0.6.9');
+eq(appJson.expo.android.versionCode, 69);
+eq(appJson.expo.ios.buildNumber, '69');
 ok(pkg.scripts.test.includes('test/v067c.test.js'), 'v067c 入测试链');
 
 console.log('v067c ok (' + n + ' assertions)');

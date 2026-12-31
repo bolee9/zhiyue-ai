@@ -39,7 +39,8 @@ import {
 } from './src/core/store';
 import { resolveReadStart, resolveListenStart, samePos } from './src/core/listen';
 import { shouldShowMini, decideMiniClose, nextSpeed, podcastPlaylistRows, listenPlaylistRows } from './src/core/miniPlayer';
-import { initGenRunner, subscribeGenQueue, rerecordSegment } from './src/core/podcastGenRunner';
+import { initGenRunner, subscribeGenQueue, rerecordSegment, repairGeneratedEpisode } from './src/core/podcastGenRunner';
+import { friendlyPlaybackError } from './src/core/mp3Merge';
 import { queueSummary } from './src/core/podcastGen';
 import { Player } from './src/core/player';
 import { createSerialQueue, decidePodcastTap } from './src/core/audioGate';
@@ -486,6 +487,13 @@ export default function App() {
       setActiveSource('podcast');
       return;
     }
+    // AI 生成节目播放前自动修复：路径找回+分段净化重合并（不付费），
+    // 旧版字节拼接文件 AVPlayer 报 -11800，修复后可播
+    if (ep && ((ep.segmentFiles && ep.segmentFiles.length) ||
+        String(ep.url || '').includes('podcast-gen/'))) {
+      ep = await repairGeneratedEpisode(ep);
+      if (episodes) episodes = episodes.map(e => (e.id === ep.id ? ep : e));
+    }
     // load：先停听书、停并卸载旧播客实例，再建唯一新实例
     if (playerRef.current && playerRef.current.playing) await playerRef.current.pause();
     if (podcastSoundRef.current) {
@@ -543,7 +551,21 @@ export default function App() {
   const playPodcastEpisode = useCallback((sub, ep, episodes) =>
     podcastQueueRef.current.run(async () => {
       try { await playPodcastInner(sub, ep, episodes); }
-      catch (e) { Alert.alert('播放失败', e.message); }
+      catch (e) {
+        const isGen = !!(ep && ((ep.segmentFiles && ep.segmentFiles.length) ||
+          String(ep.url || '').includes('podcast-gen/')));
+        if (isGen) {
+          Alert.alert('播放失败', friendlyPlaybackError(e, true), [
+            { text: '取消', style: 'cancel' },
+            { text: '修复并播放', onPress: () => podcastQueueRef.current.run(async () => {
+              try {
+                const fixed = await repairGeneratedEpisode(ep);
+                await playPodcastInner(sub, fixed, episodes);
+              } catch (e2) { Alert.alert('修复失败', friendlyPlaybackError(e2, true)); }
+            }) },
+          ]);
+        } else Alert.alert('播放失败', friendlyPlaybackError(e, false));
+      }
     }), [persistPodProgress, recordHistory]); // eslint-disable-line
   // 切换按钮（迷你条/播放页/继续收听）：执行时读最新一期，连点即播/停交替
   const togglePodcast = useCallback(() => podcastQueueRef.current.run(async () => {

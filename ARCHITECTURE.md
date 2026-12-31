@@ -416,3 +416,7 @@ AI生成根因=generatedFocus nonce不清空+历史卸载重挂载重触发；�
 动画，修复覆盖层不透明/隐藏display none/去LayoutAnimation。④订阅封面
 闪空白修复StableCover首字兜底常驻+force-cache+旧图底图+模块缓存。
 AI生成0期为用户自清非丢失，取消排查（旧节目归一兼容保留）。
+
+## v0.6.9 热修复（2026-12-31 真机：AI 生成节目播放 -11800）
+- 根因：逐段 TTS MP3 各带 ID3v2 标签与 Xing/Info 头帧，旧合并为原始字节拼接，标签与错误头帧混在流中间，iOS AVPlayer 报 -11800 无法解码；另绝对路径在覆盖安装/重签名后容器 UUID 变化会失效，播放前无校验、错误为英文原文。
+- 修复：新增 core/mp3Merge 帧级净化合并（剥 ID3v2/ID3v1、丢 Xing/Info/VBRI 头帧、帧对齐、采样率一致校验、真实时长）；生成/单句重录合并走净化；repairGeneratedEpisode 播放前自动修复（路径按当前容器找回、有分段净化重合并、无分段净化整期文件，不付费）；播放失败中文提示+「修复并播放」入口。test/v069 覆盖，真实 MP3（ffmpeg 两段带 ID3）合并 ffprobe 时长正确。

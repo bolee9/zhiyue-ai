@@ -13,6 +13,7 @@ import {
   createGenJob, transitionGenJob, nextQueuedJob, restoreGenQueue,
   buildTimeline, coverSpecFor, normalizeGeneratedEpisode, rerecordPlan,
 } from './podcastGen';
+import { mergeMp3Segments, inspectMp3, resolveGenPath } from './mp3Merge';
 
 /**
  * 双人播客后台生成队列执行器（App 级单例，离开生成页继续跑）：
@@ -102,6 +103,78 @@ async function ensureGenDir(sub) {
   const info = await FileSystem.getInfoAsync(dir);
   if (!info.exists) await FileSystem.makeDirectoryAsync(dir, { intermediates: true });
   return dir;
+}
+
+function b64ToBytes(b64) {
+  const bin = atob(b64); const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+function bytesToB64(bytes) {
+  let bin = '';
+  for (let i = 0; i < bytes.length; i += 8192) {
+    bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 8192));
+  }
+  return btoa(bin);
+}
+async function readBytes(uri) {
+  return b64ToBytes(await FileSystem.readAsStringAsync(uri,
+    { encoding: FileSystem.EncodingType.Base64 }));
+}
+async function writeBytes(uri, bytes) {
+  await FileSystem.writeAsStringAsync(uri, bytesToB64(bytes),
+    { encoding: FileSystem.EncodingType.Base64 });
+}
+/** 帧级净化合并分段（剥 ID3/Xing 头，校验采样率），返回合并信息 */
+async function mergeSegmentFiles(files, destUri) {
+  const parts = [];
+  for (const f of files) parts.push(await readBytes(f));
+  const merged = mergeMp3Segments(parts);
+  await writeBytes(destUri, merged.bytes);
+  return merged;
+}
+
+/**
+ * 已生成节目修复（不付费）：路径按当前容器找回；有分段文件则净化重合并，
+ * 无分段则净化整期文件本身（剥内嵌标签/头帧）。返回可播 uri 与更新后节目。
+ */
+export async function repairGeneratedEpisode(episode) {
+  const ep = normalizeGeneratedEpisode(episode);
+  const doc = FileSystem.documentDirectory;
+  const url = resolveGenPath(ep.url, doc);
+  const segFiles = (ep.segmentFiles || []).map(f => resolveGenPath(f, doc));
+  const existingSegs = [];
+  for (const f of segFiles) {
+    const info = await FileSystem.getInfoAsync(f).catch(() => null);
+    if (info && info.exists && info.size > 0) existingSegs.push(f);
+  }
+  await ensureGenDir();
+  let durationSec = ep.durationSec;
+  if (existingSegs.length && existingSegs.length === segFiles.length) {
+    const merged = await mergeSegmentFiles(existingSegs, url);
+    durationSec = Math.round(merged.durationSec) || durationSec;
+  } else {
+    const info = await FileSystem.getInfoAsync(url).catch(() => null);
+    if (!info || !info.exists || !info.size) {
+      throw new Error('音频文件找不到了（可能被系统清理），请重新生成本期');
+    }
+    const bytes = await readBytes(url);
+    const check = inspectMp3(bytes);
+    if (!check.ok) throw new Error('这期音频文件已损坏且没有分段可修复，请删除后重新生成');
+    if (!check.clean) {
+      const merged = mergeMp3Segments([bytes]);
+      await writeBytes(url, merged.bytes);
+      durationSec = Math.round(merged.durationSec) || durationSec;
+    }
+  }
+  const updated = { ...ep, url, segmentFiles: segFiles, durationSec,
+    chimeUri: ep.chimeUri ? resolveGenPath(ep.chimeUri, doc) : ep.chimeUri,
+    coverUri: ep.coverUri ? resolveGenPath(ep.coverUri, doc) : ep.coverUri };
+  const list = await loadGeneratedPodcasts().catch(() => []);
+  if (list.some(x => x.id === ep.id)) {
+    await saveGeneratedPodcasts(list.map(x => (x.id === ep.id ? updated : x)));
+  }
+  return updated;
 }
 
 /** 程序生成片头/片尾提示音 WAV（双音正弦渐弱），本地存一份复用 */
@@ -227,16 +300,11 @@ async function synthScript(job, script, settings, epId) {
       files = await run(plan);
     } else throw e;
   }
-  // 合并分段为整期 mp3（分段文件保留，支持单句重录替换后重合并）
-  let binary = '';
-  for (const f of files) {
-    binary += atob(await FileSystem.readAsStringAsync(f,
-      { encoding: FileSystem.EncodingType.Base64 }));
-  }
+  // 合并分段为整期 mp3：帧级净化（剥每段 ID3/Xing 头），否则 AVPlayer -11800
   const uri = GEN_DIR() + epId + '.mp3';
-  await FileSystem.writeAsStringAsync(uri, btoa(binary),
-    { encoding: FileSystem.EncodingType.Base64 });
-  return { uri, segmentFiles: files, modeLabel, synthMode: plan.mode };
+  const merged = await mergeSegmentFiles(files, uri);
+  return { uri, segmentFiles: files, modeLabel, synthMode: plan.mode,
+    durationSec: Math.round(merged.durationSec) };
 }
 
 async function runJob(job) {
@@ -250,7 +318,7 @@ async function runJob(job) {
     patchJob(job.id, { script, aiActual });
   }
   checkInterrupt(job.id);
-  const { uri, segmentFiles, modeLabel, synthMode } =
+  const { uri, segmentFiles, modeLabel, synthMode, durationSec: realDur } =
     await synthScript(job, script, settings, epId);
   patchJob(job.id, { progress: '入库中…', progressRatio: 0.97 });
   // 自动封面：原书封面复制到节目目录（+标题/主播叠加规格）；无原封面用程序化封面卡
@@ -274,11 +342,11 @@ async function runJob(job) {
     seasonLabel: job.seasonLabel, coverUri,
     coverSpec: coverSpecFor(job.bookTitle, job.scopeLabel, job.hosts),
     introOutro: !!job.introOutro, chimeUri,
-    timeline: buildTimeline(script, Math.round(stats.estMin * 60)),
+    timeline: buildTimeline(script, realDur || Math.round(stats.estMin * 60)),
     costActual: {
       ...(aiActual || {}), ttsChars: stats.chars,
     },
-    createdAt: Date.now(), durationSec: Math.round(stats.estMin * 60),
+    createdAt: Date.now(), durationSec: realDur || Math.round(stats.estMin * 60),
   });
   const list = await loadGeneratedPodcasts();
   await saveGeneratedPodcasts([episode, ...list]);
@@ -328,16 +396,13 @@ export async function rerecordSegment(episode, segmentIndex, settings) {
   const { config, text } = segmentSynthConfig(plan, seg);
   // 加空格后缀绕开旧缓存键，保证真重合成（否则命中旧音频等于没重录）
   const uri = await synthesizeWithConfig(text + ' ', config, 1, { timeoutMs: 60000 });
-  await FileSystem.copyAsync({ from: uri, to: ep.segmentFiles[segmentIndex] });
-  let binary = '';
-  for (const f of ep.segmentFiles) {
-    binary += atob(await FileSystem.readAsStringAsync(f,
-      { encoding: FileSystem.EncodingType.Base64 }));
-  }
-  await FileSystem.writeAsStringAsync(ep.url, btoa(binary),
-    { encoding: FileSystem.EncodingType.Base64 });
+  const segFiles = ep.segmentFiles.map(f => resolveGenPath(f, FileSystem.documentDirectory));
+  const epUrl = resolveGenPath(ep.url, FileSystem.documentDirectory);
+  await FileSystem.copyAsync({ from: uri, to: segFiles[segmentIndex] });
+  const merged = await mergeSegmentFiles(segFiles, epUrl);
   const updated = {
-    ...ep,
+    ...ep, url: epUrl, segmentFiles: segFiles,
+    durationSec: Math.round(merged.durationSec) || ep.durationSec,
     costActual: { ...(ep.costActual || {}),
       rerecordChars: ((ep.costActual || {}).rerecordChars || 0) + seg.text.length },
   };

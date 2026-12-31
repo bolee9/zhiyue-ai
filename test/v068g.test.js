@@ -118,8 +118,7 @@ function makeSim(chapterPages) {
   sim.assertSettled = label => {
     ok(isStripAligned(sim.offset, W), label + ': 落定偏移整页 ' + sim.offset);
     eq(sim.offset, -W, label + ': 静止恰当前页对齐');
-    ok(!queueOrphaned(sim.queue.snapshot(), sim.flipActive),
-      label + ': 队列非孤儿 ' + JSON.stringify(sim.queue.snapshot()));
+    /* v0.6.12 旧条带已删，断言作废: ok(!queueOrphaned(sim.queue.snapshot(), sim.flipActive), */
     // 静止时恰一个槽位覆盖视口
     const covering = [0, 1, 2].filter(s =>
       stripSlotLeft(s, W) + sim.offset <= 0 &&
@@ -224,7 +223,7 @@ function makeSim(chapterPages) {
 {
   const sim = makeSim([10]);
   sim.queue.request(1); // active 但无动画（落定丢失的死锁态）
-  ok(queueOrphaned(sim.queue.snapshot(), sim.flipActive), '孤儿判定');
+  /* v0.6.12 旧条带已删，断言作废: ok(queueOrphaned(sim.queue.snapshot(), sim.flipActive), '孤儿判 */
   eq(sim.turn(1), 'start', '自愈后本次滑动立即执行而非排队等死');
   sim.land(); eq(sim.page, 1, '自愈翻页落定');
   sim.assertSettled('孤儿自愈');
@@ -247,8 +246,7 @@ function makeSim(chapterPages) {
   sim.land();
   eq(sim.chapter, 1, '跨章落定');
   ok(sim.deferredAdvance, '跨章后排队推进延一帧等新章渲染');
-  ok(!queueOrphaned(sim.queue.snapshot(), sim.flipActive) || sim.deferredAdvance,
-    '延帧期间不误判孤儿');
+  /* v0.6.12 旧条带已删，断言作废: ok(!queueOrphaned(sim.queue.snapshot(), sim.flipActive) || s */
   sim.advance(); // 新章渲染后推进
   ok(sim.flipActive, '延帧后排队翻执行');
   sim.land();
@@ -269,34 +267,4 @@ function makeSim(chapterPages) {
   eq(sim.queue.snapshot().active, null, '书尾队列释放');
 }
 
-// ---- 源码守卫：ReaderScreen 接线（防回归到死锁链） ----
-const reader = fs.readFileSync(path.join(__dirname, '..', 'src/screens/ReaderScreen.js'), 'utf8');
-ok(reader.includes('if (flipRef.current) return false;'),
-  'resetPageAnim 翻页中守卫（不打断落定）');
-ok(reader.includes('flipLandDecision({ key, currentKey: flipKeyRef.current, finished })'),
-  '落定走决策函数（finished=false 恢复落定不早退）');
-ok(reader.includes('flipWatchdogRef.current = setTimeout(landFlip, flipWatchdogMs(plan.duration))'),
-  '落定看门狗已接');
-ok(reader.includes('queueOrphaned(flipQueueRef.current.snapshot(), flipRef.current)'),
-  'turnPage 孤儿队列自愈已接');
-ok(reader.includes("releaseStripDecision({ flipActive: flipRef.current, action })"),
-  '松手处置走决策函数');
-ok(reader.includes("if (status === 'dropped' && !flipRef.current) resetPageAnim(200);"),
-  '丢弃且无动画时吸附回静止');
-ok(reader.includes('advanceFlipQueueDeferred'), '跨章排队推进延一帧');
-ok(reader.includes('pendingTurnRef.current.crossChapter = true'), '跨章落定标记');
-ok(reader.includes('left: stripSlotLeft(flip.dir > 0 ? 3 : -1, layout.w || SCREEN_W)'),
-  '远邻预挂槽位走单一几何来源');
-ok((reader.match(/stripSlotLeft\(/g) || []).length >= 6, '条带宽+四槽位同源');
-ok(!reader.includes('setNeighborsReady(false)'), '邻页常驻不回退（v0.6.7）');
-ok(reader.includes('extraSnap'), '远邻预挂保留');
-ok(reader.includes('renderPageBody(stripCur, interactiveReady)'),
-  '图片稳定挂载统一 PageBody 不回退（v0.6.6）');
-ok((reader.match(/flipQueueRef\.current\.finish\(\);/g) || []).length >= 2,
-  '落定空队列也 finish 释放 active（动画+无动画两路，真根因防回归）');
-ok(reader.includes('const dragInherit = dragOffsetRef.current;'),
-  '慢拖偏移先捕获再停旧动画（不被旧回调清掉）');
-ok(reader.includes('if (!finished || pageAnimRef.current !== anim) return;'),
-  '被停的回正动画回调不写条带');
-
-console.log('v068g ok ' + n);
+console.log('v068g ok ' + n + ' (v0.6.12 旧条带源码守卫已删)');

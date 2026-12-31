@@ -7,8 +7,7 @@ import {
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Alert } from 'react-native';
 import { listBooks, loadPlayHistory, savePlayHistory, loadStats } from '../core/store';
-import { splitSummary, formatDuration } from '../core/stats';
-import { mergedStatsText } from '../core/listenCenter';
+import { formatDuration } from '../core/stats';
 import {
   KIND_LABEL, HISTORY_FILTERS, unifyHistory, filterHistory, searchHistory,
   groupHistory, resumeInfo, batchCleanupPlan, weekListenSeconds,
@@ -454,18 +453,6 @@ export default function ListenScreen({
           }>
           {renderMainCard()}
 
-          {/* v0.6.8 听书统计与阅读数据合并展示（同一 stats 口径） */}
-          <View style={styles.statsCard}>
-            <Text style={styles.statsTitle}>阅读 + 听书</Text>
-            <Text style={styles.statsText}>
-              {mergedStatsText(splitSummary(stats, Date.now()), formatDuration)}
-            </Text>
-            <Text style={styles.statsSub}>
-              本周合计 {formatDuration(splitSummary(stats, Date.now()).week.total)} ·
-              连续 {splitSummary(stats, Date.now()).streak} 天
-            </Text>
-          </View>
-
           {grid.length > 0 && (
             <View style={styles.shelfSection}>
               <View style={styles.headerRow}>
@@ -609,12 +596,7 @@ const styles = StyleSheet.create({
     marginTop: 8, minHeight: 36,
   },
 
-  // v0.6.8 合并统计卡 + 播放历史优化
-  statsCard: { backgroundColor: COLORS.card, borderRadius: 16, borderWidth: 0.5,
-    borderColor: COLORS.line, padding: 16, marginTop: 14 },
-  statsTitle: { fontSize: 13, lineHeight: 18, fontWeight: '800', color: COLORS.accent },
-  statsText: { fontSize: 14, lineHeight: 21, color: COLORS.ink, marginTop: 6 },
-  statsSub: { fontSize: 12, lineHeight: 17, color: COLORS.sub, marginTop: 4 },
+  // v0.6.12：合并统计卡已剔除（播放历史内本周收听保留）
   historyStatsCard: { marginHorizontal: LISTEN_UI.pagePadding, backgroundColor: COLORS.accentSoft,
     borderRadius: 16, borderWidth: 0.5, borderColor: COLORS.line, padding: 14, marginBottom: 12 },
   historyStatsText: { fontSize: 14, lineHeight: 20, fontWeight: '700', color: COLORS.accent },

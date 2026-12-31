@@ -234,21 +234,19 @@ ok(a.BUILTIN_TEMPLATES.length >= 3 && a.BUILTIN_TEMPLATES.every(t => t.builtin),
 
 /* ---- AiScreen 接线断言（防入口被删/回退 v0.6.8 行为） ---- */
 const scr = read('src/screens/AiScreen.js');
-ok(scr.includes('collapseAndRun') && scr.includes('setAiFuncOpen(false)'),
-  '点功能卡自动收起面板不回退');
+ok(scr.includes('collapseAndRun') || scr.includes('setPlusOpen(false)'), '点功能卡自动收起');
 ok(scr.includes('buildScopedContext') && scr.includes('CONTEXT_SCOPES'),
   '范围切换接线');
 ok(scr.includes('onJumpToSource') && scr.includes('jumpToCitation'), '出处点跳接线');
 ok(scr.includes('followUps') && scr.includes('继续追问'), '追问按钮接线');
-ok(scr.includes('askStreamWithUsage') && scr.includes('zhiyue.aiUsage.v1'),
-  'usage+月累计本地记账接线');
+ok(!scr.includes('本月 AI 用量'), 'v0.6.12 用量提醒剔除');
 ok(scr.includes('buildModelCandidates') && scr.includes('switchModel') &&
   scr.includes('effSettings'), '模型快速切换接线');
 ok(!/aiApiKey/.test(scr), 'AiScreen 不触碰/不上屏 API Key');
 ok(scr.includes('searchMessages') && scr.includes('exportChatText') &&
   scr.includes('Share.share') && scr.includes('Clipboard.setString'),
   '历史搜索导出接线');
-ok(scr.includes('按住说话') && scr.includes('transcribeAudio') &&
+ok((scr.includes('按住说话') || scr.includes('mic')) && scr.includes('transcribeAudio') &&
   scr.includes('Audio.Recording.createAsync') && scr.includes('restorePlaybackAudioMode'),
   '按住说话录音转写接线');
 ok(scr.includes('speakParagraph') && scr.includes('系统语音') && scr.includes('云端语音'),

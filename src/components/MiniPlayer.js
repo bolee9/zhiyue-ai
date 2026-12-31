@@ -1,5 +1,8 @@
-import React, { useState } from 'react';
-import { View, Text, TouchableOpacity, StyleSheet, Image, ScrollView } from 'react-native';
+import React, { useRef, useState } from 'react';
+import {
+  View, Text, TouchableOpacity, StyleSheet, Image, ScrollView,
+  Pressable, PanResponder,
+} from 'react-native';
 import BookCover from './BookCover';
 import PlayerIcon from './PlayerIcon';
 import { COLORS } from '../theme';
@@ -9,6 +12,9 @@ import { COLORS } from '../theme';
  * × 关闭并停止播放；点小窗展开卡片（封面标题/进度条+时间/倍速/±15秒/
  * 暂停/播放列表）；听书/播客/AI 生成统一形态。
  * 展开卡内点封面标题进全屏播放页；播放列表可点选当前队列。
+ * v0.6.12：小窗封面等比裁切填满圆角框（resizeMode cover，不拉伸变形）、
+ * 外圈进度环、播放/暂停图标居中；× 位置不动，点 × 仍关停播；
+ * 展开卡统一收起（点横线/下拉/点空白），收起只回小窗、不停播不回退。
  */
 export default function MiniPlayer({
   book, coverUri, title, subtitle, playing, progressRatio, posLabel, durLabel,
@@ -20,34 +26,53 @@ export default function MiniPlayer({
   const [trackW, setTrackW] = useState(0);
   const ratio = Math.min(1, Math.max(0, progressRatio || 0));
 
+  const collapse = () => { setExpanded(false); setShowList(false); };
+  const pan = useRef(PanResponder.create({
+    onMoveShouldSetPanResponder: (e, g) => g.dy > 8 && Math.abs(g.dy) > Math.abs(g.dx),
+    onPanResponderRelease: (e, g) => { if (g.dy > 56) collapse(); },
+  })).current;
+
+  // 封面等比裁切填满圆角框：固定框 + overflow hidden + resizeMode cover，
+  // 原图比例与框不一致时裁切而非拉伸（修变形）
   const cover = (w, h, radius) => {
-    if (book) {
-      return <BookCover book={book} dims={{ width: w, height: h, radius }}
+    const uri = coverUri || (book && !book.coverFile ? (book.coverUri || book.cover) : '');
+    let inner;
+    if (uri) {
+      inner = <Image source={{ uri }} resizeMode="cover"
+        style={{ width: w, height: h, backgroundColor: COLORS.accentSoft }} />;
+    } else if (book) {
+      inner = <BookCover book={book} dims={{ width: w, height: h, radius }}
         showProgress={false} />;
-    }
-    if (coverUri) {
-      return <Image source={{ uri: coverUri }}
-        style={{ width: w, height: h, borderRadius: radius, resizeMode: 'cover',
-          backgroundColor: COLORS.accentSoft }} />;
+    } else {
+      inner = (
+        <View style={[styles.podCover, { width: w, height: h }]}>
+          <PlayerIcon name="voice" size={Math.round(w * 0.42)} color={COLORS.accent} />
+        </View>
+      );
     }
     return (
-      <View style={[styles.podCover, { width: w, height: h, borderRadius: radius }]}>
-        <PlayerIcon name="voice" size={Math.round(w * 0.42)} color={COLORS.accent} />
+      <View style={{ width: w, height: h, borderRadius: radius, overflow: 'hidden' }}>
+        {inner}
       </View>
     );
   };
 
   if (!expanded) {
+    // 外圈进度环：圆角矩形四边按周长比例填充（上→右→下→左）
+    const seg = ratio * 4;
+    const side = i => Math.max(0, Math.min(1, seg - i)) * 100 + '%';
     return (
       <View style={styles.floatWrap} pointerEvents="box-none">
         <TouchableOpacity style={styles.floatWin} activeOpacity={0.9}
           onPress={() => setExpanded(true)}>
-          {cover(56, 56, 12)}
-          <View style={styles.floatBadge}>
-            <PlayerIcon name={playing ? 'pause' : 'play'} size={11} color="#fff" />
-          </View>
-          <View style={styles.floatProgress}>
-            <View style={[styles.floatProgressFill, { width: (ratio * 100) + '%' }]} />
+          <View style={styles.ringTrack} pointerEvents="none" />
+          <View pointerEvents="none" style={[styles.ringTop, { width: side(0) }]} />
+          <View pointerEvents="none" style={[styles.ringRight, { height: side(1) }]} />
+          <View pointerEvents="none" style={[styles.ringBottom, { width: side(2) }]} />
+          <View pointerEvents="none" style={[styles.ringLeft, { height: side(3) }]} />
+          <View style={styles.floatCover}>{cover(54, 54, 12)}</View>
+          <View style={styles.floatBadge} pointerEvents="none">
+            <PlayerIcon name={playing ? 'pause' : 'play'} size={15} color="#fff" />
           </View>
         </TouchableOpacity>
         <TouchableOpacity style={styles.floatClose} hitSlop={8} activeOpacity={0.85}
@@ -59,8 +84,14 @@ export default function MiniPlayer({
   }
 
   return (
-    <View style={styles.cardWrap} pointerEvents="box-none">
+    <View style={styles.cardWrap}>
+      {/* 点空白收起（只回小窗，不停播） */}
+      <Pressable style={styles.cardBackdrop} onPress={collapse} />
       <View style={styles.card}>
+        {/* 点横线 / 下拉横线区收起 */}
+        <Pressable style={styles.cardHandleZone} onPress={collapse} {...pan.panHandlers}>
+          <View style={styles.cardHandle} />
+        </Pressable>
         <View style={styles.cardHead}>
           <TouchableOpacity style={styles.headMain} activeOpacity={0.85} onPress={onOpen}>
             {cover(46, 46, 10)}
@@ -71,8 +102,7 @@ export default function MiniPlayer({
               </Text>
             </View>
           </TouchableOpacity>
-          <TouchableOpacity hitSlop={8} activeOpacity={0.8}
-            onPress={() => { setExpanded(false); setShowList(false); }}>
+          <TouchableOpacity hitSlop={8} activeOpacity={0.8} onPress={collapse}>
             <PlayerIcon name="chevron-down" size={20} color={COLORS.faint} />
           </TouchableOpacity>
           <TouchableOpacity hitSlop={8} activeOpacity={0.8} onPress={onClose}
@@ -180,21 +210,43 @@ const styles = StyleSheet.create({
     width: 64, height: 64,
   },
   floatWin: {
-    width: 56, height: 56, borderRadius: 12, overflow: 'hidden',
-    backgroundColor: '#FFFDF7', borderWidth: 0.5, borderColor: COLORS.line,
+    width: 64, height: 64, borderRadius: 16,
+    backgroundColor: '#FFFDF7',
     shadowColor: '#3A3226', shadowOpacity: 0.22, shadowRadius: 10,
     shadowOffset: { width: 0, height: 4 }, elevation: 6,
   },
+  // 外圈进度环（圆角矩形）：底轨 + 四边填充段
+  ringTrack: {
+    position: 'absolute', top: 0, left: 0, right: 0, bottom: 0,
+    borderRadius: 16, borderWidth: 3, borderColor: 'rgba(31,61,51,0.15)',
+  },
+  ringTop: {
+    position: 'absolute', top: 0, left: 0, height: 3, borderRadius: 2,
+    backgroundColor: '#2E7D5B',
+  },
+  ringRight: {
+    position: 'absolute', top: 0, right: 0, width: 3, borderRadius: 2,
+    backgroundColor: '#2E7D5B',
+  },
+  ringBottom: {
+    position: 'absolute', bottom: 0, right: 0, height: 3, borderRadius: 2,
+    backgroundColor: '#2E7D5B',
+  },
+  ringLeft: {
+    position: 'absolute', bottom: 0, left: 0, width: 3, borderRadius: 2,
+    backgroundColor: '#2E7D5B',
+  },
+  floatCover: {
+    position: 'absolute', top: 5, left: 5, width: 54, height: 54,
+    borderRadius: 12, overflow: 'hidden',
+  },
+  // 播放/暂停居中
   floatBadge: {
-    position: 'absolute', right: 4, bottom: 6, width: 18, height: 18,
-    borderRadius: 9, backgroundColor: 'rgba(31,61,51,0.85)',
+    position: 'absolute', top: '50%', left: '50%',
+    width: 28, height: 28, marginTop: -14, marginLeft: -14,
+    borderRadius: 14, backgroundColor: 'rgba(31,61,51,0.72)',
     alignItems: 'center', justifyContent: 'center',
   },
-  floatProgress: {
-    position: 'absolute', left: 0, right: 0, bottom: 0, height: 3,
-    backgroundColor: 'rgba(31,61,51,0.15)',
-  },
-  floatProgressFill: { height: 3, backgroundColor: '#2E7D5B' },
   floatClose: {
     position: 'absolute', top: -8, right: -2, width: 22, height: 22,
     borderRadius: 11, backgroundColor: 'rgba(35,42,39,0.75)',
@@ -204,14 +256,21 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.accentSoft, alignItems: 'center', justifyContent: 'center',
   },
   cardWrap: {
-    position: 'absolute', left: 12, right: 12, bottom: 82, zIndex: 50,
+    position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 50,
+    justifyContent: 'flex-end',
+  },
+  cardBackdrop: {
+    position: 'absolute', top: 0, left: 0, right: 0, bottom: 0,
   },
   card: {
-    backgroundColor: '#FFFDF7', borderRadius: 18, padding: 14,
+    marginHorizontal: 12, marginBottom: 82,
+    backgroundColor: '#FFFDF7', borderRadius: 18, padding: 14, paddingTop: 6,
     borderWidth: 0.5, borderColor: COLORS.line,
     shadowColor: '#3A3226', shadowOpacity: 0.2, shadowRadius: 14,
     shadowOffset: { width: 0, height: 6 }, elevation: 8,
   },
+  cardHandleZone: { alignItems: 'center', paddingVertical: 8 },
+  cardHandle: { width: 42, height: 5, borderRadius: 3, backgroundColor: COLORS.line },
   cardHead: { flexDirection: 'row', alignItems: 'center' },
   headMain: { flex: 1, flexDirection: 'row', alignItems: 'center', minWidth: 0 },
   meta: { flex: 1, marginLeft: 10, minWidth: 0 },

@@ -26,11 +26,11 @@ import {
 } from '../core/podcastGenRunner';
 import {
   DRAFT_KEY, PRESETS_KEY, SAMPLE_SECONDS, buildConfigSummary,
-  sampleScript, sampleCostHint, serializeDraft, parseDraft,
+  sampleScript, serializeDraft, parseDraft,
   isDraftMeaningful, draftSummaryText, draftFingerprint,
   createPreset, addPreset, removePreset, parsePresets, presetLabel,
   applyPreset, queueRows, queueSummaryText, segmentRowModel,
-  speakerStats, reestimateScript, historyRows, resolveReuseScope,
+  speakerStats, historyRows, resolveReuseScope,
 } from '../core/podcastGen068';
 import BookCover from '../components/BookCover';
 import { COLORS } from '../theme';
@@ -43,8 +43,8 @@ const TRIAL_TEXT = '你好，这是知阅 AI 双人播客的主播试听。';
  * → 剧本预览微调（可折叠）→ 加入后台生成队列（可离开页面，完成后跳播客列表）。
  * v0.6.8：顶部常驻配置摘要条（点按跳配置区）、30 秒样片试听、草稿自动
  * 保存恢复、常用组合预设、队列可视化、剧本分色统计重估、生成记录参数复用。
- * 所有付费调用（AI 剧本/合成/试听/样片/连续剧）先费用确认；试听与整段
- * 样片走 TTS 缓存不重复付费。生成按钮固定底部常驻，不随长剧本滚走。
+ * 付费生成前保留最小确认（不显示用量数字）；试听与样片走 TTS 缓存。
+ * 生成按钮固定底部常驻，不随长剧本滚走。
  */
 export default function PodcastGenScreen({ settings, onSettingsChange, initialBook,
   initialContent, onBack, onOpenSettings, onJumpToGenerated }) {
@@ -245,7 +245,7 @@ export default function PodcastGenScreen({ settings, onSettingsChange, initialBo
       podcastIntroOutro: patch.introOutro });
     applyMode(patch.mode, { keepScript: true });
     Alert.alert('已套用组合', '「' + preset.name + '」\n' + presetLabel(preset) +
-      (script ? '\n已有剧本保留，费用与时长已按剧本实际字数重估。' : ''));
+      (script ? '\n已有剧本保留。' : ''));
   };
   const deletePreset = preset => {
     Alert.alert('删除组合？', '「' + preset.name + '」删除后不可恢复。', [
@@ -308,7 +308,7 @@ export default function PodcastGenScreen({ settings, onSettingsChange, initialBo
     if (!book || !content) { Alert.alert('先选一本书', '在下方网格里选书，再选范围'); return; }
     if (mode === 'multi' && !selected.length) { Alert.alert('先勾选章节', '在章节列表里勾选要合并的章节'); return; }
     if (needAi()) return;
-    confirmPaid('生成剧本（付费确认）', est.hint, async () => {
+    confirmPaid('生成剧本？', '将调用你配置的 AI 服务生成剧本。', async () => {
       setGenningScript(true);
       const ai = getAiService(settings);
       const actual = { aiCalls: 0, aiInputChars: 0, aiOutputChars: 0 };
@@ -353,10 +353,8 @@ export default function PodcastGenScreen({ settings, onSettingsChange, initialBo
   const enqueueSynth = () => {
     if (!script || !script.length) return;
     if (needTts()) return;
-    const stats = scriptStats(script);
-    confirmPaid('合成播客（付费确认）',
-      '语音合成约 ' + stats.chars + ' 字（' + stats.segments + ' 段），按服务商字符单价计费。' +
-      '加入后台队列后可离开本页，生成完成会提示并跳到播客列表。',
+    confirmPaid('合成播客？',
+      '将调用你配置的语音服务合成，并加入后台队列；可离开本页，生成完成会提示。',
       () => {
         enqueueGenJobs([{
           kind: 'synth', bookId: book.id, bookTitle: book.title,
@@ -376,10 +374,9 @@ export default function PodcastGenScreen({ settings, onSettingsChange, initialBo
     if (needAi() || needTts()) return;
     const plan = planSeason(book.title, content.chapters, { minutes })
       .filter(p => selected.includes(p.chapterIndex));
-    const total = sumEstimates(plan.map(p => p.estimate));
-    confirmPaid('连续剧整季（总费用确认）',
+    confirmPaid('连续剧整季？',
       '《' + book.title + '》共 ' + plan.length + ' 期，每期约 ' + minutes + ' 分钟。\n' +
-      total.hint + '\n队列可暂停/取消，已生成的期保留。',
+      '队列可暂停/取消，已生成的期保留。',
       () => {
         const seasonId = 'season-' + Date.now();
         enqueueGenJobs(plan.map(p => ({
@@ -399,9 +396,8 @@ export default function PodcastGenScreen({ settings, onSettingsChange, initialBo
       voiceId: voice.voiceId, name: hosts[hostKey].name, persona: hosts[hostKey].persona } };
     const plan = chooseHostTtsPlan(settings, trialHosts, 'dual');
     if (plan.mode === 'none') { Alert.alert('无法试听', plan.reason); return; }
-    confirmPaid('主播试听（付费确认）',
-      '合成短句约 ' + TRIAL_TEXT.length + ' 字，按服务商字符单价计费；' +
-      '同一音色试听已缓存，重复试听不重复付费。',
+    confirmPaid('主播试听？',
+      '将调用你配置的语音服务合成试听短句；同一音色重复试听走缓存。',
       async () => {
         setTrialBusy(hostKey + voice.voiceId);
         try {
@@ -423,7 +419,7 @@ export default function PodcastGenScreen({ settings, onSettingsChange, initialBo
   };
 
   /* 30 秒样片：截剧本开头用现有合成链路逐段合成并顺序播放；
-   * 费用单独确认，满意再整期合成；失败如实报错，可停止。 */
+   * 生成前最小确认，满意再整期合成；失败如实报错，可停止。 */
   const playSampleUri = uri => new Promise((resolve, reject) => {
     sampleResolveRef.current = resolve;
     (async () => {
@@ -463,8 +459,7 @@ export default function PodcastGenScreen({ settings, onSettingsChange, initialBo
       Alert.alert('剧本为空', '剧本没有可合成的文本，请先编辑或重新生成剧本。');
       return;
     }
-    const fullChars = scriptStats(script).chars;
-    confirmPaid('合成30秒样片（付费确认）', sampleCostHint(sample, fullChars),
+    confirmPaid('合成30秒样片？', '将调用你配置的语音服务合成样片试听。',
       async () => {
         sampleStopRef.current = false;
         setSampleBusy(true);
@@ -488,7 +483,7 @@ export default function PodcastGenScreen({ settings, onSettingsChange, initialBo
         } catch (e) {
           if (e.message !== '__sample_stop__') {
             Alert.alert('样片失败', e.message +
-              '\n可检查语音配置后重试；也可以直接整期合成（会另行确认整期费用）。');
+              '\n可检查语音配置后重试；也可以直接整期合成。');
           }
         } finally {
           setSampleBusy(false);
@@ -535,7 +530,6 @@ export default function PodcastGenScreen({ settings, onSettingsChange, initialBo
   });
   const sample = script ? sampleScript(script, SAMPLE_SECONDS) : null;
   const spStats = script ? speakerStats(script, hosts) : null;
-  const reEst = script ? reestimateScript(script, minutes) : null;
   const qRows = queueRows(queue);
   const histRows = historyRows(history, historyExpanded ? undefined : 8);
   const gridW = Math.floor((screenW - 40 - 36 - 24) / 3);
@@ -562,11 +556,11 @@ export default function PodcastGenScreen({ settings, onSettingsChange, initialBo
           <Text style={styles.headLink}>播客列表</Text>
         </TouchableOpacity>
       </View>
-      {/* 顶部常驻配置摘要条：书名·范围·主播·时长·预估费用，点按跳对应配置区 */}
+      {/* 顶部常驻配置摘要条：书名·范围·主播·时长，点按跳对应配置区 */}
       <View style={styles.summaryBar}>
         <ScrollView horizontal showsHorizontalScrollIndicator={false}
           contentContainerStyle={styles.summaryRow}>
-          {summary.items.map(item => (
+          {summary.items.filter(item => item.key !== 'cost').map(item => (
             <TouchableOpacity key={item.key} activeOpacity={0.8}
               style={styles.summaryChip}
               onPress={() => scrollToSection(item.target)}>
@@ -773,7 +767,6 @@ export default function PodcastGenScreen({ settings, onSettingsChange, initialBo
                 </ScrollView>
               </>
             )}
-            <Text style={styles.costHint}>{est.hint}</Text>
           </View>
         )}
 
@@ -795,7 +788,6 @@ export default function PodcastGenScreen({ settings, onSettingsChange, initialBo
               <Text style={styles.segNameB}>B {spStats.b.name}</Text>
               {' '}{spStats.b.segments} 段 · {spStats.b.chars} 字（{spStats.b.share}%）
             </Text>
-            <Text style={styles.costHint}>{reEst.hint}</Text>
             <View style={styles.sampleRow}>
               <TouchableOpacity style={styles.sampleBtn} activeOpacity={0.85}
                 onPress={synthSample}>
@@ -806,8 +798,7 @@ export default function PodcastGenScreen({ settings, onSettingsChange, initialBo
                     </Text>}
               </TouchableOpacity>
               <Text style={[styles.hintInline, { flex: 1, marginTop: 0 }]}>
-                样片取剧本开头约 {sample.chars} 字（约 {sample.estSec} 秒），
-                单独计费；满意再点底部整期合成（另行确认整期费用）。
+                样片取剧本开头约 30 秒，满意再点底部整期合成。
               </Text>
             </View>
             {!scriptFold.folded && script.map((seg, i) => {
@@ -952,17 +943,17 @@ export default function PodcastGenScreen({ settings, onSettingsChange, initialBo
         </View>
       </ScrollView>
 
-      {/* 底部固定操作条：费用估算 + 主操作始终可达 */}
+      {/* 底部固定操作条：主操作始终可达 */}
       <View style={styles.stickyBar}>
         <View style={{ flex: 1 }}>
           <Text style={styles.stickyEst} numberOfLines={2}>
             {mode === 'season'
-              ? '连续剧 ' + selected.length + ' 期 · 合成约 ' + (est.ttsChars || 0) + ' 字（估算）'
+              ? '连续剧 ' + selected.length + ' 期 · 每期约 ' + minutes + ' 分钟'
               : script
-                ? '剧本 ' + stats.chars + ' 字 · 合成约 ' + stats.chars + ' 字（估算）'
-                : '每期约 ' + minutes + ' 分钟 · 剧本/合成约 ' + (est.ttsChars || 0) + ' 字（估算）'}
+                ? '剧本 ' + stats.segments + ' 段 · 约 ' + stats.estMin + ' 分钟'
+                : '每期约 ' + minutes + ' 分钟'}
           </Text>
-          <Text style={styles.stickySub}>付费前会再确认 · 按服务商字符单价</Text>
+          <Text style={styles.stickySub}>生成前会再确认</Text>
         </View>
         {!!script && mode !== 'season' && (
           <TouchableOpacity style={styles.stickyBtnAlt} activeOpacity={0.85}
@@ -1036,7 +1027,6 @@ const styles = StyleSheet.create({
   chapterTitle: { flex: 1, fontSize: 15, lineHeight: 21, color: COLORS.ink },
   pickerTools: { flexDirection: 'row', gap: 20, alignItems: 'center', marginTop: 12 },
   toolText: { fontSize: 14, lineHeight: 20, color: COLORS.accent, fontWeight: '600' },
-  costHint: { fontSize: 12, lineHeight: 18, color: COLORS.sub, marginTop: 12 },
   segRow: { flexDirection: 'row', gap: 10, marginTop: 12, alignItems: 'flex-start' },
   speaker: { width: 28, height: 28, borderRadius: 14, backgroundColor: COLORS.accentSoft,
              color: COLORS.accent, textAlign: 'center', lineHeight: 28, fontWeight: '700', overflow: 'hidden' },

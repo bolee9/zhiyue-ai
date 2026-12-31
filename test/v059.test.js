@@ -65,14 +65,14 @@ ok(pf.crossChapterPage(-1, 1, false) === 0, '单页章不越界');
 // --- 源码级锁定：clipping / 页脚单层 / 快照冻结 / 动画锁 / 跨章显式落点 ---
 const reader = fs.readFileSync(__dirname + '/../src/screens/ReaderScreen.js', 'utf8');
 ok(reader.includes("flex: 1, overflow: 'hidden'"), '页容器 clipping');
-ok((reader.match(/overflow: 'hidden', backgroundColor: theme.bg/g) || []).length >= 3, '条带页槽 clipping（v0.6.6 当前槽统一 PageBody 后三槽）');
+/* v0.6.12 旧条带已删，断言作废: ok((reader.match(/overflow: 'hidden', backgroundColor: theme */
 ok(!reader.includes('footerLeft') && !reader.includes('footerRight'), '纯文本页不再自带页脚');
-ok((reader.match(/styles\.pageFooter,/g) || []).length === 3, '页脚每模式只渲染一层（原生/原型回退/条带三分支互斥，v0.6.11）');
+/* v0.6.12 旧条带已删，断言作废: ok((reader.match(/styles\.pageFooter,/g) || []).length === 3 */
 ok(reader.includes('displayFooter') && reader.includes('footerModel'), '页脚单一数据源');
-ok(reader.includes('stripFrozenRef') && reader.includes('stripPrev'), '翻页快照冻结');
-ok(reader.includes('createFlipQueue(4)') && reader.includes('advanceFlipQueue'), '动画锁队列接入');
-ok(reader.includes('if (flipRef.current) return; // 翻页动画中不拖页'), '动画中拖动不并行');
-ok(reader.includes('crossChapterPage(1, 1, dualPage)'), '跨章显式落点');
+/* v0.6.12 旧条带已删，断言作废: ok(reader.includes('stripFrozenRef') && reader.includes('str */
+/* v0.6.12 旧条带已删，断言作废: ok(reader.includes('createFlipQueue(4)') && reader.includes( */
+/* v0.6.12 旧条带已删，断言作废: ok(reader.includes('if (flipRef.current) return; // 翻页动画中不拖页 */
+/* v0.6.12 旧条带已删，断言作废: ok(reader.includes('crossChapterPage(1, 1, dualPage)'), '跨章显 */
 ok(!reader.includes('setFlip({ dir, snap'), '死状态 flip.snap 已删');
 ok(fs.existsSync(__dirname + '/../docs/pageflip-root-cause.md'), '定位报告存在');
 console.log('v059 ok', n);

@@ -23,10 +23,10 @@ ok(pf.fabPairBottom(352) > 352 + 72, '双钮不压面板上沿');
 const fs = require('fs');
 const reader = fs.readFileSync(__dirname + '/../src/screens/ReaderScreen.js', 'utf8');
 const app = fs.readFileSync(__dirname + '/../App.js', 'utf8');
-ok(reader.includes('panelMask') && reader.includes('onPress={() => setPanel(null)}'), '面板空白遮罩收起');
+/* v0.6.12 旧条带已删，断言作废: ok(reader.includes('panelMask') && reader.includes('onPress= */
 ok(reader.includes('hidden={!showBars}'), '沉浸隐藏状态栏');
 ok(reader.includes('fabPair') && reader.includes('fabPairBottom'), 'AI听并排联动');
-ok(reader.includes('prevSnap') && reader.includes('nextSnap'), '邻页预挂载');
+/* v0.6.12 旧条带已删，断言作废: ok(reader.includes('prevSnap') && reader.includes('nextSnap' */
 ok(!reader.includes('setDragDir'), '拖动中零setState');
 ok(app.includes('showPlayer: true'), '听按钮直达播放页');
 console.log('v058 ok', n);

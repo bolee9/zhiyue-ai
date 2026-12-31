@@ -86,7 +86,14 @@ private fun nrColor(s: String?): Int {
   return Color.BLACK
 }
 
-/** 固定行高 Span（与 JS 锁定行高同一口径） */
+/**
+ * 固定行高 Span（与 JS 锁定行高同一口径）。
+ * v0.6.12 防缩守卫：只撑高、永不把行高缩到当前字体度量以下。
+ * 旧版无条件改成目标值，段间距 span（16dp）作用到段末行时把
+ * 正文行高（约31.5dp）缩回 16dp 小于字号，下一行压上来重叠
+ * （短段落密集处大面积重叠、长段落中间行正常）。多个 span
+ * 同行时先作用的撑高、后作用的若目标更小直接跳过，取最大值。
+ */
 private class FixedLineHeightSpan(private val heightPx: Int) : LineHeightSpan {
   override fun chooseHeight(
     text: CharSequence?, start: Int, end: Int,
@@ -95,6 +102,7 @@ private class FixedLineHeightSpan(private val heightPx: Int) : LineHeightSpan {
     if (fm == null) return
     val natural = fm.descent - fm.ascent
     if (natural <= 0) return
+    if (heightPx <= natural) return // 防缩：目标不大于现行高则不动
     val extra = heightPx - natural
     fm.ascent -= extra / 2
     fm.descent += extra - extra / 2
@@ -400,6 +408,24 @@ class NativeReaderView(context: Context, appContext: AppContext) :
       segments.add(seg.copy(attrStart = start, attrLength = sb.length - start))
     }
 
+    // v0.6.12 段/标题间距：独立空行承载间距。先 "\n" 结束上一行，
+    // 再放零宽字符成一空行，间距 span 只作用于零宽字符这一行，
+    // 不再污染段末行行高。字号压到 1px 使空行自然高度趋零，
+    // 行高由 FixedLineHeightSpan 精确撑到间距值。firstPiece 置
+    // false，下一 piece 的 appendPiece 会补 "\n" 结束空行；
+    // 间距在页尾时零宽空行即最后一行，高度即段后间距。
+    fun appendSpacing(spacingDp: Float) {
+      if (spacingDp <= 0) return
+      sb.append("\n")
+      val s = sb.length
+      sb.append("\u200B")
+      sb.setSpan(AbsoluteSizeSpan(1), s, sb.length,
+        Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+      sb.setSpan(FixedLineHeightSpan(max(dp(spacingDp), 1)), s, sb.length,
+        Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+      firstPiece = false // 下一 piece 补 "\n" 结束空行
+    }
+
     val title = page.optString("title")
     if (title.isNotEmpty()) {
       appendPiece(title, NRSegment(-1, 0, title.length, 0, 0, 1, null)) { b, s, e ->
@@ -408,14 +434,8 @@ class NativeReaderView(context: Context, appContext: AppContext) :
         b.setSpan(ForegroundColorSpan(style.textColor), s, e, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         b.setSpan(FixedLineHeightSpan(dp(30f)), s, e, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
       }
-      // 标题下间距
-      val s = sb.length
-      sb.append("\n")
-      sb.setSpan(AbsoluteSizeSpan(max(dp(16f), 1)), s, sb.length,
-        Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-      sb.setSpan(FixedLineHeightSpan(max(dp(16f), 1)), s, sb.length,
-        Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-      firstPiece = true
+      // 标题下间距（独立空行，见 appendSpacing）
+      appendSpacing(16f)
     }
 
     val items = page.optJSONArray("items") ?: JSONArray()
@@ -472,14 +492,8 @@ class NativeReaderView(context: Context, appContext: AppContext) :
         }
       }
       if (last && style.paraSpacing > 0) {
-        // 段间距：小字号空行（与 iOS paragraphSpacing 同语义）
-        sb.append("\n")
-        val s = sb.length - 1
-        sb.setSpan(AbsoluteSizeSpan(max(dp(style.paraSpacing), 1)), s, sb.length,
-          Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-        sb.setSpan(FixedLineHeightSpan(max(dp(style.paraSpacing), 1)), s, sb.length,
-          Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-        firstPiece = true
+        // 段间距：独立空行（与 iOS paragraphSpacing 同语义，v0.6.12）
+        appendSpacing(style.paraSpacing)
       }
     }
 

@@ -295,15 +295,14 @@ export const DEFAULT_SETTINGS = {
   // 智能语音开关默认值（默认关，播放器侧接入时读取）
   ttsDialogueVoice: false, ttsAdaptiveSpeed: false,
   aiBaseUrl: '', aiApiKey: '', aiModel: '',
-  readMode: 'page', // page 滑动翻页 | scroll 上下滚动
-  pageFlipStyle: 'slide', // slide 滑动 | sim 仿真 | none 无动画（v0.6.7）
+  readMode: 'page', // page 原生分页 | scroll 上下滚动
+  pageFlipStyle: 'native', // v0.6.12 起仅原生阅读，旧 sim/slide/none 加载时迁移
   firstLineIndent: 0, // 首行缩进字数 0 | 2（v0.5.7）
   readerBrightness: 1, // 阅读页亮度 0.3~1（页内遮罩，不改系统亮度）
   paperTexture: 'none', // 纸张纹理预设 key（core/readerChrome）
   readerPerBook: false, // 排版仅应用到当前书籍
   bookReaderSettings: {}, // bookId -> 排版覆盖（readerPerBook 开时生效）
   autoFlipSec: 0, // 自动翻页间隔秒 0=关
-  readerBrightnessGesture: true, // 左侧上下滑调亮度（翻页模式，页内遮罩）
   readerBrightnessFollowSystem: false, // 亮度跟随系统（关遮罩，不调暗）
   readerCustomPreset: null, // 用户保存的 Aa 预设 {fontSize,lineHeight,marginH}
   sourcesEnabled: {}, // 无内置书源：全部由用户在书源中心手动添加
@@ -339,6 +338,15 @@ export async function loadSettings() {
       featQuoteCard: true, featTranslation: true, featSourceAuto: true,
     });
     delete merged.featIntel; // 简报中心已删除，播客只在听书→播客
+  }
+  // v0.6.12 迁移：旧版翻页（仿真/滑动/无动画）已剔除，存量值迁原生，
+  // 阅读进度锚点（章/段）不动；单书排版覆盖里的旧值同样迁。
+  if (merged.pageFlipStyle !== 'native') merged.pageFlipStyle = 'native';
+  delete merged.readerBrightnessGesture; // v0.6.12 左侧上下滑调亮度已删
+  if (merged.bookReaderSettings) {
+    Object.values(merged.bookReaderSettings).forEach(o => {
+      if (o && o.pageFlipStyle && o.pageFlipStyle !== 'native') o.pageFlipStyle = 'native';
+    });
   }
   return migrateReaderLayout(migrateTtsSettings(migrateSettings(merged)));
 }

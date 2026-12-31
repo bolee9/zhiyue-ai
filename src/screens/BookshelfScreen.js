@@ -2,25 +2,65 @@ import React, { useEffect, useState, useCallback, useMemo, useRef } from 'react'
 import { SCREEN_GEO } from '../components/screenGeo';
 import {
   View, Text, FlatList, TouchableOpacity, StyleSheet, Alert, TextInput,
-  ActivityIndicator, ScrollView, Modal, Share, Platform,
+  ActivityIndicator, ScrollView, Modal, Share, Platform, Switch, Pressable,
+  PanResponder,
 } from 'react-native';
 import * as DocumentPicker from 'expo-document-picker';
 import * as FileSystem from 'expo-file-system';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   listBooks, importBook, deleteBook, deleteBooks, updateBook, updateBooks, loadBookContent,
+  loadStats, loadVocab,
 } from '../core/store';
 import { sortBooks, filterBooks, bookStatus, STATUS_LABEL, relativeTime, lastReadTime } from '../core/library';
 import {
-  continueReadingBook, continueReadingModel, progressBadge, syncBadge,
+  progressBadge, syncBadge,
   groupBooksBySeries, shelfRows, seriesSummary,
   findDuplicateCandidates, createImportQueue, nextQueued, startQueueItem,
   completeQueueItem, failQueueItem, cancelQueueItem, cancelPendingQueue,
   retryFailedQueue, queueSummary, QUEUE_STATUS_LABEL,
-  activeFilterCount, validateBookEdit, coverFileName, bookDetailRows,
+  validateBookEdit, coverFileName, bookDetailRows,
   buildBookExportText, exportFileName,
 } from '../core/shelf068';
+import {
+  readingSpeed, estimateRemaining, inReadingBooks,
+  dailyReview, seededPick, orderQueue, moveInQueue, nextBookRecommendation,
+  deriveReadingHistory, applyHistoryTombstones, groupReadingHistory, historyEntryKey,
+  buildRecapInput, recapPrompt, recapCostNote,
+} from '../core/reading068';
+import { askAi, isAiConfigured } from '../core/ai';
+import { formatDuration } from '../core/stats';
 import BookCover from '../components/BookCover';
-import { COLORS, formatChars } from '../theme';
+import { COLORS, formatChars, bookProgressRatio } from '../theme';
+
+// v0.6.12 合并页持久化键（沿用阅读页旧键，队列/历史/前情回顾开关不丢）
+const KEY_RECAP = 'zhiyue068.recapEnabled';
+const KEY_QUEUE = 'zhiyue068.readQueue';
+const KEY_HIST_DELETED = 'zhiyue068.readingHistoryDeleted';
+const KEY_REVIEW_DISMISSED = 'zhiyue0612.dailyReviewDismissed';
+
+/**
+ * v0.6.12 底部卡片统一收起（本组）：点横线 / 下拉横线区 / 点空白遮罩，
+ * 三种方式都关闭。onClose 只关面板，不触发面板内业务动作。
+ */
+function SheetShell({ visible, onClose, children }) {
+  const pan = useRef(PanResponder.create({
+    onMoveShouldSetPanResponder: (e, g) => g.dy > 8 && Math.abs(g.dy) > Math.abs(g.dx),
+    onPanResponderRelease: (e, g) => { if (g.dy > 56) onClose(); },
+  })).current;
+  return (
+    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
+      <Pressable style={styles.modalMask} onPress={onClose}>
+        <Pressable style={styles.sheet} onPress={() => {}}>
+          <Pressable style={styles.sheetHandleZone} onPress={onClose} {...pan.panHandlers}>
+            <View style={styles.sheetHandle} />
+          </Pressable>
+          {children}
+        </Pressable>
+      </Pressable>
+    </Modal>
+  );
+}
 
 const CATEGORIES = ['未分类', '小说', '社科', '科技', '商业', '其他'];
 const STATUS_FILTERS = [
@@ -33,24 +73,28 @@ const SORTS = [
 ];
 
 /**
- * 书架（v0.6.8 八项）：继续阅读大卡 / 封面进度与同步角标 / 筛选收起 /
- * 长按菜单补全（改名作者、换封面、导出、详情）/ 系列折叠 / 重复检测 /
- * 导入队列。新增可选 props（不传也能用，见报告集成清单）：
- * - fileSyncedFps: string[] 已同步文件指纹清单（同步角标判「已同步」）
- * - syncEnabled: boolean 同步是否开启（false 时角标恒为仅本地/正文未下载）
- * - onExportBook(book): 自定义导出（如系统文件分享）；不传走内置文本导出
- * - onChangeCover(book): 自定义换封面；不传走内置选图存本地
- * - onDownloadBook(book): 正文未下载时点击继续阅读的下载回调；不传走 onOpen（App 层已有提示）
+ * 书架+阅读合并页（v0.6.12，底部四栏之「书架」）：
+ * 顶栏标题+搜索+导入 / 继续阅读横滑卡（无在读隐藏，逻辑迁自原阅读页
+ * 在读卡，含预计剩余、继续阅读·续听、AI 前情回顾）/ 每日回顾条
+ * （可永久关闭，持久化）/ 筛选胶囊吸顶（固定在列表上方不随滚动）/
+ * 藏书网格（进度/长按/系列折叠保留，书名排序走 zh 拼音序）/
+ * 阅读队列与阅读历史收右上角菜单。原阅读页顶部今日目标卡整张剔除，
+ * 不带入合并页。
+ * 可选 props：fileSyncedFps / syncEnabled / onExportBook /
+ * onChangeCover / onDownloadBook（同 v0.6.8）；onGoDiscover /
+ * onGoVocab / onGoNotes / onRecap / vocabItems / highlights /
+ * readingHistory / onDeleteHistory（迁自原阅读页）。
  */
 export default function BookshelfScreen({
   settings, onSettingsChange, onOpen, onListen, onAiAssist, onRoundtable, refreshKey,
   fileSyncedFps = [], syncEnabled, onExportBook, onChangeCover, onDownloadBook,
+  onGoDiscover, onGoVocab, onGoNotes,
+  onRecap, vocabItems, highlights, readingHistory, onDeleteHistory,
 }) {
   const [books, setBooks] = useState([]);
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState('全部');
   const [status, setStatus] = useState('all');
-  const [filterOpen, setFilterOpen] = useState(false);
   const [collapsedSeries, setCollapsedSeries] = useState(new Set());
   const [selectMode, setSelectMode] = useState(false);
   const [selected, setSelected] = useState(new Set());
@@ -59,9 +103,33 @@ export default function BookshelfScreen({
   const queueRef = useRef([]);
   const [editState, setEditState] = useState(null); // {book,title,author,error,saving}
   const [detailState, setDetailState] = useState(null); // {book,rows}
+  // —— 迁自原阅读页的状态 ——
+  const [stats, setStats] = useState({ days: {} });
+  const [vocab, setVocab] = useState([]);
+  const [recapOn, setRecapOn] = useState(settings.featRecap068 === true);
+  const [recapByBook, setRecapByBook] = useState({});
+  const [queueIds, setQueueIds] = useState([]);
+  const [histDeleted, setHistDeleted] = useState({});
+  const [reviewDismissed, setReviewDismissed] = useState(true); // 读到持久化前先不闪现
+  const [panel, setPanel] = useState(null); // null | menu | readQueue | history
 
   const refresh = useCallback(async () => setBooks(await listBooks()), []);
-  useEffect(() => { refresh(); }, [refresh, refreshKey]);
+  const refreshContinue = useCallback(async () => {
+    const [st, vc, recapRaw, queueRaw, delRaw, dismissedRaw] = await Promise.all([
+      loadStats().catch(() => ({ days: {} })),
+      vocabItems ? Promise.resolve(vocabItems) : loadVocab().catch(() => []),
+      AsyncStorage.getItem(KEY_RECAP).catch(() => null),
+      AsyncStorage.getItem(KEY_QUEUE).catch(() => null),
+      AsyncStorage.getItem(KEY_HIST_DELETED).catch(() => null),
+      AsyncStorage.getItem(KEY_REVIEW_DISMISSED).catch(() => null),
+    ]);
+    setStats(st); setVocab(vc || []);
+    if (settings.featRecap068 == null && recapRaw != null) setRecapOn(recapRaw === '1');
+    try { setQueueIds(JSON.parse(queueRaw) || []); } catch (e) { setQueueIds([]); }
+    try { setHistDeleted(JSON.parse(delRaw) || {}); } catch (e) { setHistDeleted({}); }
+    setReviewDismissed(dismissedRaw === '1');
+  }, [vocabItems, settings.featRecap068]);
+  useEffect(() => { refresh(); refreshContinue(); }, [refresh, refreshContinue, refreshKey]);
 
   const view = settings.shelfView || 'grid';
   const sort = settings.shelfSort || 'recentRead';
@@ -69,11 +137,25 @@ export default function BookshelfScreen({
     () => sortBooks(filterBooks(books, { status, category, query }), sort),
     [books, status, category, query, sort]);
   const cats = [...new Set(books.map(b => b.category || '未分类'))].filter(c => c !== '全部');
-  const filterCount = activeFilterCount({ status, category, query });
-  const continueModel = useMemo(() => {
-    if (query.trim() || status !== 'all' || category !== '全部' || selectMode) return null;
-    return continueReadingModel(continueReadingBook(books));
-  }, [books, query, status, category, selectMode]);
+  const filtering = !!(query.trim() || status !== 'all' || category !== '全部' || selectMode);
+  // 继续阅读横滑卡（原阅读页在读卡逻辑）：无在读隐藏；搜索/筛选/多选时让位结果
+  const reading = filtering ? [] : inReadingBooks(books, 8);
+  const speed = readingSpeed(stats, books);
+  const review = dailyReview({ books, vocab });
+  const reviewHighlight = highlights
+    ? (seededPick(highlights, 'hl:' + review.dateKey, 1)[0] || null)
+    : review.highlight;
+  const showReview = !filtering && !reviewDismissed &&
+    !!(reviewHighlight || review.vocabItem || review.dueCount > 0);
+  const readQueue = orderQueue(books, queueIds);
+  const hasFinished = books.some(b => bookStatus(b) === 'finished');
+  const recommendation = nextBookRecommendation(books, queueIds, null);
+  const histEntries = applyHistoryTombstones(
+    readingHistory
+      ? readingHistory.map(e => ({ ...e, key: historyEntryKey(e) }))
+      : deriveReadingHistory(books),
+    histDeleted);
+  const histGroups = groupReadingHistory(histEntries, Date.now());
   const rows = useMemo(
     () => shelfRows(groupBooksBySeries(shown), collapsedSeries, view === 'grid' ? 3 : 1),
     [shown, collapsedSeries, view]);
@@ -305,6 +387,85 @@ export default function BookshelfScreen({
     });
   };
 
+  /* ---------- 迁自原阅读页：前情回顾 / 每日回顾关闭 / 队列 / 历史 ---------- */
+  const toggleRecap = v => {
+    setRecapOn(v);
+    AsyncStorage.setItem(KEY_RECAP, v ? '1' : '0').catch(() => {});
+  };
+
+  /* AI 前情回顾：默认关；开启后点按先费用确认，再调用 AI（付费调用前必确认） */
+  const doRecap = async book => {
+    const setState = patch => setRecapByBook(prev => ({
+      ...prev, [book.id]: { ...(prev[book.id] || {}), ...patch },
+    }));
+    let input = null;
+    if (!onRecap) {
+      let content = null;
+      try { content = await loadBookContent(book.id); } catch (e) { /* 下方统一提示 */ }
+      input = buildRecapInput(book, content);
+      if (!input) {
+        Alert.alert('暂无可回顾内容', '这本书刚开始读（第一章开头），读过一些后再来生成前情回顾。');
+        return;
+      }
+      if (!isAiConfigured(settings)) {
+        Alert.alert('未配置 AI 服务', '请到「我的 → 设置 → AI 服务」填写 API 地址、Key 和模型名后再生成前情回顾。');
+        return;
+      }
+    }
+    Alert.alert('生成 AI 前情回顾？',
+      onRecap
+        ? '将调用 AI 服务生成《' + book.title + '》的前情回顾，按服务商 token 价格计费（通常一次几分钱以内，以服务商账单为准）。继续？'
+        : recapCostNote(input),
+      [
+        { text: '取消', style: 'cancel' },
+        { text: '生成', onPress: async () => {
+          setState({ loading: true, error: '' });
+          try {
+            const text = onRecap
+              ? await onRecap(book)
+              : await askAi(settings, [{ role: 'user', content: recapPrompt(book, input) }]);
+            setState({ loading: false, text: String(text || '').trim() });
+          } catch (e) {
+            setState({ loading: false, error: '生成失败：' + (e.message || e) });
+          }
+        } },
+      ]);
+  };
+
+  const dismissReviewForever = () => {
+    Alert.alert('永久关闭每日回顾？', '关闭后书架页不再显示每日回顾条。', [
+      { text: '取消', style: 'cancel' },
+      { text: '永久关闭', style: 'destructive', onPress: () => {
+        setReviewDismissed(true);
+        AsyncStorage.setItem(KEY_REVIEW_DISMISSED, '1').catch(() => {});
+      } },
+    ]);
+  };
+
+  const moveQueue = (book, dir) => {
+    const ids = readQueue.map(b => b.id);
+    const next = moveInQueue(ids, book.id, dir);
+    setQueueIds(next);
+    AsyncStorage.setItem(KEY_QUEUE, JSON.stringify(next)).catch(() => {});
+  };
+
+  const deleteHistory = entry => {
+    Alert.alert('删除这条阅读历史？', '只从历史列表移除，不删书、不清阅读进度。', [
+      { text: '取消', style: 'cancel' },
+      { text: '删除', style: 'destructive', onPress: () => {
+        const next = { ...histDeleted, [historyEntryKey(entry)]: Date.now() };
+        setHistDeleted(next);
+        AsyncStorage.setItem(KEY_HIST_DELETED, JSON.stringify(next)).catch(() => {});
+        if (onDeleteHistory) onDeleteHistory(entry);
+      } },
+    ]);
+  };
+
+  const openHistoryBook = entry => {
+    const book = entry.book || books.find(b => b.id === (entry.bookId || entry.key));
+    if (book) { setPanel(null); onOpen(book); }
+  };
+
   /* ---------- 渲染 ---------- */
   const renderGridCell = item => {
     const badge = progressBadge(item);
@@ -405,31 +566,126 @@ export default function BookshelfScreen({
     return <View>{row.books.map(renderListItem)}</View>;
   };
 
-  /* 1 顶部继续阅读大卡 */
-  const continueCard = continueModel ? (
-    <TouchableOpacity style={styles.continueCard} activeOpacity={0.88}
-      onPress={() => (continueModel.missingContent && onDownloadBook
-        ? onDownloadBook(continueModel.book) : onOpen(continueModel.book))}>
-      <View style={styles.continueCover}>
-        <BookCover book={continueModel.book} size="small" showProgress={false} />
-      </View>
-      <View style={{ flex: 1, marginLeft: 16 }}>
-        <Text style={styles.continueLabel}>继续阅读</Text>
-        <Text style={styles.continueTitle} numberOfLines={1}>{continueModel.book.title}</Text>
-        <Text style={styles.continueMeta} numberOfLines={1}>
-          {continueModel.positionLabel} · {relativeTime(continueModel.lastReadAt)}
-          {continueModel.missingContent ? ' · 正文未下载' : ''}
+  /* 继续阅读横滑卡（迁自原阅读页在读卡）：无在读整段隐藏 */
+  const continueSection = reading.length ? (
+    <View style={styles.continueSection}>
+      <View style={styles.continueHead}>
+        <Text style={styles.sectionLabel}>
+          继续阅读{reading.length > 1 ? '（' + reading.length + ' 本，左右滑动）' : ''}
         </Text>
-        <View style={styles.continueTrack}>
-          <View style={[styles.continueFill, { width: continueModel.percent + '%' }]} />
+        <View style={styles.recapToggle}>
+          <Text style={styles.recapToggleText}>AI 前情回顾</Text>
+          <Switch value={recapOn} onValueChange={toggleRecap}
+            trackColor={{ true: COLORS.accent, false: COLORS.line }} />
         </View>
       </View>
-      <View style={styles.continueBtn}>
-        <Text style={styles.continueBtnText}>
-          {continueModel.missingContent && onDownloadBook ? '下载' : continueModel.percent + '%'}
+      {recapOn && (
+        <Text style={styles.hintLine}>前情回顾点按才生成，生成前会先确认费用；不点不调用 AI、不产生费用。</Text>
+      )}
+      <ScrollView horizontal showsHorizontalScrollIndicator={false}
+        snapToInterval={316} decelerationRate="fast"
+        contentContainerStyle={styles.readingRow}>
+        {reading.map(book => {
+          const est = estimateRemaining(book, speed);
+          const recap = recapByBook[book.id] || {};
+          const missing = !!book.syncedOnly;
+          return (
+            <View key={book.id} style={styles.readingCard}>
+              <View style={styles.currentRow}>
+                <View style={styles.currentCover}><BookCover book={book} /></View>
+                <View style={{ flex: 1, marginLeft: 14 }}>
+                  <Text style={styles.currentTitle} numberOfLines={2}>{book.title}</Text>
+                  <Text style={styles.currentMeta} numberOfLines={1}>
+                    {book.author || '未知作者'} · {STATUS_LABEL[bookStatus(book)]}
+                    {missing ? ' · 正文未下载' : ''}
+                  </Text>
+                  <Text style={styles.currentMeta}>
+                    已读 {Math.round(bookProgressRatio(book) * 100)}%
+                    {lastReadTime(book) ? ' · ' + relativeTime(lastReadTime(book)) + '读过' : ''}
+                  </Text>
+                  {!!est.text && <Text style={styles.remainText}>{est.text}</Text>}
+                </View>
+              </View>
+              <View style={styles.progressTrack}>
+                <View style={[styles.progressFill,
+                  { width: Math.round(bookProgressRatio(book) * 100) + '%' }]} />
+              </View>
+              <Text style={styles.basisText}>{est.basis}</Text>
+              <View style={styles.currentActions}>
+                <TouchableOpacity style={styles.readBtn} activeOpacity={0.85}
+                  onPress={() => (missing && onDownloadBook
+                    ? onDownloadBook(book) : onOpen(book))}>
+                  <Text style={styles.readBtnText}>
+                    {missing && onDownloadBook ? '下载正文' : '继续阅读'}
+                  </Text>
+                </TouchableOpacity>
+                <TouchableOpacity style={styles.listenBtn} activeOpacity={0.85}
+                  onPress={() => onListen(book)}>
+                  <Text style={styles.listenBtnText}>▶ 续听</Text>
+                </TouchableOpacity>
+                {recapOn && (
+                  <TouchableOpacity style={styles.recapBtn} activeOpacity={0.85}
+                    disabled={recap.loading} onPress={() => doRecap(book)}>
+                    <Text style={styles.recapBtnText}>
+                      {recap.loading ? '生成中…' : (recap.text ? '重新回顾' : '前情回顾')}
+                    </Text>
+                  </TouchableOpacity>
+                )}
+              </View>
+              {recapOn && !!recap.text && (
+                <View style={styles.recapBox}>
+                  <Text style={styles.recapLabel}>AI 前情回顾</Text>
+                  <Text style={styles.recapText}>{recap.text}</Text>
+                </View>
+              )}
+              {recapOn && !!recap.error && <Text style={styles.errorText}>{recap.error}</Text>}
+            </View>
+          );
+        })}
+      </ScrollView>
+    </View>
+  ) : null;
+
+  /* 每日回顾条：随机划线 / 今日生词 / 到期提醒，× 永久关闭（持久化） */
+  const reviewStrip = showReview ? (
+    <View style={styles.reviewStrip}>
+      <TouchableOpacity style={{ flex: 1 }} activeOpacity={0.85}
+        onPress={() => {
+          if (review.dueCount > 0 && onGoVocab) { onGoVocab(); return; }
+          if (reviewHighlight) {
+            const book = books.find(b => b.id === reviewHighlight.bookId);
+            if (onGoNotes) onGoNotes(reviewHighlight);
+            else if (book) onOpen(book);
+          } else if (onGoVocab) onGoVocab();
+        }}>
+        <Text style={styles.reviewLabel}>
+          每日回顾{review.dueCount > 0 ? ' · ' + review.dueCount + ' 个生词到期' : ''}
         </Text>
-      </View>
-    </TouchableOpacity>
+        {!!reviewHighlight && (
+          <Text style={styles.reviewQuote} numberOfLines={2}>
+            「{reviewHighlight.excerpt}」——《{reviewHighlight.bookTitle}》
+          </Text>
+        )}
+        {!reviewHighlight && !!review.vocabItem && (
+          <Text style={styles.reviewQuote} numberOfLines={2}>
+            今日生词：{review.vocabItem.word}
+            {review.vocabItem.meaning ? ' · ' + review.vocabItem.meaning : ''}
+          </Text>
+        )}
+        {!!reviewHighlight && !!review.vocabItem && (
+          <Text style={styles.reviewSub} numberOfLines={1}>
+            今日生词：{review.vocabItem.word} · 生词本共 {review.vocabCount} 词
+          </Text>
+        )}
+      </TouchableOpacity>
+      <TouchableOpacity hitSlop={10} onPress={dismissReviewForever}>
+        <Text style={styles.reviewClose}>×</Text>
+      </TouchableOpacity>
+    </View>
+  ) : null;
+
+  const listHeader = (continueSection || reviewStrip) ? (
+    <View>{continueSection}{reviewStrip}</View>
   ) : null;
 
   return (
@@ -440,12 +696,10 @@ export default function BookshelfScreen({
           <Text style={styles.subLogo}>知阅 AI · 共 {books.length} 本</Text>
         </View>
         <View style={styles.headerActions}>
-          <TouchableOpacity style={styles.iconBtn} onPress={chooseSort} hitSlop={6}>
-            <Text style={styles.iconBtnText}>排序</Text>
-          </TouchableOpacity>
+          {/* 右上角菜单：阅读队列 / 阅读历史 / 排序 / 网格切换 */}
           <TouchableOpacity style={styles.iconBtn} hitSlop={6}
-            onPress={() => onSettingsChange({ ...settings, shelfView: view === 'grid' ? 'list' : 'grid' })}>
-            <Text style={styles.iconBtnText}>{view === 'grid' ? '列表' : '网格'}</Text>
+            onPress={() => setPanel('menu')}>
+            <Text style={styles.iconBtnText}>···</Text>
           </TouchableOpacity>
           <TouchableOpacity style={styles.addBtn} onPress={pickFile} disabled={importing}>
             <Text style={styles.addIcon}>＋</Text>
@@ -453,7 +707,7 @@ export default function BookshelfScreen({
         </View>
       </View>
 
-      {/* 3 压缩固定筛选区：搜索常驻，状态/分类收进筛选按钮 */}
+      {/* 顶栏搜索常驻；筛选胶囊吸顶（固定在列表上方，不随藏书滚动） */}
       <View style={styles.searchRow}>
         <View style={styles.searchWrap}>
           <Text style={styles.searchIcon}>⌕</Text>
@@ -465,52 +719,30 @@ export default function BookshelfScreen({
             </TouchableOpacity>
           )}
         </View>
-        <TouchableOpacity style={[styles.filterBtn, filterOpen && styles.filterBtnOn]}
-          onPress={() => setFilterOpen(!filterOpen)} hitSlop={6}>
-          <Text style={[styles.filterBtnText, filterOpen && styles.filterBtnTextOn]}>
-            筛选{filterCount ? ' · ' + filterCount : ''} {filterOpen ? '▴' : '▾'}
-          </Text>
-        </TouchableOpacity>
       </View>
-      {!filterOpen && (status !== 'all' || category !== '全部') && (
-        <View style={styles.activeFilterRow}>
-          <Text style={styles.activeFilterText} numberOfLines={1}>
-            正在看：{[
-              status !== 'all' ? STATUS_FILTERS.find(s => s.key === status).label : '',
-              category !== '全部' ? category : '',
-            ].filter(Boolean).join(' · ')}（{shown.length} 本）
-          </Text>
-          <TouchableOpacity hitSlop={8}
-            onPress={() => { setStatus('all'); setCategory('全部'); }}>
-            <Text style={styles.clearFilter}>清除</Text>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.chipRow}
+        contentContainerStyle={{ paddingLeft: 20, paddingRight: 36, paddingVertical: 3, alignItems: 'center' }}>
+        {STATUS_FILTERS.map(s => (
+          <TouchableOpacity key={s.key} onPress={() => setStatus(s.key)}
+            style={[styles.catChip, status === s.key && styles.catChipOn]}>
+            <Text style={[styles.catText, status === s.key && styles.catTextOn]}>{s.label}</Text>
           </TouchableOpacity>
-        </View>
-      )}
-      {filterOpen && (
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.chipRow}
-          contentContainerStyle={{ paddingLeft: 20, paddingRight: 36, paddingVertical: 3, alignItems: 'center' }}>
-          {STATUS_FILTERS.map(s => (
-            <TouchableOpacity key={s.key} onPress={() => setStatus(s.key)}
-              style={[styles.catChip, status === s.key && styles.catChipOn]}>
-              <Text style={[styles.catText, status === s.key && styles.catTextOn]}>{s.label}</Text>
-            </TouchableOpacity>
-          ))}
-          <View style={styles.chipDivider} />
-          {cats.map(c => (
-            <TouchableOpacity key={c} onPress={() => setCategory(category === c ? '全部' : c)}
-              style={[styles.catChip, category === c && styles.catChipOn]}>
-              <Text style={[styles.catText, category === c && styles.catTextOn]}>{c}</Text>
-            </TouchableOpacity>
-          ))}
-        </ScrollView>
-      )}
+        ))}
+        <View style={styles.chipDivider} />
+        {cats.map(c => (
+          <TouchableOpacity key={c} onPress={() => setCategory(category === c ? '全部' : c)}
+            style={[styles.catChip, category === c && styles.catChipOn]}>
+            <Text style={[styles.catText, category === c && styles.catTextOn]}>{c}</Text>
+          </TouchableOpacity>
+        ))}
+      </ScrollView>
 
       <FlatList
         key={view}
         data={shown.length ? rows : []}
         keyExtractor={r => r.key}
         contentContainerStyle={view === 'grid' ? styles.grid : styles.list}
-        ListHeaderComponent={continueCard}
+        ListHeaderComponent={listHeader}
         ListEmptyComponent={
           <View style={styles.emptyWrap}>
             <Text style={styles.emptyMark}>知</Text>
@@ -562,11 +794,153 @@ export default function BookshelfScreen({
         </TouchableOpacity>
       )}
 
+      {/* 右上角菜单（阅读队列/历史收纳处） */}
+      <SheetShell visible={panel === 'menu'} onClose={() => setPanel(null)}>
+        <Text style={styles.sheetTitle}>书架菜单</Text>
+        <TouchableOpacity style={styles.menuRow} activeOpacity={0.8}
+          onPress={() => setPanel('readQueue')}>
+          <Text style={styles.menuRowText}>阅读队列</Text>
+          <Text style={styles.menuRowSub}>{readQueue.length} 本 ›</Text>
+        </TouchableOpacity>
+        <TouchableOpacity style={styles.menuRow} activeOpacity={0.8}
+          onPress={() => setPanel('history')}>
+          <Text style={styles.menuRowText}>阅读历史</Text>
+          <Text style={styles.menuRowSub}>{histEntries.length} 条 ›</Text>
+        </TouchableOpacity>
+        <TouchableOpacity style={styles.menuRow} activeOpacity={0.8}
+          onPress={() => { setPanel(null); chooseSort(); }}>
+          <Text style={styles.menuRowText}>排序方式</Text>
+          <Text style={styles.menuRowSub}>
+            {(SORTS.find(s => s.key === sort) || {}).label} ›
+          </Text>
+        </TouchableOpacity>
+        <TouchableOpacity style={styles.menuRow} activeOpacity={0.8}
+          onPress={() => {
+            onSettingsChange({ ...settings, shelfView: view === 'grid' ? 'list' : 'grid' });
+            setPanel(null);
+          }}>
+          <Text style={styles.menuRowText}>{view === 'grid' ? '切换为列表' : '切换为网格'}</Text>
+          <Text style={styles.menuRowSub}>›</Text>
+        </TouchableOpacity>
+        {!!onGoDiscover && (
+          <TouchableOpacity style={styles.menuRow} activeOpacity={0.8}
+            onPress={() => { setPanel(null); onGoDiscover(); }}>
+            <Text style={styles.menuRowText}>去发现找书</Text>
+            <Text style={styles.menuRowSub}>›</Text>
+          </TouchableOpacity>
+        )}
+      </SheetShell>
+
+      {/* 阅读队列（迁自原阅读页，含下一本推荐） */}
+      <SheetShell visible={panel === 'readQueue'} onClose={() => setPanel(null)}>
+        <Text style={styles.sheetTitle}>阅读队列</Text>
+        {!!recommendation && (hasFinished || bookStatus(recommendation.book) === 'todo') && (
+          <View style={styles.recommendCard}>
+            <Text style={styles.recommendLabel}>
+              {hasFinished ? '读完一本，下一本推荐' : '下一本推荐'} · {recommendation.reason}
+            </Text>
+            <View style={[styles.rowBetween, { marginTop: 8 }]}>
+              <Text style={[styles.historyTitle, { flex: 1 }]} numberOfLines={1}>
+                《{recommendation.book.title}》
+              </Text>
+              <TouchableOpacity style={styles.smallBtn} activeOpacity={0.85}
+                onPress={() => { setPanel(null); onOpen(recommendation.book); }}>
+                <Text style={styles.smallBtnText}>开始阅读</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        )}
+        {readQueue.length ? (
+          <ScrollView style={{ maxHeight: 420 }}>
+            {readQueue.slice(0, 10).map((book, i) => (
+              <View key={book.id} style={[styles.queueRow2, i > 0 && styles.queueRowBorder]}>
+                <Text style={styles.queueIndex}>{i + 1}</Text>
+                <TouchableOpacity style={{ flex: 1 }} activeOpacity={0.8}
+                  onPress={() => { setPanel(null); onOpen(book); }}>
+                  <Text style={styles.historyTitle} numberOfLines={1}>{book.title}</Text>
+                  <Text style={styles.currentMeta}>
+                    {STATUS_LABEL[bookStatus(book)]}
+                    {bookStatus(book) === 'reading'
+                      ? ' · 已读 ' + Math.round(bookProgressRatio(book) * 100) + '%'
+                      : ''}
+                  </Text>
+                </TouchableOpacity>
+                <TouchableOpacity hitSlop={8} disabled={i === 0}
+                  onPress={() => moveQueue(book, -1)}>
+                  <Text style={[styles.moveBtn, i === 0 && styles.moveBtnOff]}>↑</Text>
+                </TouchableOpacity>
+                <TouchableOpacity hitSlop={8} disabled={i === readQueue.length - 1}
+                  onPress={() => moveQueue(book, 1)}>
+                  <Text style={[styles.moveBtn,
+                    i === readQueue.length - 1 && styles.moveBtnOff]}>↓</Text>
+                </TouchableOpacity>
+              </View>
+            ))}
+            {readQueue.length > 10 && (
+              <Text style={styles.currentMeta}>队列共 {readQueue.length} 本，只显示前 10 本</Text>
+            )}
+          </ScrollView>
+        ) : (
+          <Text style={styles.sheetEmpty}>阅读队列还是空的。</Text>
+        )}
+      </SheetShell>
+
+      {/* 阅读历史（迁自原阅读页，按日期分组可删单条） */}
+      <SheetShell visible={panel === 'history'} onClose={() => setPanel(null)}>
+        <Text style={styles.sheetTitle}>阅读历史</Text>
+        {histGroups.length ? (
+          <ScrollView style={{ maxHeight: 480 }}>
+            {histGroups.map(group => (
+              <View key={group.label}>
+                <Text style={styles.groupLabel}>
+                  {group.label}
+                  {group.totalSeconds != null ? ' · 共 ' + formatDuration(group.totalSeconds) : ''}
+                  {group.totalPages != null ? ' · ' + group.totalPages + ' 页' : ''}
+                </Text>
+                {group.items.map(entry => (
+                  <View key={historyEntryKey(entry)} style={styles.historyItem}>
+                    <TouchableOpacity style={styles.historyMain} activeOpacity={0.8}
+                      onPress={() => openHistoryBook(entry)}>
+                      {!!entry.book && (
+                        <View style={{ width: 36 }}>
+                          <BookCover book={entry.book} size="mini" showProgress={false} />
+                        </View>
+                      )}
+                      <View style={{ flex: 1, marginLeft: entry.book ? 14 : 0 }}>
+                        <Text style={styles.historyTitle} numberOfLines={1}>{entry.title}</Text>
+                        <Text style={styles.currentMeta}>
+                          {[
+                            entry.status ? STATUS_LABEL[entry.status] : null,
+                            entry.ratio != null
+                              ? '已读 ' + Math.round(entry.ratio * 100) + '%' : null,
+                            entry.seconds != null ? formatDuration(entry.seconds) : null,
+                            entry.pages != null ? entry.pages + ' 页' : null,
+                            entry.at ? relativeTime(entry.at) : null,
+                          ].filter(Boolean).join(' · ')}
+                        </Text>
+                        {entry.ratio != null && (
+                          <View style={styles.progressTrack}>
+                            <View style={[styles.progressFill,
+                              { width: Math.round(entry.ratio * 100) + '%' }]} />
+                          </View>
+                        )}
+                      </View>
+                    </TouchableOpacity>
+                    <TouchableOpacity hitSlop={10} onPress={() => deleteHistory(entry)}>
+                      <Text style={styles.historyDel}>✕</Text>
+                    </TouchableOpacity>
+                  </View>
+                ))}
+              </View>
+            ))}
+          </ScrollView>
+        ) : (
+          <Text style={styles.sheetEmpty}>还没有阅读历史，打开一本书读一会儿就会记录在这里。</Text>
+        )}
+      </SheetShell>
+
       {/* 7 导入队列面板 */}
-      <Modal visible={queueOpen} transparent animationType="slide"
-        onRequestClose={() => setQueueOpen(false)}>
-        <View style={styles.modalMask}>
-          <View style={styles.sheet}>
+      <SheetShell visible={queueOpen} onClose={() => setQueueOpen(false)}>
             <Text style={styles.sheetTitle}>
               导入队列 {qSummary.settled}/{qSummary.total}
             </Text>
@@ -617,15 +991,13 @@ export default function BookshelfScreen({
             {importing && (
               <Text style={styles.sheetHint}>正在导入的一本无法中断，排队中的可取消</Text>
             )}
-          </View>
-        </View>
-      </Modal>
+      </SheetShell>
 
-      {/* 4 改书名/作者 */}
+      {/* 4 改书名/作者（点空白收起） */}
       <Modal visible={!!editState} transparent animationType="fade"
         onRequestClose={() => setEditState(null)}>
-        <View style={styles.modalMaskCenter}>
-          <View style={styles.dialog}>
+        <Pressable style={styles.modalMaskCenter} onPress={() => setEditState(null)}>
+          <Pressable style={styles.dialog} onPress={() => {}}>
             <Text style={styles.sheetTitle}>改书名 / 作者</Text>
             <Text style={styles.fieldLabel}>书名</Text>
             <TextInput style={styles.field} value={editState ? editState.title : ''}
@@ -646,34 +1018,29 @@ export default function BookshelfScreen({
                 <Text style={styles.sheetBtn}>{editState && editState.saving ? '保存中…' : '保存'}</Text>
               </TouchableOpacity>
             </View>
-          </View>
-        </View>
+          </Pressable>
+        </Pressable>
       </Modal>
 
       {/* 4 书籍详情 */}
-      <Modal visible={!!detailState} transparent animationType="slide"
-        onRequestClose={() => setDetailState(null)}>
-        <View style={styles.modalMask}>
-          <View style={styles.sheet}>
-            <Text style={styles.sheetTitle} numberOfLines={2}>
-              {detailState ? detailState.book.title : ''}
-            </Text>
-            <ScrollView style={{ maxHeight: 420 }}>
-              {(detailState ? detailState.rows : []).map(r => (
-                <View key={r.label} style={styles.detailRow}>
-                  <Text style={styles.detailLabel}>{r.label}</Text>
-                  <Text style={styles.detailValue}>{r.value}</Text>
-                </View>
-              ))}
-            </ScrollView>
-            <View style={styles.sheetActions}>
-              <TouchableOpacity onPress={() => setDetailState(null)}>
-                <Text style={styles.sheetBtn}>关闭</Text>
-              </TouchableOpacity>
+      <SheetShell visible={!!detailState} onClose={() => setDetailState(null)}>
+        <Text style={styles.sheetTitle} numberOfLines={2}>
+          {detailState ? detailState.book.title : ''}
+        </Text>
+        <ScrollView style={{ maxHeight: 420 }}>
+          {(detailState ? detailState.rows : []).map(r => (
+            <View key={r.label} style={styles.detailRow}>
+              <Text style={styles.detailLabel}>{r.label}</Text>
+              <Text style={styles.detailValue}>{r.value}</Text>
             </View>
-          </View>
+          ))}
+        </ScrollView>
+        <View style={styles.sheetActions}>
+          <TouchableOpacity onPress={() => setDetailState(null)}>
+            <Text style={styles.sheetBtn}>关闭</Text>
+          </TouchableOpacity>
         </View>
-      </Modal>
+      </SheetShell>
     </View>
   );
 }
@@ -819,4 +1186,77 @@ const styles = StyleSheet.create({
   detailLabel: { fontSize: 13, lineHeight: 18, color: COLORS.sub },
   detailValue: { fontSize: 13, lineHeight: 18, color: COLORS.ink, fontWeight: '600',
                  flexShrink: 1, textAlign: 'right', marginLeft: 20 },
+  // v0.6.12 合并页：继续阅读横滑卡 / 每日回顾条 / 菜单与队列历史面板
+  sheetHandleZone: { alignItems: 'center', paddingTop: 2, paddingBottom: 12,
+                     marginTop: -8 },
+  sheetHandle: { width: 42, height: 5, borderRadius: 3, backgroundColor: COLORS.line },
+  sheetEmpty: { fontSize: 14, lineHeight: 21, color: COLORS.sub, marginTop: 14 },
+  menuRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+             paddingVertical: 15, borderTopWidth: 0.5, borderTopColor: COLORS.line },
+  menuRowText: { fontSize: 16, lineHeight: 22, fontWeight: '600', color: COLORS.ink },
+  menuRowSub: { fontSize: 13, lineHeight: 18, color: COLORS.faint },
+  continueSection: { marginBottom: 6 },
+  continueHead: { flexDirection: 'row', alignItems: 'center',
+                  justifyContent: 'space-between', marginHorizontal: 8, marginBottom: 10 },
+  sectionLabel: { fontSize: 14, lineHeight: 20, fontWeight: '700', color: COLORS.accent },
+  hintLine: { fontSize: 12, lineHeight: 17, color: COLORS.sub,
+              marginHorizontal: 8, marginTop: -4, marginBottom: 10 },
+  recapToggle: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  recapToggleText: { fontSize: 13, lineHeight: 18, color: COLORS.sub, fontWeight: '600' },
+  readingRow: { paddingHorizontal: 6, gap: 16, paddingBottom: 4 },
+  readingCard: { width: 300, backgroundColor: '#FFFDF7', borderRadius: 18,
+                 borderWidth: 0.5, borderColor: COLORS.line, padding: 18 },
+  currentRow: { flexDirection: 'row' },
+  currentCover: { width: 76 },
+  currentTitle: { fontSize: 18, fontWeight: '700', color: COLORS.ink, lineHeight: 25 },
+  currentMeta: { fontSize: 13, lineHeight: 18, color: COLORS.sub, marginTop: 6 },
+  remainText: { fontSize: 13, lineHeight: 18, color: COLORS.accent, fontWeight: '700', marginTop: 6 },
+  basisText: { fontSize: 11, lineHeight: 15, color: COLORS.faint, marginTop: 6 },
+  currentActions: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginTop: 16 },
+  readBtn: { backgroundColor: COLORS.accent, borderRadius: 22, paddingHorizontal: 22, paddingVertical: 11 },
+  readBtnText: { color: '#fff', fontSize: 15, lineHeight: 21, fontWeight: '700' },
+  listenBtn: { borderWidth: 1, borderColor: COLORS.accent, borderRadius: 22,
+               paddingHorizontal: 18, paddingVertical: 11 },
+  listenBtnText: { color: COLORS.accent, fontSize: 15, lineHeight: 21, fontWeight: '600' },
+  recapBtn: { borderWidth: 1, borderColor: COLORS.gold, borderRadius: 22,
+              paddingHorizontal: 16, paddingVertical: 11 },
+  recapBtnText: { color: '#8A6A2B', fontSize: 14, lineHeight: 20, fontWeight: '600' },
+  recapBox: { backgroundColor: COLORS.accentSoft, borderRadius: 12, padding: 12, marginTop: 14 },
+  recapLabel: { fontSize: 12, lineHeight: 17, fontWeight: '700', color: COLORS.accent },
+  recapText: { fontSize: 14, lineHeight: 21, color: COLORS.ink, marginTop: 6 },
+  errorText: { fontSize: 13, lineHeight: 18, color: COLORS.danger, marginTop: 10 },
+  progressTrack: { height: 3, borderRadius: 2, backgroundColor: COLORS.accentSoft,
+                   marginTop: 10, overflow: 'hidden' },
+  progressFill: { height: 3, borderRadius: 2, backgroundColor: COLORS.accent },
+  reviewStrip: { flexDirection: 'row', alignItems: 'flex-start',
+                 backgroundColor: '#FBF3DF', borderRadius: 14,
+                 borderWidth: 0.5, borderColor: COLORS.line,
+                 paddingHorizontal: 14, paddingVertical: 12,
+                 marginHorizontal: 6, marginTop: 12, marginBottom: 14 },
+  reviewLabel: { fontSize: 11, lineHeight: 15, fontWeight: '700',
+                 color: '#8A6A2B', letterSpacing: 1 },
+  reviewQuote: { fontSize: 14, lineHeight: 20, color: COLORS.ink,
+                 fontWeight: '600', marginTop: 4 },
+  reviewSub: { fontSize: 12, lineHeight: 17, color: COLORS.sub, marginTop: 4 },
+  reviewClose: { fontSize: 20, lineHeight: 24, color: COLORS.faint,
+                 paddingHorizontal: 6, marginLeft: 8 },
+  rowBetween: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  recommendCard: { marginTop: 14, marginBottom: 6, backgroundColor: COLORS.accentSoft,
+                   borderRadius: 16, borderWidth: 0.5, borderColor: COLORS.line, padding: 16 },
+  recommendLabel: { fontSize: 12, lineHeight: 17, fontWeight: '700', color: COLORS.accent },
+  smallBtn: { backgroundColor: COLORS.accent, borderRadius: 18, paddingHorizontal: 16, paddingVertical: 8 },
+  smallBtnText: { color: '#fff', fontSize: 13, lineHeight: 18, fontWeight: '700' },
+  queueRow2: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 10 },
+  queueRowBorder: { borderTopWidth: 0.5, borderTopColor: COLORS.line },
+  queueIndex: { fontSize: 14, fontWeight: '700', color: COLORS.accent, width: 22, textAlign: 'center' },
+  moveBtn: { fontSize: 17, lineHeight: 24, color: COLORS.accent, paddingHorizontal: 6 },
+  moveBtnOff: { color: COLORS.faint, opacity: 0.4 },
+  groupLabel: { fontSize: 13, lineHeight: 18, fontWeight: '700', color: COLORS.sub,
+                marginTop: 16, marginBottom: 8 },
+  historyItem: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#FFFDF7',
+                 borderRadius: 14, borderWidth: 0.5, borderColor: COLORS.line,
+                 padding: 14, marginBottom: 10 },
+  historyMain: { flex: 1, flexDirection: 'row', alignItems: 'center' },
+  historyTitle: { fontSize: 16, lineHeight: 22, fontWeight: '600', color: COLORS.ink },
+  historyDel: { fontSize: 15, color: COLORS.faint, paddingHorizontal: 6, marginLeft: 8 },
 });

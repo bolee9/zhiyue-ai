@@ -63,36 +63,13 @@ const snap = bar.snapshotAaPreset({ fontSize: 20, lineHeight: 1.8, marginH: 24, 
 eq(snap.fontSize, 20); ok(!('theme' in snap), '预设只存字号/行距/边距');
 eq(bar.snapshotAaPreset({}).fontSize, 19, '非法回落舒适');
 
-/* ---- 10d 左侧亮度手势判定（不与翻页/选区/边缘返回冲突） ---- */
-const base = { x0: 40, dx: 2, dy: -60, enabled: true,
-  followSystem: false, barsOpen: false, selecting: false };
-eq(bar.classifyBrightnessGesture(base), 'brightness', '左窄区上滑接管');
-eq(bar.classifyBrightnessGesture({ ...base, x0: 20 }), 'none', '28内让边缘返回');
-eq(bar.classifyBrightnessGesture({ ...base, x0: 28 }), 'none', '边界28不接管');
-eq(bar.classifyBrightnessGesture({ ...base, x0: 56 }), 'brightness', '边界56接管');
-eq(bar.classifyBrightnessGesture({ ...base, x0: 90 }), 'none', '区外不接管');
-eq(bar.classifyBrightnessGesture({ ...base, dy: -10 }), 'none', '位移太小不接管');
-eq(bar.classifyBrightnessGesture({ ...base, dx: -80, dy: -40 }), 'none',
-  '水平主导是翻页不接管');
-eq(bar.classifyBrightnessGesture({ ...base, selecting: true }), 'none', '选区中不接管');
-eq(bar.classifyBrightnessGesture({ ...base, barsOpen: true }), 'none', '工具栏开不接管');
-eq(bar.classifyBrightnessGesture({ ...base, enabled: false }), 'none', '开关关不接管');
-eq(bar.classifyBrightnessGesture({ ...base, followSystem: true }), 'none', '跟随系统不接管');
-ok(bar.brightnessFromDrag(0.6, -300, 800) > 0.6, '上滑变亮');
-ok(bar.brightnessFromDrag(0.6, 300, 800) < 0.6, '下滑变暗');
-eq(bar.brightnessFromDrag(1, -9999, 800), 1, '亮度封顶1');
-eq(bar.brightnessFromDrag(0.3, 9999, 800), 0.3, '亮度下限0.3');
-
-/* ---- 10e 翻页方式四选 ---- */
-eq(bar.FLIP_MODES.map(m => m.label).join('/'), '仿真/滑动/无动画/上下滚动/原生阅读');
+/* ---- 10d/10e v0.6.12：左侧亮度手势剔除、旧翻页剔除 ---- */
+ok(!bar.classifyBrightnessGesture, '亮度手势判定已删');
+eq(bar.FLIP_MODES.map(m => m.label).join('/'), '原生阅读/上下滚动');
 eq(bar.flipModeOf({ readMode: 'scroll', pageFlipStyle: 'sim' }), 'scroll');
-eq(bar.flipModeOf({ readMode: 'page', pageFlipStyle: 'sim' }), 'sim');
-eq(bar.flipModeOf({ readMode: 'page', pageFlipStyle: 'none' }), 'none');
-eq(bar.flipModeOf({ readMode: 'page' }), 'slide', '旧设置默认滑动');
-eq(bar.settingsForFlipMode('none').pageFlipStyle, 'none');
+eq(bar.flipModeOf({ readMode: 'page', pageFlipStyle: 'sim' }), 'native', '旧仿真迁移原生');
+eq(bar.flipModeOf({ readMode: 'page' }), 'native', '缺省原生');
 eq(bar.settingsForFlipMode('scroll').readMode, 'scroll');
-eq(bar.flipModeOf({ readMode: 'page', ...bar.settingsForFlipMode('sim') }), 'sim',
-  '模式往返一致');
 
 /* ---- 10f/g 自动翻页档位 + 定时关闭 ---- */
 eq(bar.AUTO_FLIP_SPEEDS.join(','), '0,5,10,15,30,60');
@@ -135,18 +112,13 @@ ok(settingsSrc.includes('未登录时书籍、进度与笔记只保存在本地'
 
 /* ---- 接线断言：10 阅读栏 ---- */
 const reader = read('src/screens/ReaderScreen.js');
-ok(reader.includes('search-outline') && reader.includes('headset'),
-  '10b 书内搜索/听本章上提工具栏');
+ok(reader.includes('search-outline'), '10b 书内搜索顶栏（听书走悬浮球）');
 ok(reader.includes('progressTicks') && reader.includes('previewBubble'),
   '10a 章节刻度+拖动预览浮标');
 ok(reader.includes('松手跳转'), '10a 松手才跳');
 ok(reader.includes('AA_PRESETS') && reader.includes('保存当前为预设') &&
    reader.includes('当前自定义'), '10c 预设三套+保存+自定义标识');
-ok(reader.includes('classifyBrightnessGesture') &&
-   reader.includes('readerBrightnessFollowSystem') &&
-   reader.includes('不改变系统亮度'), '10d 亮度手势+跟随系统+如实标注');
-ok(reader.includes("pageFlipStyle || 'slide') === 'none'"),
-  '10e 无动画整页落定分支');
+ok(!reader.includes('classifyBrightnessGesture') && reader.includes('readerBrightnessFollowSystem'), 'v0.6.12 亮度手势删、跟随系统保留');
 ok(reader.includes('AUTO_FLIP_SPEEDS') && reader.includes('autoFlipPaused') &&
    reader.includes('点按暂停'), '10f 速度档位+点按暂停继续');
 ok(reader.includes('SLEEP_OPTIONS') && reader.includes('sleepDimmed') &&
@@ -159,9 +131,9 @@ ok(reader.includes('readerTextStyles') || reader.includes('readerTextStyle'),
 /* ---- 收尾：版本号统一 ---- */
 const appJson = JSON.parse(read('app.json'));
 const pkg = JSON.parse(read('package.json'));
-eq(appJson.expo.version, '0.6.11'); eq(pkg.version, '0.6.11');
-eq(appJson.expo.android.versionCode, 71);
-eq(appJson.expo.ios.buildNumber, '71');
+eq(appJson.expo.version, '0.6.12'); eq(pkg.version, '0.6.12');
+eq(appJson.expo.android.versionCode, 72);
+eq(appJson.expo.ios.buildNumber, '72');
 ok(pkg.scripts.test.includes('test/v067c.test.js'), 'v067c 入测试链');
 
 console.log('v067c ok (' + n + ' assertions)');

@@ -2,7 +2,7 @@
 /**
  * 知阅 AI — v0.6.7 第三批纯逻辑（可 node 测试）
  * 「我的」页账号/备份状态、每日目标环；阅读栏：进度刻度与拖动预览、
- * Aa 预设、左侧亮度手势判定、翻页方式、自动翻页档位、定时关闭、
+ * Aa 预设、翻页方式、自动翻页档位、定时关闭、
  * 目录章元信息。UI 只接线，判定全在这里。
  */
 
@@ -42,53 +42,34 @@ function snapshotAaPreset(settings) {
   };
 }
 
-/* ---------------- 翻页方式 ----------------
- * sim=仿真（条带 rotateY）/ slide=滑动（条带平移）/ none=无动画（整页
- * 直接落定）/ scroll=上下滚动（现有滚动模式）。命名与实现一一对应。 */
+/* ---------------- 翻页方式（v0.6.12 剔除旧版翻页） ----------------
+ * 只剩 native=原生阅读（原生文本引擎分页，默认）与
+ * scroll=上下滚动（连续滚动阅读方式保留）。
+ * 旧 JS 条带模式 sim/slide/none 与 v0.6.10 原型已删除：
+ * 存量设置里的旧值一律迁移为 native，进度锚点（章/段）不变。 */
 const FLIP_MODES = [
-  { key: 'sim', label: '仿真', desc: '翻页带透视倾斜' },
-  { key: 'slide', label: '滑动', desc: '整页左右平移' },
-  { key: 'none', label: '无动画', desc: '整页直接切换' },
-  { key: 'scroll', label: '上下滚动', desc: '连续上下滚动阅读' },
   { key: 'native', label: '原生阅读', desc: '原生文本引擎：流畅翻页、长按划线选区、听读高亮同步' },
+  { key: 'scroll', label: '上下滚动', desc: '连续上下滚动阅读' },
 ];
+const LEGACY_FLIP_STYLES = ['sim', 'slide', 'none', 'prototype'];
 function flipModeOf(settings) {
   const s = settings || {};
   if (s.readMode === 'scroll') return 'scroll';
-  if (s.pageFlipStyle === 'sim') return 'sim';
-  if (s.pageFlipStyle === 'none') return 'none';
-  if (s.pageFlipStyle === 'native') return 'native';
-  return 'slide';
+  return 'native'; // 含旧 sim/slide/none/缺省：自动迁移原生
 }
 function settingsForFlipMode(mode) {
-  if (mode === 'scroll') return { readMode: 'scroll' };
-  if (mode === 'sim') return { readMode: 'page', pageFlipStyle: 'sim' };
-  if (mode === 'none') return { readMode: 'page', pageFlipStyle: 'none' };
-  if (mode === 'native') return { readMode: 'page', pageFlipStyle: 'native' };
-  return { readMode: 'page', pageFlipStyle: 'slide' };
+  if (mode === 'scroll') return { readMode: 'scroll', pageFlipStyle: 'native' };
+  return { readMode: 'page', pageFlipStyle: 'native' };
+}
+/** 存量设置迁移：旧翻页样式 -> native；已是 native/scroll 原样返回同一引用语义的值 */
+function migrateFlipSettings(settings) {
+  const s = settings || {};
+  if (s.pageFlipStyle === 'native') return s;
+  return { ...s, pageFlipStyle: 'native' };
 }
 
-/* ---------------- 左侧上下滑调亮度 ----------------
- * 热区 x0 ∈ (28, 56]：28 以内让给左边缘右滑返回；垂直位移须明显
- * 大于水平（防误判翻页）；选区进行中/工具栏面板打开/跟随系统/开关
- * 关闭时不接管。亮度是页内遮罩透明度，不改系统亮度（UI 如实标注）。 */
-const BRIGHTNESS_ZONE = { minX: 28, maxX: 56, minDy: 24 };
-function classifyBrightnessGesture(g) {
-  const { x0, dx, dy, enabled, followSystem, barsOpen, selecting } = g || {};
-  if (!enabled || followSystem || barsOpen || selecting) return 'none';
-  if (!(x0 > BRIGHTNESS_ZONE.minX && x0 <= BRIGHTNESS_ZONE.maxX)) return 'none';
-  if (Math.abs(dy || 0) < BRIGHTNESS_ZONE.minDy) return 'none';
-  if (Math.abs(dy) <= Math.abs(dx || 0) * 1.5) return 'none';
-  return 'brightness';
-}
-/** 拖动位移 -> 亮度：上滑变亮、下滑变暗，滑满 60% 屏高走完 0.3~1 全程 */
-function brightnessFromDrag(startBrightness, dy, screenH) {
-  const start = Math.min(1, Math.max(0.3,
-    Number.isFinite(Number(startBrightness)) ? Number(startBrightness) : 1));
-  const span = Math.max(200, (screenH || 700) * 0.6);
-  const next = start - (dy || 0) / span * 0.7;
-  return Math.round(Math.min(1, Math.max(0.3, next)) * 100) / 100;
-}
+/* v0.6.12：左侧上下滑调亮度手势已删（开关与判定一并移除），
+ * 亮度只在阅读亮度面板用跟随系统开关 + 滑杆调节。 */
 
 /* ---------------- 自动翻页档位 ---------------- */
 const AUTO_FLIP_SPEEDS = [0, 5, 10, 15, 30, 60]; // 秒/页，0=关闭
@@ -211,8 +192,7 @@ function mineStatusModel(input) {
 
 module.exports = {
   AA_PRESETS, AA_KEYS, presetValues, matchesPreset, matchAaPreset, snapshotAaPreset,
-  FLIP_MODES, flipModeOf, settingsForFlipMode,
-  BRIGHTNESS_ZONE, classifyBrightnessGesture, brightnessFromDrag,
+  FLIP_MODES, LEGACY_FLIP_STYLES, flipModeOf, settingsForFlipMode, migrateFlipSettings,
   AUTO_FLIP_SPEEDS, autoFlipLabel,
   SLEEP_OPTIONS, sleepMinutes,
   chapterTicks, chapterPreview,

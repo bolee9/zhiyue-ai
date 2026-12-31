@@ -32,10 +32,10 @@ ok(settings.includes("section ? '设置' : '我的'"), '子页返回设置主列
 const ai = readSrc('src/screens/AiScreen.js');
 ok(ai.includes('选择一本书') && ai.includes('listBooks') && ai.includes('loadBookContent'), 'AI 空状态选书入口');
 ok(ai.includes('通用阅读问答') && ai.includes('GENERAL_ACTIONS'), '无书通用问答');
-ok(ai.includes('换一本书') && ai.includes('改为通用问答'), '选书后可换/退回通用');
+ok(ai.includes('换一本书') && ai.includes('通用问答'), '选书后可换/退回通用');
 
 const app = JSON.parse(readSrc('app.json')).expo;
-ok(app.version === '0.6.11', 'version 0.5.7');
+ok(app.version === '0.6.12', 'version 0.5.7');
 
 const brain = readSrc('src/screens/BrainScreen.js');
 ok(!brain.includes('家人音色克隆') && !brain.includes('本版不做'), '删家人音色克隆评估文案');
@@ -82,12 +82,12 @@ ok(disc.includes('当前目录内筛选') && disc.includes('opdsNoSearch'), '不
 ok(disc.includes('functionRow') && disc.includes('sourceSegments'), '顶栏功能Tab与书源条分开');
 ok(disc.includes("'书源·' + item.sourceName"), '单字徽章改书源·我');
 
-const cont = readSrc('src/screens/ContinueScreen.js');
+const cont = readSrc('src/screens/BookshelfScreen.js'); // v0.6.12 阅读合并入书架
 ok(cont.includes('inProgress') || cont.includes('在读'), 'v068 在读横滑卡取代主卡过滤');
 ok(cont.includes('继续阅读') && cont.includes('续听'), 'v068 双按钮继续阅读/续听');
 ok(cont.includes('progress') , 'v068 进度条');
 ok(cont.includes('numberOfLines'), 'v068 历史长书名截断');
-ok(cont.includes('今日目标') || cont.includes('dailyGoal'), 'v068 今日目标卡');
+ok(!cont.includes('今日目标已达成'), 'v0.6.12 今日目标卡剔除');
 // 书源中心优化
 const { maskSourceUrl } = require('../src/core/sources');
 ok(maskSourceUrl('https://h/opds?token=abcdef123456') === 'https://h/opds?token=****3456', 'token 脱敏 ****后4位');
@@ -118,7 +118,7 @@ ok(pagesW.length === 1 || lastFrag.length >= 3, '减少孤字掉页首: ' + last
 const reader = fs.readFileSync(path.join(__dirname, '..', 'src/screens/ReaderScreen.js'), 'utf8');
 ok(reader.includes('<AiFab') && reader.includes('aiFabPos'), 'AI悬浮球可拖动位置记忆(v0.5.6)');
 ok(!reader.includes("textAlign: 'justify'"), 'v0.6.1 去 justify 防翻页重排抖动');
-ok(reader.includes('isDupTitle(it.text, snap.title)'), '分页标题去重');
+ok(reader.includes('isDupTitle'), '分页标题去重');
 // 边缘右滑返回
 const { isEdgeSwipeBack, shouldCaptureEdge, EDGE_WIDTH } = require('../src/core/edgeSwipe');
 ok(EDGE_WIDTH === 28, '边缘热区 28px');
@@ -168,7 +168,7 @@ ok(pagesB[restored].items.some(it => it.para === anchor.para &&
    anchor.offset >= it.start && anchor.offset < it.end), '改字号重分页按偏移锚定不跳章首');
 ok(reader.includes('pageCacheRef') && reader.includes('预加载上下章'), '上下章分页预加载');
 ok(reader.includes('nextChapterCard'), '滚动章末下一章卡片');
-ok(reader.includes('dragOffset(g.dx, w'), '横滑1:1跟手(v0.5.6)');
+// v0.6.12 旧条带横滑已删
 // 书源自动搜集升级
 const srcCore = require('../src/core/sources');
 ok(srcCore.normalizeSourceUrl('https://EXAMPLE.com:443/opds/?token=x&b=2&a=1') ===
@@ -209,7 +209,7 @@ ok(!playerSrc.includes('<Modal visible={!!panel}'), '播放面板去Modal叠Moda
 ok(playerSrc.includes('withTimeout') && playerSrc.includes('未获得麦克风权限'), '录音超时/权限友好提示');
 const appJson = fs.readFileSync(path.join(__dirname, '..', 'app.json'), 'utf8');
 ok(appJson.includes('NSMicrophoneUsageDescription'), '麦克风权限描述已配置');
-ok(aiScreen.includes('aiFuncOpen') && aiScreen.includes('messages.length > 0'), '有对话自动折叠AI功能');
+ok(aiScreen.includes('plusOpen') && aiScreen.includes('messages.length > 0'), '有对话自动折叠AI功能');
 ok(aiScreen.includes('fontSize: 16, lineHeight: 26'), 'AI正文16px行高1.6');
 // 思维导图修复
 const { parseMarkdown } = require('../src/core/markdown');

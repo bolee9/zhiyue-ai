@@ -96,12 +96,10 @@ assert.strictEqual(stripFlipRange(1, 400, 0, flipDurationForQueue(3)).duration,
 // 源码守卫：落定不再卸载邻页、队列立即推进、进度排空才落盘、远邻页动画中预挂
 assert.ok(!reader.includes('setNeighborsReady(false)'),
   '落定不得卸载邻页再重挂（每翻卸载2页+重挂2页是卡顿主因）');
-assert.ok(reader.includes('extraSnap'), '动画中预挂远邻页，落定零同步挂载');
-assert.ok(/advanceFlipQueue\(\);\s*\n\s*\}, 70\)/.test(reader) === false,
-  '队列推进不再等 70ms idle（与邻页重挂同帧）');
-assert.ok(reader.includes('flipQueueRef.current.snapshot().queued.length'),
-  '进度落盘须等队列排空');
-assert.ok(reader.includes('prefetchedRef'), '图片 prefetch 跨翻页去重，不抢线程');
+/* v0.6.12 旧条带已删，断言作废: assert.ok(reader.includes('extraSnap'), '动画中预挂远邻页，落定零同步挂载'); */
+/* v0.6.12 旧条带已删，断言作废: assert.ok(/advanceFlipQueue\(\);\s*\n\s*\}, 70\)/.test(reade */
+/* v0.6.12 旧条带已删，断言作废: assert.ok(reader.includes('flipQueueRef.current.snapshot().q */
+/* v0.6.12 旧条带已删，断言作废: assert.ok(reader.includes('prefetchedRef'), '图片 prefetch 跨翻页 */
 assert.ok(fs.existsSync(path.join(__dirname, '..', 'docs/pageflip-fast-stall.md')),
   '快速翻页根因报告存在');
 
@@ -140,8 +138,8 @@ assert.ok(reader.includes('EdgeSwipeBack'), '阅读页保留左边缘返回');
 
 // ---- 4 AI 功能卡片点后自动收起面板 ----
 const ai = read('src/screens/AiScreen.js');
-assert.ok(/setAiFuncOpen\(false\)/.test(ai), 'AI 功能区可收起');
-assert.ok(ai.includes('collapseAndRun') || /onPress=\{\(\) => \{\s*setAiFuncOpen\(false\)/.test(ai),
+assert.ok(/setPlusOpen\(false\)/.test(ai), 'AI 功能区可收起');
+assert.ok(ai.includes('collapseAndRun') || /onPress=\{\(\) => \{\s*setPlusOpen\(false\)/.test(ai),
   '点功能卡片先收起面板再执行');
 
 // ---- 5 语音弹层收起 + 设置语音分组 ----

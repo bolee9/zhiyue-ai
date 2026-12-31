@@ -403,7 +403,6 @@ export default function PodcastCenter({
             <Text style={styles.epSub} numberOfLines={1}>
               {[r.hostsLabel, r.durationLabel, r.dateLabel].filter(Boolean).join(' · ')}
             </Text>
-            {!!r.costLabel && <Text style={styles.epSub} numberOfLines={1}>{r.costLabel}</Text>}
             {r.progressRatio > 0 && !r.finished ? (
               <View style={styles.genTrack}>
                 <View style={[styles.genFill, { width: (r.progressRatio * 100) + '%' }]} />

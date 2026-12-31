@@ -4,15 +4,16 @@ import BookPicker from '../components/BookPicker';
 import {
   View, Text, FlatList, TouchableOpacity, StyleSheet, TextInput, Alert,
   ActivityIndicator, ScrollView, KeyboardAvoidingView, Platform, Share, Clipboard,
+  Animated, PanResponder, Keyboard,
 } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Audio } from 'expo-av';
 import { loadAiChats, saveAiChats, clearAiChat, addNote, listBooks, loadBookContent } from '../core/store';
 import { isAiConfigured, READER_ACTIONS, GENERAL_ACTIONS, buildMessages, getAiService } from '../core/ai';
 import {
   CONTEXT_SCOPES, normalizeScope, buildScopedContext, answerFormatInstruction,
-  parseAssistantReply, makeUsageRecord, addUsageToLedger, monthSummary,
-  formatUsageLine, formatMonthLine, buildModelCandidates, searchMessages,
+  parseAssistantReply, buildModelCandidates, searchMessages,
   exportChatText, speechTextOf, quizPrompt068, parseQuiz068, makeWrongItem,
   addWrongItems, reviewWrong, dueWrongItems, wrongStats, removeWrongItem,
   BUILTIN_TEMPLATES, upsertTemplate, removeTemplate, applyTemplate,
@@ -22,7 +23,6 @@ import {
 } from '../core/tts';
 import { isSystemVoice } from '../core/ttsConfig';
 import { COLORS } from '../theme';
-import Accordion from '../components/Accordion';
 import MarkdownText from '../components/MarkdownText';
 import { featureOn } from '../core/remoteConfig';
 import { COUNTER_PROMPT } from '../core/roundtable';
@@ -37,7 +37,6 @@ import { COUNTER_PROMPT } from '../core/roundtable';
  *   candidateModels: string[] 额外候选模型；highlights: 划线列表覆盖（缺省用 book.notes）
  *   initialScope: 'chapter'|'book'|'highlights'
  */
-const USAGE_KEY = 'zhiyue.aiUsage.v1';
 const TEMPLATES_KEY = 'zhiyue.aiTemplates.v1';
 const WRONG_KEY = 'zhiyue.wrongBook.v1';
 const MODEL_KEY = 'zhiyue.aiActiveModel.v1';
@@ -50,6 +49,49 @@ async function loadJson(key, fallback) {
   } catch (e) { return fallback; }
 }
 const saveJson = (key, v) => AsyncStorage.setItem(key, JSON.stringify(v)).catch(() => {});
+
+/** v0.6.12 AI 底部卡片统一收起：点横线 / 向下拖 / 点空白（遮罩） */
+function useDragClose(onClose) {
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+  const dragY = useRef(new Animated.Value(0)).current;
+  const pan = useRef(PanResponder.create({
+    onMoveShouldSetPanResponder: (_, g) => g.dy > 8 && Math.abs(g.dy) > Math.abs(g.dx),
+    onPanResponderMove: (_, g) => { if (g.dy > 0) dragY.setValue(g.dy); },
+    onPanResponderRelease: (_, g) => {
+      if (g.dy > 70 || g.vy > 0.8) { if (closeRef.current) closeRef.current(); }
+      else Animated.spring(dragY, { toValue: 0, useNativeDriver: true }).start();
+    },
+    onPanResponderTerminate: () =>
+      Animated.spring(dragY, { toValue: 0, useNativeDriver: true }).start(),
+  })).current;
+  return { dragY, panHandlers: pan.panHandlers };
+}
+
+function AiBottomSheet({ title, onClose, children }) {
+  const { dragY, panHandlers } = useDragClose(onClose);
+  return (
+    <View style={styles.sheetOverlay}>
+      <TouchableOpacity style={styles.sheetBackdrop} activeOpacity={1}
+        onPress={onClose} accessibilityLabel="收起" />
+      <Animated.View style={[styles.sheetCard, { transform: [{ translateY: dragY }] }]}>
+        <View {...panHandlers}>
+          <TouchableOpacity style={styles.sheetHandleWrap} onPress={onClose}
+            hitSlop={10} accessibilityLabel="收起">
+            <View style={styles.sheetHandle} />
+          </TouchableOpacity>
+          <View style={styles.sheetHeader}>
+            <Text style={styles.sheetTitle}>{title}</Text>
+            <TouchableOpacity onPress={onClose} hitSlop={10} accessibilityLabel="关闭">
+              <Ionicons name="close" size={22} color={COLORS.sub} />
+            </TouchableOpacity>
+          </View>
+        </View>
+        <View style={styles.sheetBody}>{children}</View>
+      </Animated.View>
+    </View>
+  );
+}
 
 export default function AiScreen({ settings, book: propBook, content: propContent,
   position: propPosition, pendingExplain,
@@ -68,7 +110,8 @@ export default function AiScreen({ settings, book: propBook, content: propConten
   const [messages, setMessages] = useState([]);
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(false);
-  const [aiFuncOpen, setAiFuncOpen] = useState(true);
+  const [plusOpen, setPlusOpen] = useState(false); // AI 功能/模板收进「+」，默认收起
+  const [voiceMode, setVoiceMode] = useState(false); // 输入栏语音/键盘切换
   const listRef = useRef(null);
   const genRef = useRef(0); // 清空代次：清空后在途的 persist/回复不得复活旧消息
   const sendingRef = useRef(false);
@@ -84,7 +127,6 @@ export default function AiScreen({ settings, book: propBook, content: propConten
   const [customModel, setCustomModel] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
-  const [usageLedger, setUsageLedger] = useState({ months: {} });
   const [paidConfirmed, setPaidConfirmed] = useState(null); // null=未读完本地标记
   const [templates, setTemplates] = useState([]);
   const [tplEditor, setTplEditor] = useState(null); // {id?,title,prompt}
@@ -98,6 +140,7 @@ export default function AiScreen({ settings, book: propBook, content: propConten
   const [notice, setNotice] = useState('');
   const [speakingAt, setSpeakingAt] = useState(null);
   const recordingRef = useRef(null);
+  const plusDrag = useDragClose(() => setPlusOpen(false));
   const speakStopRef = useRef(null);
 
   const effSettings = activeModel && activeModel !== settings.aiModel
@@ -106,7 +149,6 @@ export default function AiScreen({ settings, book: propBook, content: propConten
   const highlightList = propHighlights ||
     (book?.notes || []).filter(n => n.kind === 'highlight' || n.kind === 'note');
   const chapterParaCounts = content?.chapters?.map(c => c.paragraphs.length);
-  const monthUse = monthSummary(usageLedger);
   const wrong = wrongStats(wrongList);
   const allTemplates = [...BUILTIN_TEMPLATES, ...templates];
   const modelCandidates = buildModelCandidates({
@@ -118,7 +160,6 @@ export default function AiScreen({ settings, book: propBook, content: propConten
     .find(m => m.role === 'assistant' && !m.streaming && !m.error)?.at;
 
   useEffect(() => {
-    loadJson(USAGE_KEY, { months: {} }).then(setUsageLedger);
     loadJson(TEMPLATES_KEY, []).then(v => setTemplates(Array.isArray(v) ? v : []));
     loadJson(WRONG_KEY, []).then(v => setWrongList(Array.isArray(v) ? v : []));
     AsyncStorage.getItem(PAID_KEY).then(v => setPaidConfirmed(v === '1')).catch(() => setPaidConfirmed(false));
@@ -147,7 +188,7 @@ export default function AiScreen({ settings, book: propBook, content: propConten
     }
   }, []);
 
-  /** 付费调用前确认：首次弹窗说明走用户自配服务计费，确认后记住不再打扰 */
+  /** 付费调用前确认（最小化，不显示用量数字）：首次确认后记住不再打扰 */
   const ensurePaidConfirmed = () => new Promise(async resolve => {
     if (paidConfirmed) { resolve(true); return; }
     if (paidConfirmed === null) {
@@ -156,8 +197,7 @@ export default function AiScreen({ settings, book: propBook, content: propConten
       if (saved === '1') { setPaidConfirmed(true); resolve(true); return; }
     }
     Alert.alert('使用你配置的 AI 服务',
-      'AI 回答、语音转写、小测生成都会调用你在设置里配置的服务，可能按服务商规则计费' +
-      '（费用以服务商官网单价为准）。确认后不再重复提示。',
+      '将调用你在设置里配置的 AI 服务。确认后不再重复提示。',
       [
         { text: '取消', style: 'cancel', onPress: () => resolve(false) },
         { text: '确认使用', onPress: () => {
@@ -167,16 +207,6 @@ export default function AiScreen({ settings, book: propBook, content: propConten
         } },
       ]);
   });
-
-  const recordUsage = (usage, promptText, replyText) => {
-    const record = makeUsageRecord({
-      usage, promptText, replyText, model: effSettings.aiModel,
-    });
-    const nextLedger = addUsageToLedger(usageLedger, record);
-    setUsageLedger(nextLedger);
-    saveJson(USAGE_KEY, nextLedger);
-    return formatUsageLine(record, monthSummary(nextLedger));
-  };
 
   const openPicker = async () => {
     setPickerOpen(true);
@@ -210,7 +240,7 @@ export default function AiScreen({ settings, book: propBook, content: propConten
   // 点功能卡片后自动收起功能面板，给对话让位（旧版靠 messages>0 副作用
   // 收起，配置未就绪/跳转类功能不产生消息时面板一直占屏）
   const collapseAndRun = a => {
-    setAiFuncOpen(false);
+    setPlusOpen(false);
     if (a.fn) { a.fn(); return; }
     send(a.prompt, a.bookLevel, a.label); // 气泡只显示动作名，隐藏内部 Prompt
   };
@@ -218,8 +248,6 @@ export default function AiScreen({ settings, book: propBook, content: propConten
   useEffect(() => {
     loadAiChats().then(chats => setMessages(chats[bookId] || []));
   }, [bookId]);
-  // 有对话自动折叠 AI 功能区，给正文让位
-  useEffect(() => { if (messages.length > 0) setAiFuncOpen(false); }, [messages.length > 0]);
 
   const sentActionRef = useRef(0);
   const sentExplainRef = useRef(0);
@@ -313,16 +341,14 @@ export default function AiScreen({ settings, book: propBook, content: propConten
         formatInstruction: answerFormatInstruction(scoped.hasSource),
         history: messages, userText,
       });
-      const result = svc.askStreamWithUsage
-        ? await svc.askStreamWithUsage(reqMessages, delta => { acc += delta; paint(false); })
-        : { text: await svc.ask(reqMessages), usage: null };
-      const parsed = parseAssistantReply(result.text, { chapterParaCounts });
-      const usageLine = recordUsage(result.usage,
-        reqMessages.map(m => m.content).join('\n'), result.text);
+      const replyText = svc.askStream
+        ? await svc.askStream(reqMessages, delta => { acc += delta; paint(false); })
+        : await svc.ask(reqMessages);
+      const parsed = parseAssistantReply(replyText, { chapterParaCounts });
       const next = [...withUser.slice(0, -1), {
-        role: 'assistant', content: parsed.displayText || result.text,
+        role: 'assistant', content: parsed.displayText || replyText,
         citations: parsed.citations, followUps: parsed.followUps,
-        usageLine, model: effSettings.aiModel, scope: useScope, at: Date.now(),
+        model: effSettings.aiModel, scope: useScope, at: Date.now(),
       }];
       if (genRef.current === sendGen) { setMessages(next); persist(next); }
     } catch (e) {
@@ -407,7 +433,7 @@ export default function AiScreen({ settings, book: propBook, content: propConten
       return;
     }
     if (!paidConfirmed) {
-      // 首次先确认计费口径，确认后再次按住才录，避免按住期间弹窗
+      // 首次先确认，确认后再次按住才录，避免按住期间弹窗
       if (await ensurePaidConfirmed()) setNotice('已确认，再次按住说话即可提问');
       return;
     }
@@ -422,7 +448,7 @@ export default function AiScreen({ settings, book: propBook, content: propConten
         Audio.RecordingOptionsPresets.HIGH_QUALITY);
       recordingRef.current = rec;
       setRecording(true);
-      setNotice('录音中…松开后发送到你配置的服务转写并提问（可能计费）');
+      setNotice('录音中…松开后转写并提问');
     } catch (e) {
       recordingRef.current = null;
       await restorePlaybackAudioMode();
@@ -497,11 +523,7 @@ export default function AiScreen({ settings, book: propBook, content: propConten
       const prompt = quizPrompt068(book?.title, chapterTitle, scoped.contextText);
       const svc = getAiService(effSettings);
       const req = [{ role: 'user', content: prompt }];
-      const result = svc.askWithUsage
-        ? await svc.askWithUsage(req)
-        : { text: await svc.ask(req), usage: null };
-      recordUsage(result.usage, prompt, result.text);
-      const items = parseQuiz068(result.text);
+      const items = parseQuiz068(await svc.ask(req));
       setQuiz({ items, index: 0, chosen: null, answers: [], done: false, wrongAdded: 0 });
       setNotice('');
     } catch (e) {
@@ -569,7 +591,7 @@ export default function AiScreen({ settings, book: propBook, content: propConten
 
   /* ---- 9 提示词模板 ---- */
   const runTemplate = tpl => {
-    setAiFuncOpen(false);
+    setPlusOpen(false);
     const filled = applyTemplate(tpl, {
       bookTitle: book?.title, chapterTitle, input,
     });
@@ -616,7 +638,6 @@ export default function AiScreen({ settings, book: propBook, content: propConten
             ))}
           </View>
         )}
-        {!!item.usageLine && <Text style={styles.usageText}>{item.usageLine}</Text>}
         <View style={styles.msgActions}>
           {!!book && (
             <TouchableOpacity onPress={() => saveToNotes(item)} hitSlop={6}>
@@ -655,61 +676,74 @@ export default function AiScreen({ settings, book: propBook, content: propConten
   return (
     <KeyboardAvoidingView style={styles.root}
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      {/* v0.6.12 顶部压缩：标题+书名章节一行小字；范围+模型一行小胶囊 */}
       <View style={styles.header}>
-        <View style={{ flex: 1, marginRight: 12 }}>
-          <Text style={styles.title}>AI 助手</Text>
-          <Text style={styles.subTitle} numberOfLines={1}>
-            {book ? '正在结合《' + book.title + '》' + (chapterTitle ? ' · ' + chapterTitle : '') + ' 回答'
-                  : '通用阅读问答 · 也可以选择一本书结合内容聊'}
-          </Text>
-        </View>
+        <Text style={styles.title}>AI 助手</Text>
+        <Text style={styles.subTitle} numberOfLines={1}>
+          {book ? '《' + book.title + '》' + (chapterTitle ? ' · ' + chapterTitle : '')
+                : '通用阅读问答'}
+        </Text>
         {messages.length > 0 && (
-          <TouchableOpacity onPress={clearChat} hitSlop={8}>
-            <Text style={styles.clearBtn}>清空对话</Text>
+          <TouchableOpacity onPress={clearChat} hitSlop={8} accessibilityLabel="清空对话">
+            <Ionicons name="trash-outline" size={19} color={COLORS.sub} />
+          </TouchableOpacity>
+        )}
+        {messages.length > 0 && (
+          <TouchableOpacity onPress={() => { setSearchOpen(v => !v); if (searchOpen) setSearchQuery(''); }}
+            hitSlop={8} accessibilityLabel="搜索历史">
+            <Ionicons name="search-outline" size={20}
+              color={searchOpen ? COLORS.accent : COLORS.sub} />
           </TouchableOpacity>
         )}
         {!!onClose && (
-          <TouchableOpacity onPress={onClose} hitSlop={8} style={{ marginLeft: 16 }}>
-            <Text style={styles.clearBtn}>关闭</Text>
+          <TouchableOpacity onPress={onClose} hitSlop={8} accessibilityLabel="关闭">
+            <Ionicons name="close" size={22} color={COLORS.sub} />
           </TouchableOpacity>
         )}
       </View>
 
-      {/* v0.6.8 工具行：上下文范围 / 模型切换 / 历史搜索导出 */}
       <View style={styles.toolbar}>
         {!!content && (
           <View style={styles.scopeSeg}>
-            {CONTEXT_SCOPES.map(s => (
-              <TouchableOpacity key={s.key}
-                style={[styles.scopeBtn, scope === s.key && styles.scopeBtnOn]}
-                onPress={() => setScope(s.key)}>
-                <Text style={[styles.scopeText, scope === s.key && styles.scopeTextOn]}>
-                  {s.label}{s.key === 'highlights' ? ' ' + highlightList.length : ''}
+            {CONTEXT_SCOPES.map(sc => (
+              <TouchableOpacity key={sc.key}
+                style={[styles.scopeBtn, scope === sc.key && styles.scopeBtnOn]}
+                onPress={() => setScope(sc.key)}>
+                <Text style={[styles.scopeText, scope === sc.key && styles.scopeTextOn]}>
+                  {sc.label}{sc.key === 'highlights' ? ' ' + highlightList.length : ''}
                 </Text>
               </TouchableOpacity>
             ))}
           </View>
         )}
-        <TouchableOpacity style={styles.modelChip} onPress={() => setModelSheetOpen(true)}>
-          <Text style={styles.modelChipText} numberOfLines={1}>
-            模型 {effSettings.aiModel || '未配置'} ▾
-          </Text>
-        </TouchableOpacity>
-        {messages.length > 0 && (
-          <TouchableOpacity hitSlop={8}
-            onPress={() => { setSearchOpen(v => !v); if (searchOpen) setSearchQuery(''); }}>
-            <Text style={styles.toolBtn}>{searchOpen ? '收起搜索' : '搜索历史'}</Text>
+        {!book && (
+          <TouchableOpacity style={styles.modelChip} onPress={openPicker}>
+            <Text style={styles.modelChipText}>选择一本书</Text>
           </TouchableOpacity>
         )}
+        {!propBook && !!picked && (
+          <>
+            <TouchableOpacity style={styles.modelChip} onPress={openPicker}>
+              <Text style={styles.modelChipText}>换一本书</Text>
+            </TouchableOpacity>
+            <TouchableOpacity style={styles.modelChip} onPress={() => setPicked(null)}>
+              <Text style={styles.modelChipText}>通用问答</Text>
+            </TouchableOpacity>
+          </>
+        )}
+        <TouchableOpacity style={[styles.modelChip, styles.modelChipFlex]}
+          onPress={() => setModelSheetOpen(true)}>
+          <Text style={styles.modelChipText} numberOfLines={1}>
+            {effSettings.aiModel || '未配置模型'} ▾
+          </Text>
+        </TouchableOpacity>
       </View>
-      {!!formatMonthLine(monthUse) && (
-        <Text style={styles.monthLine}>{formatMonthLine(monthUse)}</Text>
-      )}
+
       {searchOpen && (
         <View style={styles.searchRow}>
           <TextInput style={styles.searchInput} placeholder="搜索对话历史…"
             placeholderTextColor={COLORS.faint} value={searchQuery}
-            onChangeText={setSearchQuery} returnKeyType="search" />
+            onChangeText={setSearchQuery} returnKeyType="search" autoFocus />
           <Text style={styles.searchCount}>
             {searching ? '命中 ' + visibleMessages.length + ' 条' : '共 ' + messages.length + ' 条'}
           </Text>
@@ -723,102 +757,19 @@ export default function AiScreen({ settings, book: propBook, content: propConten
       )}
       {!!notice && <Text style={styles.noticeText}>{notice}</Text>}
 
-      {!book && (
-        <View style={styles.pickCard}>
-          <Text style={styles.pickTitle}>想结合某本书聊？</Text>
-          <Text style={styles.pickHint}>选择一本书，AI 会结合它的章节原文回答；不选也可以直接在下方问通用阅读问题。</Text>
-          <TouchableOpacity style={styles.pickBtn} onPress={openPicker}>
-            <Text style={styles.pickBtnText}>选择一本书</Text>
-          </TouchableOpacity>
-        </View>
-      )}
-      {!propBook && !!picked && (
-        <View style={styles.pickedRow}>
-          <TouchableOpacity onPress={openPicker} hitSlop={8}>
-            <Text style={styles.pickedBtn}>换一本书</Text>
-          </TouchableOpacity>
-          <TouchableOpacity onPress={() => setPicked(null)} hitSlop={8}>
-            <Text style={styles.pickedBtn}>改为通用问答</Text>
-          </TouchableOpacity>
-        </View>
-      )}
-
       {!configured && (
         <TouchableOpacity style={styles.configCard} onPress={onOpenSettings}>
-          <Text style={styles.configTitle}>尚未配置 AI 服务</Text>
-          <Text style={styles.configHint}>
-            点此到设置填写 API 地址、API Key 与模型名（OpenAI 兼容接口，如 DeepSeek、通义、OpenAI 等）。
-            Key 只保存在本地。配置前 AI 不会生成任何回答。
+          <Text style={styles.configHint} numberOfLines={2}>
+            尚未配置 AI 服务 · 点此到设置填写 API 地址、API Key 与模型名，Key 只保存在本地
           </Text>
         </TouchableOpacity>
       )}
 
-      <Accordion title="AI 功能" icon="voice"
-        count={quickActions.length + (showBrainEntry ? 1 : 0) + allTemplates.length + 1}
-        open={aiFuncOpen} onToggle={setAiFuncOpen}>
-        <View style={styles.quickGrid}>
-          {quickActions.map(a => (
-            <TouchableOpacity key={a.key} disabled={busy || quizBusy}
-              style={[styles.quickChip, { flexBasis: quickActions.length <= 4 ? '48%' : '31.5%' }]}
-              onPress={() => collapseAndRun(a)}>
-              <Text style={styles.quickText} numberOfLines={1}>
-                {a.key === 'quiz' && quizBusy ? '出题中…' : a.label}
-              </Text>
-            </TouchableOpacity>
-          ))}
-        </View>
-
-        <Text style={styles.sectionHead}>提示词模板（点按套用发送）</Text>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.tplRow}>
-          {allTemplates.map(tpl => (
-            <View key={tpl.id} style={styles.tplCard}>
-              <TouchableOpacity disabled={busy} onPress={() => runTemplate(tpl)}>
-                <Text style={styles.tplTitle} numberOfLines={1}>{tpl.title}</Text>
-                <Text style={styles.tplBody} numberOfLines={2}>{tpl.prompt}</Text>
-              </TouchableOpacity>
-              {!tpl.builtin && (
-                <TouchableOpacity hitSlop={6}
-                  onPress={() => setTplEditor({ id: tpl.id, title: tpl.title, prompt: tpl.prompt })}>
-                  <Text style={styles.tplEdit}>编辑</Text>
-                </TouchableOpacity>
-              )}
-            </View>
-          ))}
-          <TouchableOpacity style={[styles.tplCard, styles.tplNew]}
-            onPress={() => setTplEditor({ title: '', prompt: '' })}>
-            <Text style={styles.tplTitle}>＋ 新建模板</Text>
-            <Text style={styles.tplBody}>存本地，可用 {'{{书名}}'} {'{{章节}}'} {'{{输入}}'}</Text>
-          </TouchableOpacity>
-        </ScrollView>
-
-        <TouchableOpacity style={styles.wrongCard}
-          onPress={() => { setAiFuncOpen(false); setWrongOpen(true); }}>
-          <View style={{ flex: 1 }}>
-            <Text style={styles.wrongTitle}>错题本 · 间隔复习</Text>
-            <Text style={styles.wrongSub}>
-              {wrong.total
-                ? '待复习 ' + wrong.due + ' 道 · 共 ' + wrong.total + ' 道 · 已掌握 ' + wrong.mastered + ' 道'
-                : '阅读小测答错的题会自动进这里，按间隔排期复习'}
-            </Text>
-          </View>
-          <Text style={styles.wrongChevron}>›</Text>
-        </TouchableOpacity>
-
-        {showBrainEntry && (
-          <TouchableOpacity style={styles.brainCard}
-            onPress={() => { setAiFuncOpen(false); onOpenBrain && onOpenBrain(); }}>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.brainTitle}>脑洞版</Text>
-              <Text style={styles.brainSub}>人物聊天 · 场景氛围 · 关系图谱 · 结局改写 · 辩论 · 年度报告</Text>
-            </View>
-            <Text style={styles.brainChevron}>›</Text>
-          </TouchableOpacity>
-        )}
-      </Accordion>
-
       <FlatList
+        style={styles.listFlex}
         ref={listRef}
+        keyboardShouldPersistTaps="handled"
+        onTouchStart={() => { if (plusOpen) setPlusOpen(false); }}
         data={visibleMessages}
         keyExtractor={(m, i) => String(m.at || i)}
         contentContainerStyle={styles.list}
@@ -828,8 +779,8 @@ export default function AiScreen({ settings, book: propBook, content: propConten
         ListEmptyComponent={
           <Text style={styles.emptyText}>
             {searching ? '没有命中「' + searchQuery.trim() + '」的对话，换个关键词试试。'
-              : book ? '可以问我关于这本书的问题（支持连续追问与跨章节提问），或点上方快捷功能。'
-              : '直接问通用阅读问题，或点「选择一本书」结合书中内容聊。'}
+              : book ? '可以问我关于这本书的问题（支持连续追问与跨章节提问），或点下方「+」用快捷功能。'
+              : '直接问通用阅读问题，或点上方「选择一本书」结合书中内容聊。'}
           </Text>
         }
         renderItem={({ item }) => (
@@ -855,36 +806,132 @@ export default function AiScreen({ settings, book: propBook, content: propConten
         </View>
       )}
 
-      <View style={styles.inputRow}>
-        <TouchableOpacity
-          style={[styles.voiceBtn, recording && styles.voiceBtnOn]}
-          disabled={busy || voiceBusy}
-          onPressIn={startRecording} onPressOut={stopRecording}>
-          <Text style={[styles.voiceBtnText, recording && styles.voiceBtnTextOn]}>
-            {voiceBusy ? '识别中' : recording ? '松开发送' : '按住说话'}
-          </Text>
+      {/* 「+」面板：AI 功能 / 模板 / 错题本 / 脑洞，默认收起；
+          点横线、向下拖、点对话区空白均可收起 */}
+      {plusOpen && (
+        <Animated.View style={[styles.plusPanel,
+          { transform: [{ translateY: plusDrag.dragY }] }]}>
+          <View {...plusDrag.panHandlers}>
+            <TouchableOpacity style={styles.sheetHandleWrap}
+              onPress={() => setPlusOpen(false)} hitSlop={10} accessibilityLabel="收起">
+              <View style={styles.sheetHandle} />
+            </TouchableOpacity>
+          </View>
+          <ScrollView style={styles.plusScroll} keyboardShouldPersistTaps="handled"
+            showsVerticalScrollIndicator={false}>
+            <View style={styles.quickGrid}>
+              {quickActions.map(a => (
+                <TouchableOpacity key={a.key} disabled={busy || quizBusy}
+                  style={[styles.quickChip, { flexBasis: quickActions.length <= 4 ? '48%' : '31.5%' }]}
+                  onPress={() => collapseAndRun(a)}>
+                  <Text style={styles.quickText} numberOfLines={1}>
+                    {a.key === 'quiz' && quizBusy ? '出题中…' : a.label}
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+
+            <Text style={styles.sectionHead}>提示词模板（点按套用发送）</Text>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.tplRow}>
+              {allTemplates.map(tpl => (
+                <View key={tpl.id} style={styles.tplCard}>
+                  <TouchableOpacity disabled={busy} onPress={() => runTemplate(tpl)}>
+                    <Text style={styles.tplTitle} numberOfLines={1}>{tpl.title}</Text>
+                    <Text style={styles.tplBody} numberOfLines={2}>{tpl.prompt}</Text>
+                  </TouchableOpacity>
+                  {!tpl.builtin && (
+                    <TouchableOpacity hitSlop={6}
+                      onPress={() => { setPlusOpen(false);
+                        setTplEditor({ id: tpl.id, title: tpl.title, prompt: tpl.prompt }); }}>
+                      <Text style={styles.tplEdit}>编辑</Text>
+                    </TouchableOpacity>
+                  )}
+                </View>
+              ))}
+              <TouchableOpacity style={[styles.tplCard, styles.tplNew]}
+                onPress={() => { setPlusOpen(false); setTplEditor({ title: '', prompt: '' }); }}>
+                <Text style={styles.tplTitle}>＋ 新建模板</Text>
+                <Text style={styles.tplBody}>存本地，可用 {'{{书名}}'} {'{{章节}}'} {'{{输入}}'}</Text>
+              </TouchableOpacity>
+            </ScrollView>
+
+            <TouchableOpacity style={styles.wrongCard}
+              onPress={() => { setPlusOpen(false); setWrongOpen(true); }}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.wrongTitle}>错题本 · 间隔复习</Text>
+                <Text style={styles.wrongSub}>
+                  {wrong.total
+                    ? '待复习 ' + wrong.due + ' 道 · 共 ' + wrong.total + ' 道 · 已掌握 ' + wrong.mastered + ' 道'
+                    : '阅读小测答错的题会自动进这里，按间隔排期复习'}
+                </Text>
+              </View>
+              <Text style={styles.wrongChevron}>›</Text>
+            </TouchableOpacity>
+
+            {showBrainEntry && (
+              <TouchableOpacity style={styles.brainCard}
+                onPress={() => { setPlusOpen(false); onOpenBrain && onOpenBrain(); }}>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.brainTitle}>脑洞版</Text>
+                  <Text style={styles.brainSub}>人物聊天 · 场景氛围 · 关系图谱 · 结局改写 · 辩论 · 年度报告</Text>
+                </View>
+                <Text style={styles.brainChevron}>›</Text>
+              </TouchableOpacity>
+            )}
+          </ScrollView>
+        </Animated.View>
+      )}
+
+      {/* v0.6.12 输入栏：左「+」+ 单圆角框（麦克风左 / 自动增高 / 圆形发送右） */}
+      <View style={styles.inputBar}>
+        <TouchableOpacity style={[styles.plusBtn, plusOpen && styles.plusBtnOn]}
+          onPress={() => { Keyboard.dismiss(); setPlusOpen(v => !v); }}
+          accessibilityLabel="AI 功能与模板">
+          <Ionicons name="add" size={24} color={plusOpen ? '#fff' : COLORS.accent} />
         </TouchableOpacity>
-        <TextInput style={styles.input} placeholder={book ? '问问这本书…' : '问个阅读问题…'}
-          placeholderTextColor={COLORS.faint} value={input} onChangeText={setInput}
-          multiline returnKeyType="send" onSubmitEditing={() => send(input)} />
-        <TouchableOpacity style={[styles.sendBtn, busy && styles.sendBtnOff]}
-          disabled={busy} onPress={() => send(input)}>
-          <Text style={styles.sendText}>发送</Text>
-        </TouchableOpacity>
+        <View style={styles.inputBox}>
+          <TouchableOpacity
+            style={[styles.micBtn, recording && styles.micBtnOn]}
+            disabled={busy || voiceBusy}
+            onPress={() => setVoiceMode(v => !v)}
+            onLongPress={startRecording}
+            onPressOut={() => { if (recordingRef.current) stopRecording(); }}
+            accessibilityLabel={voiceMode ? '切换键盘输入，长按说话' : '切换语音输入，长按说话'}>
+            <Ionicons name={voiceMode ? 'keypad-outline' : 'mic-outline'} size={21}
+              color={recording ? '#fff' : COLORS.accent} />
+          </TouchableOpacity>
+          {voiceMode ? (
+            <TouchableOpacity style={styles.holdBtn} disabled={busy || voiceBusy}
+              onPressIn={startRecording} onPressOut={stopRecording}>
+              <Text style={[styles.holdText, recording && styles.holdTextOn]}>
+                {voiceBusy ? '识别中…' : recording ? '松开发送' : '按住说话'}
+              </Text>
+            </TouchableOpacity>
+          ) : (
+            <TextInput style={styles.input}
+              placeholder={book ? '问问这本书…' : '问个阅读问题…'}
+              placeholderTextColor={COLORS.faint} value={input} onChangeText={setInput}
+              multiline returnKeyType="send" blurOnSubmit={false}
+              onFocus={() => setPlusOpen(false)}
+              onSubmitEditing={() => send(input)} />
+          )}
+          <TouchableOpacity
+            style={[styles.sendCircle,
+              (!input.trim() || busy) && styles.sendCircleOff]}
+            disabled={!input.trim() || busy}
+            onPress={() => send(input)} accessibilityLabel="发送">
+            <Ionicons name="arrow-up" size={19} color="#fff" />
+          </TouchableOpacity>
+        </View>
       </View>
 
       {modelSheetOpen && (
-        <View style={styles.pickerOverlay}>
-          <View style={styles.pickerHeader}>
-            <Text style={styles.pickerTitle}>切换模型</Text>
-            <TouchableOpacity onPress={() => setModelSheetOpen(false)} hitSlop={10}>
-              <Text style={styles.clearBtn}>关闭</Text>
-            </TouchableOpacity>
-          </View>
+        <AiBottomSheet title="切换模型" onClose={() => setModelSheetOpen(false)}>
           <Text style={styles.sheetHint}>
             只列与当前 API 地址同源的候选模型，切换后下一次提问生效；API Key 不显示、不会发到其他服务商。
           </Text>
-          <ScrollView contentContainerStyle={{ paddingBottom: 40 }}>
+          <ScrollView contentContainerStyle={{ paddingBottom: 24 }}>
             {modelCandidates.map(c => (
               <TouchableOpacity key={c.model} style={styles.pickerRow}
                 onPress={() => switchModel(c.model)}>
@@ -894,7 +941,7 @@ export default function AiScreen({ settings, book: propBook, content: propConten
               </TouchableOpacity>
             ))}
             <View style={styles.customModelRow}>
-              <TextInput style={[styles.input, { flex: 1 }]}
+              <TextInput style={styles.customModelInput}
                 placeholder="手动输入同源模型名" placeholderTextColor={COLORS.faint}
                 value={customModel} onChangeText={setCustomModel}
                 autoCapitalize="none" autoCorrect={false} />
@@ -904,18 +951,13 @@ export default function AiScreen({ settings, book: propBook, content: propConten
               </TouchableOpacity>
             </View>
           </ScrollView>
-        </View>
+        </AiBottomSheet>
       )}
 
       {!!tplEditor && (
-        <View style={styles.pickerOverlay}>
-          <View style={styles.pickerHeader}>
-            <Text style={styles.pickerTitle}>{tplEditor.id ? '编辑模板' : '新建模板'}</Text>
-            <TouchableOpacity onPress={() => setTplEditor(null)} hitSlop={10}>
-              <Text style={styles.clearBtn}>取消</Text>
-            </TouchableOpacity>
-          </View>
-          <View style={{ paddingHorizontal: 20 }}>
+        <AiBottomSheet title={tplEditor.id ? '编辑模板' : '新建模板'}
+          onClose={() => setTplEditor(null)}>
+          <View style={{ paddingHorizontal: 20, paddingBottom: 24 }}>
             <TextInput style={styles.tplInput} placeholder="模板名称，如：人物关系图"
               placeholderTextColor={COLORS.faint} value={tplEditor.title}
               onChangeText={v => setTplEditor({ ...tplEditor, title: v })} />
@@ -933,18 +975,12 @@ export default function AiScreen({ settings, book: propBook, content: propConten
               </TouchableOpacity>
             )}
           </View>
-        </View>
+        </AiBottomSheet>
       )}
 
       {!!quiz && (
-        <View style={styles.pickerOverlay}>
-          <View style={styles.pickerHeader}>
-            <Text style={styles.pickerTitle}>阅读小测</Text>
-            <TouchableOpacity onPress={() => setQuiz(null)} hitSlop={10}>
-              <Text style={styles.clearBtn}>关闭</Text>
-            </TouchableOpacity>
-          </View>
-          <ScrollView contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: 60 }}>
+        <AiBottomSheet title="阅读小测" onClose={() => setQuiz(null)}>
+          <ScrollView contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: 24 }}>
             {quiz.done ? (
               <View>
                 <Text style={styles.quizQ}>
@@ -1003,24 +1039,19 @@ export default function AiScreen({ settings, book: propBook, content: propConten
               </View>
             )}
           </ScrollView>
-        </View>
+        </AiBottomSheet>
       )}
 
       {wrongOpen && (
-        <View style={styles.pickerOverlay}>
-          <View style={styles.pickerHeader}>
-            <Text style={styles.pickerTitle}>错题本</Text>
-            <TouchableOpacity onPress={() => { setWrongOpen(false); setReview(null); }} hitSlop={10}>
-              <Text style={styles.clearBtn}>关闭</Text>
-            </TouchableOpacity>
-          </View>
+        <AiBottomSheet title="错题本"
+          onClose={() => { setWrongOpen(false); setReview(null); }}>
           <Text style={styles.sheetHint}>
             {wrong.total
               ? '待复习 ' + wrong.due + ' 道 · 共 ' + wrong.total + ' 道 · 已掌握 ' + wrong.mastered +
                 ' 道。答对按 1 天→3 天→更长间隔排期，答错 10 分钟后再来。'
               : '还没有错题。做一次「阅读小测」，答错的题会自动进这里。'}
           </Text>
-          <ScrollView contentContainerStyle={{ paddingBottom: 60 }}>
+          <ScrollView contentContainerStyle={{ paddingBottom: 24 }}>
             {orderedWrong.map(item => {
                 const active = review && review.id === item.id;
                 const due = !item.mastered && (item.dueAt || 0) <= Date.now();
@@ -1090,23 +1121,17 @@ export default function AiScreen({ settings, book: propBook, content: propConten
                 );
               })}
           </ScrollView>
-        </View>
+        </AiBottomSheet>
       )}
 
       {pickerOpen && (
-        <View style={styles.pickerOverlay}>
-          <View style={styles.pickerHeader}>
-            <Text style={styles.pickerTitle}>选择一本书</Text>
-            <TouchableOpacity onPress={() => setPickerOpen(false)} hitSlop={10}>
-              <Text style={styles.clearBtn}>关闭</Text>
-            </TouchableOpacity>
-          </View>
+        <AiBottomSheet title="选择一本书" onClose={() => setPickerOpen(false)}>
           {picking && <ActivityIndicator size="small" color={COLORS.accent} style={{ marginVertical: 12 }} />}
           <View style={{ paddingHorizontal: 20 }}>
             <BookPicker books={shelf} value={book} title="选择一本书"
               placeholder="选择一本书" onChange={b => pickBook(b)} />
           </View>
-        </View>
+        </AiBottomSheet>
       )}
     </KeyboardAvoidingView>
   );
@@ -1114,38 +1139,37 @@ export default function AiScreen({ settings, book: propBook, content: propConten
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: COLORS.paper, paddingTop: SCREEN_GEO.rootTopPad },
-  header: { flexDirection: 'row', alignItems: 'flex-end', paddingHorizontal: 22 },
-  title: { fontSize: 30, lineHeight: 42, fontWeight: '700', color: COLORS.ink, letterSpacing: 1 },
-  subTitle: { fontSize: 12, lineHeight: 17, color: COLORS.sub, marginTop: 4 },
-  clearBtn: { fontSize: 14, lineHeight: 20, color: COLORS.sub, paddingBottom: 4, marginRight: 4 },
+  header: { flexDirection: 'row', alignItems: 'center', gap: 14,
+            paddingHorizontal: 18, paddingBottom: 2 },
+  title: { fontSize: 17, lineHeight: 24, fontWeight: '700', color: COLORS.ink },
+  subTitle: { flex: 1, fontSize: 12, lineHeight: 17, color: COLORS.sub },
   thinkingText: { fontSize: 15, lineHeight: 24, color: COLORS.sub },
-  toolbar: { flexDirection: 'row', alignItems: 'center', gap: 10,
-             paddingHorizontal: 20, marginTop: 12, flexWrap: 'wrap' },
-  scopeSeg: { flexDirection: 'row', backgroundColor: '#EFE8D8', borderRadius: 16, padding: 3 },
-  scopeBtn: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 13 },
+  toolbar: { flexDirection: 'row', alignItems: 'center', gap: 8,
+             paddingHorizontal: 18, marginTop: 6 },
+  scopeSeg: { flexDirection: 'row', backgroundColor: '#EFE8D8', borderRadius: 14, padding: 2 },
+  scopeBtn: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 12 },
   scopeBtnOn: { backgroundColor: COLORS.accent },
-  scopeText: { fontSize: 13, lineHeight: 18, color: COLORS.sub, fontWeight: '600' },
+  scopeText: { fontSize: 12, lineHeight: 17, color: COLORS.sub, fontWeight: '600' },
   scopeTextOn: { color: '#fff' },
-  modelChip: { maxWidth: '52%', backgroundColor: '#FFFDF7', borderRadius: 16,
+  modelChip: { backgroundColor: '#FFFDF7', borderRadius: 14,
                borderWidth: 0.5, borderColor: COLORS.line,
-               paddingHorizontal: 12, paddingVertical: 7 },
-  modelChipText: { fontSize: 13, lineHeight: 18, color: COLORS.accent, fontWeight: '600' },
+               paddingHorizontal: 10, paddingVertical: 5 },
+  modelChipFlex: { flexShrink: 1, marginLeft: 'auto' },
+  modelChipText: { fontSize: 12, lineHeight: 17, color: COLORS.accent, fontWeight: '600' },
   toolBtn: { fontSize: 13, lineHeight: 18, color: COLORS.accent, fontWeight: '600' },
-  monthLine: { fontSize: 12, lineHeight: 17, color: COLORS.faint,
-               paddingHorizontal: 22, marginTop: 8 },
   searchRow: { flexDirection: 'row', alignItems: 'center', gap: 12,
-               paddingHorizontal: 20, marginTop: 10 },
+               paddingHorizontal: 18, marginTop: 8 },
   searchInput: { flex: 1, backgroundColor: '#FFFDF7', borderRadius: 12,
                  borderWidth: 0.5, borderColor: COLORS.line,
                  paddingHorizontal: 12, paddingVertical: 9,
                  fontSize: 14, lineHeight: 20, color: COLORS.ink },
   searchCount: { fontSize: 12, lineHeight: 17, color: COLORS.sub },
-  noticeText: { fontSize: 13, lineHeight: 19, color: '#8A683C',
-                paddingHorizontal: 22, marginTop: 10 },
-  configCard: { marginHorizontal: 20, marginTop: 18, backgroundColor: '#FFF3E0', borderRadius: 14,
-                borderWidth: 0.5, borderColor: '#E8C87E', padding: 16 },
-  configTitle: { fontSize: 16, lineHeight: 22, fontWeight: '700', color: '#8A683C' },
-  configHint: { fontSize: 13, lineHeight: 20, color: '#8A683C', marginTop: 6 },
+  noticeText: { fontSize: 12, lineHeight: 17, color: '#8A683C',
+                paddingHorizontal: 18, marginTop: 6 },
+  configCard: { marginHorizontal: 18, marginTop: 8, backgroundColor: '#FFF3E0', borderRadius: 12,
+                borderWidth: 0.5, borderColor: '#E8C87E',
+                paddingHorizontal: 12, paddingVertical: 8 },
+  configHint: { fontSize: 12, lineHeight: 17, color: '#8A683C' },
   quickGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, paddingVertical: 6 },
   quickChip: { paddingHorizontal: 6, paddingVertical: 11, borderRadius: 12,
                backgroundColor: COLORS.accentSoft, alignItems: 'center' },
@@ -1177,7 +1201,8 @@ const styles = StyleSheet.create({
   brainSub: { fontSize: 12, lineHeight: 17, color: '#C9D8CF', marginTop: 3 },
   brainChevron: { fontSize: 22, lineHeight: 26, color: '#fff', marginLeft: 10 },
   wrongChevron: { fontSize: 22, lineHeight: 26, color: COLORS.faint, marginLeft: 10 },
-  list: { paddingHorizontal: 20, paddingTop: 16, paddingBottom: 60 },
+  listFlex: { flex: 1 },
+  list: { paddingHorizontal: 18, paddingTop: 12, paddingBottom: 24 },
   emptyText: { fontSize: 14, lineHeight: 22, color: COLORS.faint, textAlign: 'center',
                marginTop: 50, paddingHorizontal: 20 },
   bubbleWrap: { alignItems: 'flex-start', marginBottom: 14 },
@@ -1193,7 +1218,6 @@ const styles = StyleSheet.create({
   citationChip: { backgroundColor: COLORS.accentSoft, borderRadius: 12,
                   paddingHorizontal: 10, paddingVertical: 5 },
   citationText: { fontSize: 12, lineHeight: 17, color: COLORS.accent, fontWeight: '600' },
-  usageText: { fontSize: 11, lineHeight: 16, color: COLORS.faint, marginTop: 7, maxWidth: '92%' },
   msgActions: { flexDirection: 'row', flexWrap: 'wrap', gap: 18, marginTop: 6, marginLeft: 4 },
   saveNoteBtn: { fontSize: 12, lineHeight: 17, color: COLORS.accent },
   followRow: { marginTop: 10, maxWidth: '92%' },
@@ -1204,34 +1228,49 @@ const styles = StyleSheet.create({
   followText: { fontSize: 13, lineHeight: 19, color: COLORS.accent },
   busyRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 24, paddingBottom: 8 },
   busyText: { fontSize: 13, lineHeight: 18, color: COLORS.sub },
-  inputRow: { flexDirection: 'row', alignItems: 'flex-end', gap: 10, paddingHorizontal: 16,
-              paddingVertical: 12, borderTopWidth: 0.5, borderTopColor: COLORS.line,
-              backgroundColor: '#FFFDF7' },
-  voiceBtn: { backgroundColor: COLORS.accentSoft, borderRadius: 20,
-              paddingHorizontal: 14, paddingVertical: 12 },
-  voiceBtnOn: { backgroundColor: COLORS.accent },
-  voiceBtnText: { color: COLORS.accent, fontSize: 14, lineHeight: 20, fontWeight: '700' },
-  voiceBtnTextOn: { color: '#fff' },
-  input: { flex: 1, backgroundColor: COLORS.paper, borderRadius: 14, paddingHorizontal: 14,
-           paddingVertical: 11, fontSize: 15, lineHeight: 21, color: COLORS.ink, maxHeight: 110 },
+  plusPanel: { maxHeight: '46%', backgroundColor: '#FFFDF7',
+               borderTopWidth: 0.5, borderTopColor: COLORS.line,
+               borderTopLeftRadius: 18, borderTopRightRadius: 18,
+               paddingHorizontal: 18, paddingBottom: 12 },
+  plusScroll: { flexShrink: 1 },
+  inputBar: { flexDirection: 'row', alignItems: 'flex-end', gap: 8,
+              paddingHorizontal: 12, paddingTop: 8, paddingBottom: 12,
+              borderTopWidth: 0.5, borderTopColor: COLORS.line,
+              backgroundColor: COLORS.paper },
+  plusBtn: { width: 38, height: 38, borderRadius: 19, alignItems: 'center',
+             justifyContent: 'center', backgroundColor: COLORS.accentSoft },
+  plusBtnOn: { backgroundColor: COLORS.accent },
+  inputBox: { flex: 1, flexDirection: 'row', alignItems: 'flex-end', gap: 4,
+              backgroundColor: '#FFFDF7', borderRadius: 22,
+              borderWidth: 0.5, borderColor: COLORS.line,
+              paddingLeft: 6, paddingRight: 5, paddingVertical: 4 },
+  micBtn: { width: 34, height: 34, borderRadius: 17, alignItems: 'center',
+            justifyContent: 'center' },
+  micBtnOn: { backgroundColor: COLORS.danger },
+  holdBtn: { flex: 1, minHeight: 34, alignItems: 'center', justifyContent: 'center' },
+  holdText: { fontSize: 15, lineHeight: 21, color: COLORS.sub, fontWeight: '600' },
+  holdTextOn: { color: COLORS.danger },
+  // 自动增高至 4 行（21*4 + 上下内边距），超出内部滚动
+  input: { flex: 1, paddingHorizontal: 4, paddingVertical: 7,
+           fontSize: 15, lineHeight: 21, color: COLORS.ink, maxHeight: 98 },
+  sendCircle: { width: 34, height: 34, borderRadius: 17, alignItems: 'center',
+                justifyContent: 'center', backgroundColor: COLORS.accent },
+  sendCircleOff: { backgroundColor: COLORS.faint },
   sendBtn: { backgroundColor: COLORS.accent, borderRadius: 20, paddingHorizontal: 22, paddingVertical: 12 },
-  sendBtnOff: { backgroundColor: COLORS.faint },
-  pickCard: { marginHorizontal: 20, marginTop: 18, backgroundColor: '#FFFDF7', borderRadius: 14,
-              borderWidth: 0.5, borderColor: COLORS.line, padding: 16 },
-  pickTitle: { fontSize: 16, lineHeight: 22, fontWeight: '700', color: COLORS.ink },
-  pickHint: { fontSize: 13, lineHeight: 20, color: COLORS.sub, marginTop: 6 },
-  pickBtn: { alignSelf: 'flex-start', marginTop: 12, backgroundColor: COLORS.accent,
-             borderRadius: 18, paddingHorizontal: 20, paddingVertical: 10 },
-  pickBtnText: { color: '#fff', fontSize: 15, lineHeight: 21, fontWeight: '700' },
-  pickedRow: { flexDirection: 'row', gap: 22, paddingHorizontal: 22, marginTop: 12 },
-  pickedBtn: { fontSize: 14, lineHeight: 20, color: COLORS.accent, fontWeight: '600' },
-  pickerOverlay: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0,
-                   backgroundColor: COLORS.paper, paddingTop: SCREEN_GEO.overlayTopPad, zIndex: 20 },
-  pickerHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
-                  paddingHorizontal: 22, paddingBottom: 10 },
-  pickerTitle: { fontSize: 22, lineHeight: 31, fontWeight: '700', color: COLORS.ink },
+  sheetOverlay: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 20,
+                  justifyContent: 'flex-end' },
+  sheetBackdrop: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0,
+                   backgroundColor: 'rgba(38,34,28,0.35)' },
+  sheetCard: { maxHeight: '88%', backgroundColor: COLORS.paper,
+               borderTopLeftRadius: 20, borderTopRightRadius: 20, overflow: 'hidden' },
+  sheetHandleWrap: { alignItems: 'center', paddingTop: 8, paddingBottom: 4 },
+  sheetHandle: { width: 40, height: 4, borderRadius: 2, backgroundColor: COLORS.faint },
+  sheetHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+                 paddingHorizontal: 20, paddingBottom: 8 },
+  sheetTitle: { fontSize: 18, lineHeight: 25, fontWeight: '700', color: COLORS.ink },
+  sheetBody: { flexShrink: 1 },
   sheetHint: { fontSize: 13, lineHeight: 20, color: COLORS.sub,
-               paddingHorizontal: 22, marginBottom: 10 },
+               paddingHorizontal: 20, marginBottom: 10 },
   pickerRow: { flexDirection: 'row', alignItems: 'center', marginHorizontal: 20, marginTop: 10,
                backgroundColor: '#FFFDF7', borderRadius: 14, borderWidth: 0.5,
                borderColor: COLORS.line, paddingHorizontal: 16, paddingVertical: 14 },
@@ -1241,6 +1280,10 @@ const styles = StyleSheet.create({
   currentTag: { fontSize: 12, lineHeight: 17, color: COLORS.accent, fontWeight: '700' },
   customModelRow: { flexDirection: 'row', alignItems: 'center', gap: 10,
                     paddingHorizontal: 20, marginTop: 16 },
+  customModelInput: { flex: 1, backgroundColor: '#FFFDF7', borderRadius: 14,
+                      borderWidth: 0.5, borderColor: COLORS.line,
+                      paddingHorizontal: 14, paddingVertical: 11,
+                      fontSize: 15, lineHeight: 21, color: COLORS.ink },
   quizQ: { fontSize: 16, lineHeight: 24, fontWeight: '600', color: COLORS.ink, marginVertical: 10 },
   optionRow: { backgroundColor: '#FFFDF7', borderRadius: 12, borderWidth: 0.5,
                borderColor: COLORS.line, paddingHorizontal: 14, paddingVertical: 12,

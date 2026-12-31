@@ -10,7 +10,6 @@ import ReaderScreen from './src/screens/ReaderScreen';
 import SettingsScreen from './src/screens/SettingsScreen';
 import DiscoverScreen from './src/screens/DiscoverScreen';
 import SourcesScreen from './src/screens/SourcesScreen';
-import ContinueScreen from './src/screens/ContinueScreen';
 import AiPanel from './src/components/AiPanel';
 import { READER_ACTIONS, BOOK_ACTIONS, buildSelectionAction } from './src/core/ai';
 import MineScreen from './src/screens/MineScreen';
@@ -50,10 +49,10 @@ import {
   applyRemoteDefaults, activeAnnouncement,
 } from './src/core/remoteConfig';
 
+// v0.6.12：书架+阅读合并为一个 Tab，底部四栏（书架/发现/听书/我的）
 const TABS = [
   { key: 'shelf', label: '书架', icon: 'shelf' },
   { key: 'discover', label: '发现', icon: 'search' },
-  { key: 'reading', label: '阅读', icon: 'book' },
   { key: 'listen', label: '听书', icon: 'headphone' },
   { key: 'mine', label: '我的', icon: 'mine' },
 ];
@@ -700,8 +699,10 @@ export default function App() {
   }, []);
 
   const goTab = key => {
-    setTab(key);
-    if (key !== 'mine') setMinePage(null);
+    // v0.6.12 阅读 Tab 已并入书架：旧跳转（含深链/历史代码的 'reading'）归一到书架，不崩
+    const next = key === 'reading' ? 'shelf' : key;
+    setTab(next);
+    if (next !== 'mine') setMinePage(null);
     setRefreshKey(k => k + 1);
   };
 
@@ -781,11 +782,15 @@ export default function App() {
   resumeHistoryRef.current = resumeHistory;
 
   const renderTab = () => {
-    if (tab === 'shelf') {
+    // tab 残留旧值 'reading' 时也落到合并后的书架页
+    if (tab === 'shelf' || tab === 'reading') {
       return (
         <BookshelfScreen settings={settings} onSettingsChange={changeSettings}
           refreshKey={refreshKey}
           onOpen={book => openBook(book)} onListen={book => openBook(book, { listen: true })}
+          onGoDiscover={() => goTab('discover')}
+          onGoVocab={() => { setTab('mine'); setMinePage('vocab'); }}
+          onGoNotes={() => { setTab('mine'); setMinePage('notes'); }}
           onAiAssist={async book => {
             const content = await loadContentCached(book);
             openAiPanel(book, content,
@@ -837,15 +842,6 @@ export default function App() {
             persistPodProgress(next);
           }}
           onAutoNextQueueChange={q => { autoNextRef.current = q; }} />
-      );
-    }
-    if (tab === 'reading') {
-      return (
-        <ContinueScreen settings={settings} refreshKey={refreshKey}
-          onOpen={book => openBook(book)} onListen={book => openBook(book, { listen: true })}
-          onGoShelf={() => goTab('shelf')} onGoDiscover={() => goTab('discover')}
-          onGoVocab={() => { setTab('mine'); setMinePage('vocab'); }}
-          onGoNotes={() => { setTab('mine'); setMinePage('notes'); }} />
       );
     }
     // 我的
@@ -914,7 +910,7 @@ export default function App() {
   };
 
   // B 站式 mini 播放器（v0.6.7）：右下角悬浮窗，×停播；设置可彻底关闭；
-  // 只在 5 个一级 Tab 浮窗（二级页/阅读/全屏播放不遮挡），暂停不再自动收起
+  // 只在 4 个一级 Tab 浮窗（二级页/阅读/全屏播放不遮挡），暂停不再自动收起
   const onPrimaryTab = !inReader && !minePage && !showSources && !showBrain &&
     !podcastGen && !showRoundtable && !aiVisible;
   const miniVisible = shouldShowMini({
@@ -1089,7 +1085,8 @@ export default function App() {
         <View style={styles.tabBar}>
           {TABS.map(t => (
             <TabButton key={t.key} label={t.label} icon={t.icon}
-              active={tab === t.key} onPress={() => goTab(t.key)} />
+              active={(tab === 'reading' ? 'shelf' : tab) === t.key}
+              onPress={() => goTab(t.key)} />
           ))}
         </View>
       )}

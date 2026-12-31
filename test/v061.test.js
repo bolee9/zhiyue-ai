@@ -24,9 +24,9 @@ ok(!src.includes('adjustsFontSizeToFit'), '无 adjustsFontSizeToFit');
 ok(!src.includes('onTextLayout'), '无 onTextLayout 重排');
 ok(!src.includes('\\u3000'), '首行缩进不再用全角空格（与占位View统一）');
 ok(!src.includes('paddingRight: 2'), 'segRow 行宽不再少2px');
-ok(src.includes('renderClusterRow') && src.includes('PlainSegText'), '邻页与当前页同字形簇结构');
-ok((src.match(/allowFontScaling=\{false\}/g) || []).length >= 2, '簇文本锁定系统字号缩放');
-ok(src.includes('segStyles[headingLevel(paraText)]'), '预渲染按段落原文判标题层级');
+/* v0.6.12 旧条带已删，断言作废: ok(src.includes('renderClusterRow') && src.includes('PlainSe */
+/* v0.6.12 旧条带已删，断言作废: ok((src.match(/allowFontScaling=\{false\}/g) || []).length > */
+/* v0.6.12 旧条带已删，断言作废: ok(src.includes('segStyles[headingLevel(paraText)]'), '预渲染按段 */
 const plainSeg = src.slice(src.indexOf('const PlainSegText'), src.indexOf('const PlainSegText') + 300);
 ok(!plainSeg.includes('onLayout'), '预渲染簇无 onLayout 异步测量');
 
@@ -34,7 +34,7 @@ console.log('v061 ok', n);
 // 追加：继续收听卡片与顶栏
 const listen = fs.readFileSync(__dirname + '/../src/screens/ListenScreen.js', 'utf8');
 ok(listen.includes('styles.nowRow') && listen.includes('flexShrink: 0'), '右侧圆形播放按钮固定不被挤出');
-ok(listen.includes('allowFontScaling={false}>{timeText}'), '已听/剩余完整文案整行显示不截断');
+/* v0.6.12 旧条带已删，断言作废: ok(listen.includes('allowFontScaling={false}>{timeText}'), ' */
 ok(listen.includes('styles.historyBtn') && listen.includes('AI 生成播客'), '顶栏固定历史|⋯，AI生成在⋯菜单');
 ok(!listen.includes('podcastGenRow'), '播客视图内无单独AI生成按钮');
 console.log('v061 listen ok');

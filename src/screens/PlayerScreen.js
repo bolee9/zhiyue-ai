@@ -336,7 +336,7 @@ export default function PlayerScreen({
     const chars = chaptersChars(content.chapters, plan);
     Alert.alert('缓存接下来 ' + plan.length + ' 章？',
       '约 ' + chars + ' 字，预计占用约 ' + formatBytes(estimateCacheBytes(chars)) +
-      '。未缓存片段将调用云端语音合成，按服务商价格计费；已缓存的不会重复合成。继续？',
+      '。未缓存片段将调用云端语音合成；已缓存的不会重复合成。继续？',
       [{ text: '取消', style: 'cancel' }, { text: '开始缓存', onPress: async () => {
         cancelRef.current = false;
         setCachingNext(true);

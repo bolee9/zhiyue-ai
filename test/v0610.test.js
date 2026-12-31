@@ -16,10 +16,10 @@ assert.strictEqual(tapZone(350, 390), 'next');
 assert.ok(FLIP_MODES.some(m => m.key === 'native'));
 assert.strictEqual(flipModeOf({ readMode: 'page', pageFlipStyle: 'native' }), 'native');
 assert.deepStrictEqual(settingsForFlipMode('native'), { readMode: 'page', pageFlipStyle: 'native' });
-assert.strictEqual(flipModeOf({ readMode: 'page', pageFlipStyle: 'slide' }), 'slide');
+assert.strictEqual(flipModeOf({ readMode: 'page', pageFlipStyle: 'slide' }), 'native'); // v0.6.12 旧模式迁移原生
 const fs = require('fs');
 const reader = fs.readFileSync('src/screens/ReaderScreen.js', 'utf8');
-assert.ok(reader.includes('pagingEnabled'), '原生分页容器');
-assert.ok(reader.includes('原生分页原型'), '原型明示');
-assert.ok(reader.includes('划线选区暂不支持'), '短板明说');
+assert.ok(reader.includes('NativeReaderView') || reader.includes('nativeReader'), '原生阅读器接线');
+assert.ok(!reader.includes('原生分页原型'), 'v0.6.12 原型已删');
+assert.ok(reader.includes('原生阅读'), '原生阅读入口');
 console.log('v0610 ok');

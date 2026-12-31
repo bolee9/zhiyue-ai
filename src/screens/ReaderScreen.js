@@ -38,6 +38,7 @@ import { dragOffset, stripFlipRange, fabPairBottom,
   releaseStripDecision } from '../core/pageFlip';
 import { StatusBar } from 'expo-status-bar';
 import { readerTextStyles } from '../core/readerTextStyle';
+import { pageFromOffset, tapZone } from '../core/nativePager';
 import { readerImageKey, snapshotImageUris } from '../core/readerImage';
 import {
   AA_PRESETS, presetValues, matchAaPreset, snapshotAaPreset,
@@ -125,6 +126,9 @@ export default function ReaderScreen({
   const theme = resolveTheme(settings);
   const ch = content.chapters[chapter];
   const readMode = settings.readMode || 'page';
+  const nativeMode = readMode === 'page' && settings.pageFlipStyle === 'native';
+  const nativeListRef = useRef(null);
+  const nativeSyncRef = useRef({ chapter: -1, page: -1 });
   const [layout, setLayout] = useState({ w: SCREEN_W, h: SCREEN_H });
   const layoutRef = useRef({ w: SCREEN_W, h: SCREEN_H }); // 实测宽，手势与条带统一口径（声明必须在赋值前，v0.5.10 热修复）
   layoutRef.current = layout;
@@ -462,7 +466,16 @@ export default function ReaderScreen({
     }
   }, [paragraph, chapter, playing, readMode, syncOn]);
 
-  useEffect(() => { if (!flipRef.current) stripAnim.setValue(-(layoutRef.current.w || SCREEN_W)); }, [chapter, readMode, layout.w, stripAnim]); // 切章/切模式/旋转条带回静止位
+  useEffect(() => { if (!flipRef.current) stripAnim.setValue(-(layoutRef.current.w || SCREEN_W)); }, [chapter, readMode, layout.w, stripAnim]);
+  // 原生原型：外部跳页（目录/搜索/进度条）同步滚动到目标页
+  useEffect(() => {
+    if (!nativeMode || !nativeListRef.current) return;
+    const last = nativeSyncRef.current;
+    if (last.chapter === chapter && last.page === page) return;
+    nativeSyncRef.current = { chapter, page };
+    try { nativeListRef.current.scrollToIndex({
+      index: page + (chapter > 0 ? 1 : 0), animated: false }); } catch (e) {}
+  }, [nativeMode, chapter, page]); // 切章/切模式/旋转条带回静止位
   useEffect(() => () => {
     landTimersRef.current.forEach(clearTimeout);
     if (flipWatchdogRef.current) clearTimeout(flipWatchdogRef.current);
@@ -1411,7 +1424,96 @@ export default function ReaderScreen({
           ))}
         </View>
       )}
-      {readMode === 'page' ? (
+      {nativeMode ? (
+        <View style={{ flex: 1, overflow: 'hidden', backgroundColor: theme.bg }}>
+          {/* 原生分页原型：系统原生横向分页滚动（iOS UIScrollView paging /
+              Android 原生横滚吸附），与 JS 条带同分页结果 A/B 对比。
+              哨兵页=上章末页/下章首页，滑到即跨章。原型暂不支持划线
+              选区与听读高亮（纯文本页），切回滑动模式即恢复。 */}
+          <FlatList
+            key={'native-' + chapter + '-' + pages.length}
+            ref={nativeListRef}
+            horizontal pagingEnabled
+            showsHorizontalScrollIndicator={false}
+            data={[
+              ...(chapter > 0 ? [{ sentinel: -1 }] : []),
+              ...pages.map((_, i) => ({ page: i })),
+              ...(chapter < content.chapters.length - 1 ? [{ sentinel: 1 }] : []),
+            ]}
+            keyExtractor={(it, i) => 'np-' + chapter + '-' + i}
+            initialScrollIndex={page + (chapter > 0 ? 1 : 0)}
+            getItemLayout={(_, i) => ({ length: layout.w || SCREEN_W,
+              offset: (layout.w || SCREEN_W) * i, index: i })}
+            windowSize={3} initialNumToRender={2} maxToRenderPerBatch={2}
+            onMomentumScrollEnd={e => {
+              const w = layout.w || SCREEN_W;
+              const idx = pageFromOffset(e.nativeEvent.contentOffset.x, w,
+                pages.length + (chapter > 0 ? 1 : 0) +
+                (chapter < content.chapters.length - 1 ? 1 : 0));
+              const off = chapter > 0 ? 1 : 0;
+              if (chapter > 0 && idx === 0) {
+                const prevParas = content.chapters[chapter - 1].paragraphs.length;
+                jump(chapter - 1, Math.max(0, prevParas - 1)); return;
+              }
+              if (chapter < content.chapters.length - 1 && idx === pages.length + off) {
+                jump(chapter + 1, 0); return;
+              }
+              const pg = Math.min(pages.length - 1, Math.max(0, idx - off));
+              nativeSyncRef.current = { chapter, page: pg };
+              if (pg !== pageRef.current) {
+                setPage(pg);
+                const a = anchorOfPage(pages, pg);
+                pageAnchorRef.current = { chapter, para: a.para, offset: a.offset };
+                jump(chapter, firstParaOfPage(pages, pg));
+              }
+              setShowBars(false); setPanel(null); barAnim.setValue(0);
+            }}
+            renderItem={({ item }) => {
+              const w = layout.w || SCREEN_W;
+              const snap = item.sentinel
+                ? adjacentSnapshot(item.sentinel, item.sentinel > 0 ? pages.length - 1 : 0)
+                : snapshotOf(chapter, ch.title, ch.paragraphs, item.page,
+                    pages[item.page]?.items || [], null, pages.length);
+              return (
+                <Pressable style={{ width: w, flex: 1, overflow: 'hidden',
+                    backgroundColor: theme.bg }}
+                  onPress={e => {
+                    const zone = tapZone(e.nativeEvent.locationX, w);
+                    const off = chapter > 0 ? 1 : 0;
+                    if (zone === 'bars') { toggleBars(); return; }
+                    const cur = pageRef.current + off;
+                    const target = cur + (zone === 'next' ? 1 : -1);
+                    const total = pages.length + off +
+                      (chapter < content.chapters.length - 1 ? 1 : 0);
+                    if (target >= 0 && target < total && nativeListRef.current) {
+                      nativeListRef.current.scrollToIndex({ index: target, animated: true });
+                    }
+                  }}>
+                  {snap ? renderPageBody(snap, false) : null}
+                </Pressable>
+              );
+            }}
+          />
+          <View pointerEvents="none" style={[styles.pageFooter,
+            { bottom: GEO.footerBottom, left: effMargin, right: effMargin }]}>
+            <Text style={[styles.pageFooterText, { color: theme.sub }]}>
+              {displayFooter.left}
+            </Text>
+            <Text style={[styles.pageFooterText, { color: theme.sub }]}>
+              {displayFooter.right}
+            </Text>
+          </View>
+          {showBars && (
+            <View pointerEvents="none" style={{ position: 'absolute', top: GEO.topPad - 18,
+              alignSelf: 'center', backgroundColor: theme.bar, borderRadius: 10,
+              paddingHorizontal: 10, paddingVertical: 3 }}>
+              <Text style={{ fontSize: 11, color: theme.sub }}>
+                原生分页原型 · 划线选区暂不支持，切回「滑动」恢复
+              </Text>
+            </View>
+          )}
+        </View>
+      ) : readMode === 'page' ? (
         <View style={{ flex: 1, overflow: 'hidden' }} ref={pageBoxRef} {...panResponder.panHandlers}
           onLayout={() => {
             if (pageBoxRef.current && pageBoxRef.current.measureInWindow) {

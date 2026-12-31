@@ -88,11 +88,11 @@ ok(/Google Drive 备份/.test(settings) && /立即备份/.test(settings) &&
 const app = fs.readFileSync(path.join(root, 'App.js'), 'utf8');
 ok(/maybeAutoBackup\(settingsRef\.current\)/.test(app), 'App 前台检查自动备份');
 const appJson = JSON.parse(fs.readFileSync(path.join(root, 'app.json'), 'utf8'));
-ok(appJson.expo.version === '0.6.9', '版本号 0.6.1');
+ok(appJson.expo.version === '0.6.10', '版本号 0.6.1');
 ok(JSON.stringify(appJson).includes(d.GOOGLE_IOS_REDIRECT_SCHEME), 'iOS 回调 scheme 入 app.json');
 ok(appJson.expo.extra.googleIosClientId === d.GOOGLE_IOS_CLIENT_ID, 'extra iOS Client ID');
 const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
-ok(pkg.version === '0.6.9' && pkg.dependencies['expo-auth-session'] &&
+ok(pkg.version === '0.6.10' && pkg.dependencies['expo-auth-session'] &&
   pkg.dependencies['expo-web-browser'] && pkg.dependencies['expo-crypto'] &&
   pkg.dependencies['expo-network'], '依赖与版本');
 

@@ -50,18 +50,21 @@ const FLIP_MODES = [
   { key: 'slide', label: '滑动', desc: '整页左右平移' },
   { key: 'none', label: '无动画', desc: '整页直接切换' },
   { key: 'scroll', label: '上下滚动', desc: '连续上下滚动阅读' },
+  { key: 'native', label: '原生分页（原型）', desc: '系统原生分页滚动，与滑动模式对比手感；原型暂不支持划线选区' },
 ];
 function flipModeOf(settings) {
   const s = settings || {};
   if (s.readMode === 'scroll') return 'scroll';
   if (s.pageFlipStyle === 'sim') return 'sim';
   if (s.pageFlipStyle === 'none') return 'none';
+  if (s.pageFlipStyle === 'native') return 'native';
   return 'slide';
 }
 function settingsForFlipMode(mode) {
   if (mode === 'scroll') return { readMode: 'scroll' };
   if (mode === 'sim') return { readMode: 'page', pageFlipStyle: 'sim' };
   if (mode === 'none') return { readMode: 'page', pageFlipStyle: 'none' };
+  if (mode === 'native') return { readMode: 'page', pageFlipStyle: 'native' };
   return { readMode: 'page', pageFlipStyle: 'slide' };
 }
 

@@ -84,7 +84,7 @@ eq(bar.brightnessFromDrag(1, -9999, 800), 1, '亮度封顶1');
 eq(bar.brightnessFromDrag(0.3, 9999, 800), 0.3, '亮度下限0.3');
 
 /* ---- 10e 翻页方式四选 ---- */
-eq(bar.FLIP_MODES.map(m => m.label).join('/'), '仿真/滑动/无动画/上下滚动');
+eq(bar.FLIP_MODES.map(m => m.label).join('/'), '仿真/滑动/无动画/上下滚动/原生分页（原型）');
 eq(bar.flipModeOf({ readMode: 'scroll', pageFlipStyle: 'sim' }), 'scroll');
 eq(bar.flipModeOf({ readMode: 'page', pageFlipStyle: 'sim' }), 'sim');
 eq(bar.flipModeOf({ readMode: 'page', pageFlipStyle: 'none' }), 'none');
@@ -159,9 +159,9 @@ ok(reader.includes('readerTextStyles') || reader.includes('readerTextStyle'),
 /* ---- 收尾：版本号统一 ---- */
 const appJson = JSON.parse(read('app.json'));
 const pkg = JSON.parse(read('package.json'));
-eq(appJson.expo.version, '0.6.9'); eq(pkg.version, '0.6.9');
-eq(appJson.expo.android.versionCode, 69);
-eq(appJson.expo.ios.buildNumber, '69');
+eq(appJson.expo.version, '0.6.10'); eq(pkg.version, '0.6.10');
+eq(appJson.expo.android.versionCode, 70);
+eq(appJson.expo.ios.buildNumber, '70');
 ok(pkg.scripts.test.includes('test/v067c.test.js'), 'v067c 入测试链');
 
 console.log('v067c ok (' + n + ' assertions)');

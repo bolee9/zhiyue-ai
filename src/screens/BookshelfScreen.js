@@ -1160,7 +1160,7 @@ const styles = StyleSheet.create({
   modalMaskCenter: { flex: 1, backgroundColor: 'rgba(38,34,28,0.4)',
                      justifyContent: 'center', paddingHorizontal: 28 },
   sheet: { backgroundColor: '#FFFDF7', borderTopLeftRadius: 20, borderTopRightRadius: 20,
-           paddingHorizontal: 22, paddingTop: 20, paddingBottom: 28 },
+           paddingHorizontal: 22, paddingTop: 20, paddingBottom: SCREEN_GEO.sheetBottomPad },
   dialog: { backgroundColor: '#FFFDF7', borderRadius: 18, paddingHorizontal: 22,
             paddingTop: 20, paddingBottom: 20 },
   sheetTitle: { fontSize: 17, lineHeight: 24, fontWeight: '700', color: COLORS.ink },

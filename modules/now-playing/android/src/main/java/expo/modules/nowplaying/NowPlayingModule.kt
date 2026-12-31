@@ -11,8 +11,22 @@ import android.graphics.BitmapFactory
 import android.media.MediaMetadata
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
+import android.Manifest
+import android.app.UiModeManager
+import android.bluetooth.BluetoothA2dp
+import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothClass
+import android.bluetooth.BluetoothProfile
+import android.content.pm.PackageManager
+import android.content.res.Configuration
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
+import android.view.WindowInsets
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import java.io.File
@@ -142,7 +156,7 @@ class NowPlayingService : Service() {
 class NowPlayingModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("NowPlaying")
-    Events("onRemoteCommand")
+    Events("onRemoteCommand", "onCarStateChanged")
 
     OnCreate {
       NowPlayingBridge.onCommand = { action, position ->
@@ -167,6 +181,44 @@ class NowPlayingModule : Module() {
       else ctx.startService(intent)
     }
 
+    // 安全区实测（v0.6.13）：edge-to-edge 下窗口铺满状态栏/导航区，
+    // 返回状态栏+挖孔+导航栏 insets（dp），JS 单一来源注入各页面。
+    Function("getSafeInsets") {
+      val act = appContext.currentActivity ?: return@Function null
+      val decor = act.window?.decorView ?: return@Function null
+      val density = act.resources.displayMetrics.density.toDouble()
+      val wi = decor.rootWindowInsets
+      if (wi == null) return@Function null
+      var topPx = 0
+      var bottomPx = 0
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        val ins = wi.getInsets(
+          WindowInsets.Type.statusBars() or
+            WindowInsets.Type.displayCutout() or
+            WindowInsets.Type.navigationBars()
+        )
+        topPx = ins.top
+        bottomPx = ins.bottom
+      } else {
+        @Suppress("DEPRECATION")
+        topPx = wi.systemWindowInsetTop
+        @Suppress("DEPRECATION")
+        bottomPx = wi.systemWindowInsetBottom
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+          wi.displayCutout?.let { topPx = maxOf(topPx, it.safeInsetTop) }
+        }
+      }
+      mapOf("top" to topPx / density, "bottom" to bottomPx / density)
+    }
+
+    // 车载识别（v0.6.13）：Android Auto/车载模式（UiMode=CAR）、
+    // 已连接蓝牙设备类别为车载音频、或音频设备名含车载标识。
+    // 普通蓝牙耳机不触发；识别不了如实返回未连接，不假装。
+    Function("getCarState") {
+      ensureCarWatchers()
+      carState()
+    }
+
     Function("clearNowPlaying") {
       val ctx = appContext.reactContext ?: return@Function null
       val intent = Intent(ctx, NowPlayingService::class.java).setAction("CLEAR")
@@ -176,5 +228,93 @@ class NowPlayingModule : Module() {
       // 调用时 App 在前台；后台被拒时服务本就随进程状态处理，吞异常防崩。
       try { ctx.startService(intent) } catch (e: Exception) { /* 后台启动限制，忽略 */ }
     }
+  }
+
+  private var a2dpProxy: BluetoothA2dp? = null
+  private var carWatchersReady = false
+  private var btPermissionAsked = false
+
+  private fun ensureCarWatchers() {
+    if (carWatchersReady) return
+    carWatchersReady = true
+    val ctx = appContext.reactContext ?: return
+    // 音频设备增减（连/断车载蓝牙）即时通知 JS
+    try {
+      val am = ctx.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+      am.registerAudioDeviceCallback(object : AudioDeviceCallback() {
+        override fun onAudioDevicesAdded(added: Array<out AudioDeviceInfo>?) {
+          sendEvent("onCarStateChanged", carState())
+        }
+        override fun onAudioDevicesRemoved(removed: Array<out AudioDeviceInfo>?) {
+          sendEvent("onCarStateChanged", carState())
+        }
+      }, Handler(Looper.getMainLooper()))
+    } catch (e: Exception) { /* 设备回调不可用时靠打开播放页时查询 */ }
+    // A2DP profile：拿已连接设备列表判车载类别
+    try {
+      val adapter = BluetoothAdapter.getDefaultAdapter()
+      adapter?.getProfileProxy(ctx, object : BluetoothProfile.ServiceListener {
+        override fun onServiceConnected(profile: Int, proxy: BluetoothProfile?) {
+          if (profile == BluetoothProfile.A2DP) {
+            a2dpProxy = proxy as? BluetoothA2dp
+            sendEvent("onCarStateChanged", carState())
+          }
+        }
+        override fun onServiceDisconnected(profile: Int) {
+          if (profile == BluetoothProfile.A2DP) a2dpProxy = null
+        }
+      }, BluetoothProfile.A2DP)
+    } catch (e: Exception) { /* 无蓝牙/无权限时降级 */ }
+    // Android 12+ 读蓝牙设备类别需 BLUETOOTH_CONNECT，首次打开
+    // 播放页时申请一次；拒绝则只靠 UiMode/设备名识别。
+    try {
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !btPermissionAsked) {
+        btPermissionAsked = true
+        val act = appContext.currentActivity
+        if (act != null &&
+          act.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) !=
+            PackageManager.PERMISSION_GRANTED) {
+          act.requestPermissions(
+            arrayOf(Manifest.permission.BLUETOOTH_CONNECT), 9528)
+        }
+      }
+    } catch (e: Exception) { /* 申请失败降级 */ }
+  }
+
+  private fun carState(): Map<String, Any> {
+    val ctx = appContext.reactContext
+      ?: return mapOf("connected" to false, "kind" to "")
+    try {
+      val ui = ctx.getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager
+      if (ui?.currentModeType == Configuration.UI_MODE_TYPE_CAR) {
+        return mapOf("connected" to true, "kind" to "android-auto")
+      }
+    } catch (e: Exception) {}
+    // 已连接 A2DP 设备类别为车载音频
+    try {
+      val connected = a2dpProxy?.connectedDevices ?: emptyList()
+      for (dev in connected) {
+        val cls = try { dev.bluetoothClass?.deviceClass } catch (e: Exception) { null }
+        if (cls == BluetoothClass.Device.AUDIO_VIDEO_CAR_AUDIO) {
+          return mapOf("connected" to true, "kind" to "bluetooth-car")
+        }
+      }
+    } catch (e: Exception) {}
+    // 音频输出设备名含车载标识（部分车机蓝牙名带 Car/Auto/车载）
+    try {
+      val am = ctx.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+      val devices = am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+      val keywords = listOf("carplay", "android auto", "car audio", "车载", "汽车")
+      for (d in devices) {
+        if (d.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
+          d.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO) {
+          val name = (d.productName?.toString() ?: "").lowercase()
+          if (keywords.any { name.contains(it) }) {
+            return mapOf("connected" to true, "kind" to "bluetooth-car")
+          }
+        }
+      }
+    } catch (e: Exception) {}
+    return mapOf("connected" to false, "kind" to "")
   }
 }

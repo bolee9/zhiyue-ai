@@ -33,10 +33,15 @@ const PLAYER_UI = {
   },
 };
 
-/** 安全区内边距：刘海屏（高>=780）与小屏分档，Android 状态栏较低 */
-function safeInsets(width, height, platform) {
+/** 安全区内边距：安卓用实测 insets（状态栏+挖孔+手势区，v0.6.13），
+ * 无实测时保守兜底； iOS 刘海屏（高>=780）与小屏分档保持原值。 */
+function safeInsets(width, height, platform, insets) {
   const tall = height >= 780;
-  if (platform === 'android') return { top: 36, bottom: 24 };
+  if (platform === 'android') {
+    const top = insets && insets.top > 0 ? insets.top : 28;
+    const bottom = insets && insets.bottom > 0 ? insets.bottom : 24;
+    return { top: top + 8, bottom: bottom + 10 };
+  }
   return tall ? { top: 54, bottom: 34 } : { top: 36, bottom: 24 };
 }
 

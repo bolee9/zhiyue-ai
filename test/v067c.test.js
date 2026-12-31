@@ -113,8 +113,8 @@ ok(settingsSrc.includes('未登录时书籍、进度与笔记只保存在本地'
 /* ---- 接线断言：10 阅读栏 ---- */
 const reader = read('src/screens/ReaderScreen.js');
 ok(reader.includes('search-outline'), '10b 书内搜索顶栏（听书走悬浮球）');
-ok(reader.includes('progressTicks') && reader.includes('previewBubble'),
-  '10a 章节刻度+拖动预览浮标');
+ok(!reader.includes('previewBubble') && reader.includes('compactChipRow'),
+  'v0.6.13 进度面板简化：删刻度/章节卡，紧凑单行');
 ok(reader.includes('松手跳转'), '10a 松手才跳');
 ok(reader.includes('AA_PRESETS') && reader.includes('保存当前为预设') &&
    reader.includes('当前自定义'), '10c 预设三套+保存+自定义标识');
@@ -122,7 +122,7 @@ ok(!reader.includes('classifyBrightnessGesture') && reader.includes('readerBrigh
 ok(reader.includes('AUTO_FLIP_SPEEDS') && reader.includes('autoFlipPaused') &&
    reader.includes('点按暂停'), '10f 速度档位+点按暂停继续');
 ok(reader.includes('SLEEP_OPTIONS') && reader.includes('sleepDimmed') &&
-   reader.includes('与听书共用'), '10g 定时关闭共用设置+渐暗提示');
+   reader.includes('sleepTimer'), '10g 定时关闭共用设置+渐暗提示');
 ok(reader.includes('formatChapterMeta') && reader.includes('已读') &&
    reader.includes('当前读到'), '10h 目录已读/当前+字数时长笔记数');
 ok(reader.includes('readerTextStyles') || reader.includes('readerTextStyle'),
@@ -131,9 +131,9 @@ ok(reader.includes('readerTextStyles') || reader.includes('readerTextStyle'),
 /* ---- 收尾：版本号统一 ---- */
 const appJson = JSON.parse(read('app.json'));
 const pkg = JSON.parse(read('package.json'));
-eq(appJson.expo.version, '0.6.12'); eq(pkg.version, '0.6.12');
-eq(appJson.expo.android.versionCode, 72);
-eq(appJson.expo.ios.buildNumber, '72');
+eq(appJson.expo.version, '0.6.13'); eq(pkg.version, '0.6.13');
+eq(appJson.expo.android.versionCode, 73);
+eq(appJson.expo.ios.buildNumber, '73');
 ok(pkg.scripts.test.includes('test/v067c.test.js'), 'v067c 入测试链');
 
 console.log('v067c ok (' + n + ' assertions)');

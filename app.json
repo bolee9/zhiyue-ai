@@ -7,9 +7,10 @@
         "FOREGROUND_SERVICE_MEDIA_PLAYBACK",
         "POST_NOTIFICATIONS",
         "RECORD_AUDIO",
-        "MODIFY_AUDIO_SETTINGS"
+        "MODIFY_AUDIO_SETTINGS",
+        "BLUETOOTH_CONNECT"
       ],
-      "versionCode": 72
+      "versionCode": 73
     },
     "icon": "./assets/icon.png",
     "ios": {
@@ -45,7 +46,7 @@
         ]
       },
       "supportsTablet": true,
-      "buildNumber": "72"
+      "buildNumber": "73"
     },
     "name": "知阅 AI",
     "orientation": "portrait",
@@ -56,7 +57,7 @@
     "scheme": "zhiyueai",
     "slug": "zhiyue-ai",
     "userInterfaceStyle": "automatic",
-    "version": "0.6.12",
+    "version": "0.6.13",
     "extra": {
       "googleIosClientId": "188772348723-km78sl8egt1d75brjd0leg13rihe7omt.apps.googleusercontent.com",
       "googleWebClientId": "188772348723-4al9j3hep6ufsd7ouqpuleqq2iq4qi78.apps.googleusercontent.com"

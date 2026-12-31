@@ -1,6 +1,7 @@
 import ExpoModulesCore
 import MediaPlayer
 import UIKit
+import AVFoundation
 
 // 锁屏/控制中心正在播放：expo-av 只管播放不写 MPNowPlayingInfoCenter，
 // 旧版从未设置，故锁屏无标题/封面/进度且远程命令无响应（根因）。
@@ -9,7 +10,7 @@ public class NowPlayingModule: Module {
 
   public func definition() -> ModuleDefinition {
     Name("NowPlaying")
-    Events("onRemoteCommand")
+    Events("onRemoteCommand", "onCarStateChanged")
 
     Function("setNowPlaying") { (options: [String: Any]) in
       DispatchQueue.main.async {
@@ -37,11 +38,55 @@ public class NowPlayingModule: Module {
       }
     }
 
+    // 安全区实测（v0.6.13）：iOS 返回 keyWindow safeAreaInsets；
+    // JS 侧 iOS 几何保持原值，此值仅供核对/未来使用。
+    Function("getSafeInsets") { () -> [String: Double] in
+      var result: [String: Double] = ["top": 0, "bottom": 0]
+      let read = {
+        let win = UIApplication.shared.connectedScenes
+          .compactMap { $0 as? UIWindowScene }
+          .flatMap { $0.windows }
+          .first { $0.isKeyWindow }
+        if let ins = win?.safeAreaInsets {
+          result = ["top": Double(ins.top), "bottom": Double(ins.bottom)]
+        }
+      }
+      if Thread.isMainThread { read() }
+      else { DispatchQueue.main.sync(execute: read) }
+      return result
+    }
+
+    // 车载识别（v0.6.13）：仅 CarPlay 路由（carAudio）算车载。
+    // 普通蓝牙耳机/音箱与车载蓝牙在 AVAudioSession 路由层同为
+    // bluetoothA2DP/HFP、不可区分，不误报为车载（如实降级）。
+    Function("getCarState") { () -> [String: Any] in
+      self.observeRouteChanges()
+      return self.carState()
+    }
+
     Function("clearNowPlaying") {
       DispatchQueue.main.async {
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
         MPNowPlayingInfoCenter.default().playbackState = .stopped
       }
+    }
+  }
+
+  private var routeObserver: NSObjectProtocol?
+
+  private func carState() -> [String: Any] {
+    let outputs = AVAudioSession.sharedInstance().currentRoute.outputs
+    let car = outputs.contains { $0.portType == .carAudio }
+    return ["connected": car, "kind": car ? "carplay" : ""]
+  }
+
+  private func observeRouteChanges() {
+    guard routeObserver == nil else { return }
+    routeObserver = NotificationCenter.default.addObserver(
+      forName: AVAudioSession.routeChangeNotification,
+      object: AVAudioSession.sharedInstance(), queue: .main) { [weak self] _ in
+      guard let self = self else { return }
+      self.sendEvent("onCarStateChanged", self.carState())
     }
   }
 

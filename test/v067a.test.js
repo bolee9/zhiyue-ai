@@ -37,12 +37,16 @@ assert.ok(andInset.footerBottom >= 20 + 10, '底部 inset 时页脚在其上方'
 assert.strictEqual(andInset.bottomReserve,
   andInset.footerBottom + andInset.footerHeight + andInset.footerGap);
 
-const scrA = screenGeometry('android');
+// v0.6.13 更正：安卓 edge-to-edge，顶距必须含状态栏/挖孔 insets，
+// 旧版收小到 14/16 正是内容被顶进状态栏的根因（真机照片实证）。
+const scrA = screenGeometry('android', { top: 36, bottom: 16 });
 const scrI = screenGeometry('ios');
-assert.ok(scrA.rootTopPad <= 20 && scrA.headerTopPad <= 20,
-  '安卓 Tab/二级页顶距不再写死 50/54: ' + JSON.stringify(scrA));
-assert.ok(scrA.tabBarBottomPad <= 16 && scrA.tabBarBottomPad >= 12,
-  '安卓 TabBar 底距留手势区但不叠 iOS Home 区');
+assert.strictEqual(scrA.rootTopPad, 46, '安卓根顶距=inset+10');
+assert.strictEqual(scrA.headerTopPad, 44, '安卓页眉顶距=inset+8');
+assert.strictEqual(scrA.tabBarBottomPad, 24, '安卓 TabBar 底距=手势 inset+8');
+const scrFallback = screenGeometry('android');
+assert.ok(scrFallback.rootTopPad >= 36 && scrFallback.tabBarBottomPad >= 30,
+  '无实测 insets 时保守兜底不回退小边距: ' + JSON.stringify(scrFallback));
 assert.strictEqual(scrI.rootTopPad, 50, 'iOS 顶距保持');
 assert.strictEqual(scrI.headerTopPad, 54, 'iOS 页眉顶距保持');
 assert.strictEqual(scrI.tabBarBottomPad, 26, 'iOS TabBar 底距保持');
@@ -58,6 +62,7 @@ for (const f of screenFiles) {
 }
 const reader = read('src/screens/ReaderScreen.js');
 assert.ok(reader.includes('top: GEO.headerTop'), '阅读页眉位置取 GEO.headerTop 单一来源');
+assert.ok(reader.includes('readerGeometry(Platform.OS, DEVICE_INSETS)'), '阅读几何注入实测 insets');
 assert.ok(reader.includes('bottom: GEO.footerBottom'), '页脚取 GEO.footerBottom');
 assert.ok(reader.includes('paddingTop: GEO.topPad'), '正文取 GEO.topPad');
 assert.ok(!read('App.js').includes('marginTop: 48'), 'App 公告条顶距取 SCREEN_GEO');

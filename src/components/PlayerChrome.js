@@ -4,6 +4,7 @@ import {
   useWindowDimensions, Platform,
 } from 'react-native';
 import PlayerIcon from './PlayerIcon';
+import { DEVICE_INSETS } from './screenGeo';
 import {
   PLAYER_UI, safeInsets, coreControlCenters, progressRatioFromTouch,
 } from '../core/playerLayout';
@@ -23,7 +24,7 @@ export default function PlayerChrome({
   functions, onClose, onMore, onAsk,
 }) {
   const { width, height } = useWindowDimensions();
-  const insets = safeInsets(width, height, Platform.OS);
+  const insets = safeInsets(width, height, Platform.OS, DEVICE_INSETS);
   const contentW = width - PLAYER_UI.pagePaddingH * 2;
   const centers = useMemo(() => coreControlCenters(contentW), [contentW]);
   const [trackW, setTrackW] = useState(contentW);

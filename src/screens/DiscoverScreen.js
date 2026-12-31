@@ -1225,7 +1225,7 @@ const styles = StyleSheet.create({
   queueBarText: { flex: 1, color: '#fff', fontSize: 13, lineHeight: 18, fontWeight: '600' },
   modalMask: { flex: 1, backgroundColor: 'rgba(38,34,28,0.4)', justifyContent: 'flex-end' },
   sheet: { backgroundColor: '#FFFDF7', borderTopLeftRadius: 20, borderTopRightRadius: 20,
-           paddingHorizontal: 22, paddingTop: 20, paddingBottom: 28 },
+           paddingHorizontal: 22, paddingTop: 20, paddingBottom: SCREEN_GEO.sheetBottomPad },
   sheetTitle: { fontSize: 17, lineHeight: 24, fontWeight: '700', color: COLORS.ink },
   sheetSub: { fontSize: 12, lineHeight: 17, color: COLORS.sub, marginTop: 4, marginBottom: 10 },
   sheetHint: { fontSize: 11, lineHeight: 16, color: COLORS.faint, marginTop: 10 },

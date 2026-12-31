@@ -34,8 +34,13 @@ jobs:
           profile: pixel_6
           script: |
             adb install -r android/app/build/outputs/apk/release/app-release.apk
+            # 手势导航（v0.6.13 安全区验证）：pixel_6 带挖孔 + 手势条
+            adb shell settings put secure navigation_mode 2 || true
             adb shell am start -n com.zhiyue.ai/.MainActivity
             sleep 20
+            adb shell screencap -p /sdcard/zhiyue-smoke.png || true
+            adb pull /sdcard/zhiyue-smoke.png zhiyue-smoke.png || true
+            adb shell dumpsys window displays | grep -iE "cutout|mCurrentFocus" | head -20 || true
             adb shell pidof com.zhiyue.ai > /tmp/pid.txt || true
             adb logcat -d > logcat.txt
             cat /tmp/pid.txt
@@ -45,4 +50,6 @@ jobs:
         if: always()
         with:
           name: android-logcat
-          path: logcat.txt
+          path: |
+            logcat.txt
+            zhiyue-smoke.png

@@ -1,4 +1,5 @@
 import React, { useMemo, useRef } from 'react';
+import { SCREEN_GEO } from './screenGeo';
 import { View, Text, TouchableOpacity, StyleSheet, ScrollView, PanResponder } from 'react-native';
 import { COLORS } from '../theme';
 import {
@@ -96,7 +97,7 @@ const styles = StyleSheet.create({
   overlay: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 50 },
   mask: { flex: 1, backgroundColor: 'rgba(30,26,20,0.35)' },
   sheet: { maxHeight: '78%', backgroundColor: COLORS.paper, borderTopLeftRadius: 20,
-           borderTopRightRadius: 20, paddingBottom: 30 },
+           borderTopRightRadius: 20, paddingBottom: SCREEN_GEO.sheetBottomPad },
   sheetHandleWrap: { alignSelf: 'stretch', alignItems: 'center',
                      paddingTop: 10, paddingBottom: 2 },
   sheetHandle: { width: 40, height: 5, borderRadius: 3, backgroundColor: COLORS.line },

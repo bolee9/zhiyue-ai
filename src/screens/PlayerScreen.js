@@ -3,6 +3,8 @@ import { SCREEN_GEO } from '../components/screenGeo';
 import { useWindowDimensions } from 'react-native';
 import { View, Text, TouchableOpacity, StyleSheet, Modal, ScrollView, Alert, Share, TextInput } from 'react-native';
 import { Audio } from 'expo-av';
+import { Ionicons } from '@expo/vector-icons';
+import { getCarState, addCarStateListener } from '../core/deviceEnv';
 import BookCover from '../components/BookCover';
 import { COLORS } from '../theme';
 import VoicePicker from '../components/VoicePicker';
@@ -74,7 +76,7 @@ export default function PlayerScreen({
   const [showCatalog, setShowCatalog] = useState(false);
   const [showTimer, setShowTimer] = useState(false);
   const [panel, setPanel] = useState(null); // speed|timer|catalog|sleep|more|ask|bookmarks 统一弹出面板
-  const [carMode, setCarMode] = useState(false); // 车载大按钮模式
+  const [carMode, setCarMode] = useState(false); // 车载大按钮：自动识别进出，不手动切换（v0.6.13）
   const [sleepMin, setSleepMin] = useState(0); // 睡眠渐弱总时长（分钟，0=未开启）
   const [sleepLeftMin, setSleepLeftMin] = useState(0);
   const [chapterCache, setChapterCache] = useState({}); // index -> {cached,total}
@@ -88,6 +90,16 @@ export default function PlayerScreen({
     if (sleepTimerRef.current) clearInterval(sleepTimerRef.current);
     if (roleStopRef.current) roleStopRef.current();
   }, []);
+
+  // 车载自动识别：打开播放页查一次 + 订阅路由/设备变化；
+  // 连上车载（CarPlay/Android Auto/车载蓝牙）自动进大按钮，
+  // 断开自动退出。普通蓝牙耳机不触发（路由层不可区分，不误报）。
+  useEffect(() => {
+    if (!visible) return undefined;
+    setCarMode(!!getCarState().connected);
+    const off = addCarStateListener(state => setCarMode(!!(state && state.connected)));
+    return off;
+  }, [visible]);
 
   // 切章立刻清前情提要/角色配音残留并停其音频，不串到新章
   const prevChapterRef = useRef(chapter);
@@ -708,6 +720,8 @@ export default function PlayerScreen({
               )}
               {panel === 'more' && (
                 <View>
+                  {/* v0.6.13 分组：播放/离线/书签/更多功能，行高收紧带图标，
+                      车载手动入口已删（自动识别），底部说明已删。 */}
                   <View style={styles.sheetTopRow}>
                     {[
                       { icon: 'share', label: '分享', fn: () => { setPanel(null); shareExcerpt(); } },
@@ -726,12 +740,16 @@ export default function PlayerScreen({
                       </TouchableOpacity>
                     ))}
                   </View>
+
+                  <Text style={styles.moreSection}>播放</Text>
                   <TouchableOpacity style={styles.sheetRow}
                     onPress={() => { setPanel(null); setShowVoicePicker(true); }}>
+                    <Ionicons name="mic-outline" size={20} color="#5A6B62" style={styles.moreIcon} />
                     <Text style={styles.sheetLabel}>播放设置（音色）</Text>
                     <Text style={styles.sheetValue}>{voiceName} ›</Text>
                   </TouchableOpacity>
                   <View style={styles.sheetRow}>
+                    <Ionicons name="play-skip-forward-outline" size={20} color="#5A6B62" style={styles.moreIcon} />
                     <Text style={styles.sheetLabel}>自动跳过片头（章节标题）</Text>
                     <TouchableOpacity style={[styles.switchTrack, settings.ttsSkipTitle !== false && styles.switchOn]}
                       onPress={() => onSettingsChange({ ...settings, ttsSkipTitle: settings.ttsSkipTitle === false })}>
@@ -739,7 +757,8 @@ export default function PlayerScreen({
                     </TouchableOpacity>
                   </View>
                   <View style={styles.sheetRow}>
-                    <Text style={styles.sheetLabel}>跳过长停顿（省略号/段间长停）</Text>
+                    <Ionicons name="timer-outline" size={20} color="#5A6B62" style={styles.moreIcon} />
+                    <Text style={styles.sheetLabel}>跳过长停顿</Text>
                     <TouchableOpacity style={[styles.switchTrack, !!settings.ttsSkipLongPause && styles.switchOn]}
                       onPress={() => onSettingsChange({ ...settings, ttsSkipLongPause: !settings.ttsSkipLongPause })}>
                       <View style={[styles.switchThumb, !!settings.ttsSkipLongPause && styles.switchThumbOn]} />
@@ -747,13 +766,17 @@ export default function PlayerScreen({
                   </View>
                   <TouchableOpacity style={styles.sheetRow}
                     onPress={() => { setPanel(null); if (onRead) onRead(); else onClose(); }}>
+                    <Ionicons name="book-outline" size={20} color="#5A6B62" style={styles.moreIcon} />
                     <Text style={styles.sheetLabel}>边听边看（阅读页）</Text>
                     <Text style={styles.sheetValue}>›</Text>
                   </TouchableOpacity>
+
+                  <Text style={styles.moreSection}>离线</Text>
                   <TouchableOpacity style={styles.sheetRow}
                     onPress={() => { setPanel(null); doCacheChapter(); }}>
+                    <Ionicons name="download-outline" size={20} color="#5A6B62" style={styles.moreIcon} />
                     <Text style={styles.sheetLabel}>
-                      {caching ? '取消缓存' : '下载缓存整章（离线听）'}
+                      {caching ? '取消缓存' : '缓存整章'}
                     </Text>
                     <Text style={styles.sheetValue}>
                       {caching ? Math.round(cacheProgress * 100) + '%'
@@ -763,35 +786,38 @@ export default function PlayerScreen({
                   </TouchableOpacity>
                   <TouchableOpacity style={styles.sheetRow}
                     onPress={() => doCacheNext5()}>
+                    <Ionicons name="albums-outline" size={20} color="#5A6B62" style={styles.moreIcon} />
                     <Text style={styles.sheetLabel}>
-                      {cachingNext ? '取消缓存接下来 5 章' : '缓存接下来 5 章（离线听）'}
+                      {cachingNext ? '取消缓存接下来 5 章' : '缓存接下来 5 章'}
                     </Text>
                     <Text style={styles.sheetValue}>{cachingNext ? '缓存中…' : '›'}</Text>
                   </TouchableOpacity>
                   <View style={styles.sheetRow}>
+                    <Ionicons name="folder-outline" size={20} color="#5A6B62" style={styles.moreIcon} />
                     <Text style={styles.sheetLabel}>离线缓存占用</Text>
                     <Text style={styles.sheetValue}>{cacheUsageText(cacheUsage)}</Text>
                   </View>
                   <TouchableOpacity style={styles.sheetRow} onPress={doClearTtsCache}>
+                    <Ionicons name="trash-outline" size={20} color="#5A6B62" style={styles.moreIcon} />
                     <Text style={styles.sheetLabel}>清理语音缓存</Text>
                     <Text style={styles.sheetValue}>›</Text>
                   </TouchableOpacity>
+
+                  <Text style={styles.moreSection}>书签</Text>
                   <TouchableOpacity style={styles.sheetRow}
                     onPress={() => { addTimestampBookmark(); }}>
-                    <Text style={styles.sheetLabel}>添加时间戳书签（当前位置）</Text>
-                    <Text style={styles.sheetValue}>›</Text>
+                    <Ionicons name="bookmark-outline" size={20} color="#5A6B62" style={styles.moreIcon} />
+                    <Text style={styles.sheetLabel}>添加时间戳书签</Text>
+                    <Text style={styles.sheetValue}>当前位置 ›</Text>
                   </TouchableOpacity>
                   <TouchableOpacity style={styles.sheetRow}
                     onPress={() => setPanel('bookmarks')}>
-                    <Text style={styles.sheetLabel}>时间戳书签（回听/转笔记）</Text>
+                    <Ionicons name="list-outline" size={20} color="#5A6B62" style={styles.moreIcon} />
+                    <Text style={styles.sheetLabel}>时间戳书签</Text>
                     <Text style={styles.sheetValue}>{audioBookmarks.length} 个 ›</Text>
                   </TouchableOpacity>
-                  <TouchableOpacity style={styles.sheetRow}
-                    onPress={() => { setPanel(null); setCarMode(true); }}>
-                    <Text style={styles.sheetLabel}>车载大按钮模式</Text>
-                    <Text style={styles.sheetValue}>›</Text>
-                  </TouchableOpacity>
-                  <Accordion title="听书功能" icon="voice" flat
+
+                  <Accordion title="更多功能" icon="voice" flat
                     count={[settings.featAudiobook, settings.featSleep, settings.featSummaryHead,
                       settings.featRoleVoicing]
                       .filter(Boolean).length}>
@@ -827,11 +853,6 @@ export default function PlayerScreen({
                     </TouchableOpacity>
                   )}
                   </Accordion>
-                  <Text style={styles.sheetHint}>
-                    {activeConfig
-                      ? '云端神经语音支持后台播放与锁屏控制'
-                      : '系统语音免费离线；锁屏听书请点上方音色切换云端配置'}
-                  </Text>
                 </View>
               )}
             </ScrollView>
@@ -877,10 +898,7 @@ export default function PlayerScreen({
               <PlayerIcon name="seek-forward" size={40} color="#fff" />
             </TouchableOpacity>
           </View>
-          <TouchableOpacity style={[styles.carExit, { height: carSizes.exitHeight }]}
-            activeOpacity={0.85} onPress={() => setCarMode(false)}>
-            <Text style={styles.carExitText}>退出车载模式</Text>
-          </TouchableOpacity>
+          <Text style={styles.carHint}>已连接车载 · 断开后自动退出</Text>
         </View>
       )}
       <VoicePicker visible={showVoicePicker} settings={settings}
@@ -938,9 +956,9 @@ const styles = StyleSheet.create({
   iconBoxOn: { borderColor: '#E8C87E' },
   iconBoxText: { fontSize: 14, lineHeight: 19, color: '#fff', fontWeight: '600' },
   moreSheet: { maxHeight: '78%', backgroundColor: '#FFFFFF', borderTopLeftRadius: 24,
-               borderTopRightRadius: 24, paddingHorizontal: 22, paddingBottom: 30 },
+               borderTopRightRadius: 24, paddingHorizontal: 22, paddingBottom: SCREEN_GEO.sheetBottomPad },
   sheetHandle: { alignSelf: 'center', width: 44, height: 5, borderRadius: 3,
-                 backgroundColor: '#D8DCD9', marginTop: 10, marginBottom: 20 },
+                 backgroundColor: '#D8DCD9', marginTop: 10, marginBottom: 12 },
   sheetTopRow: { flexDirection: 'row', justifyContent: 'space-around', marginBottom: 14 },
   sheetTopItem: { alignItems: 'center', minWidth: 72 },
   sheetCircle: { width: 62, height: 62, borderRadius: 31, backgroundColor: '#F2F4F3',
@@ -948,8 +966,11 @@ const styles = StyleSheet.create({
   sheetCircleIcon: { fontSize: 25, lineHeight: 32, color: '#2B3330' },
   sheetTopLabel: { fontSize: 13, lineHeight: 18, color: '#2B3330', marginTop: 9 },
   sheetRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',
-              paddingVertical: 17, borderBottomWidth: 0.5, borderBottomColor: '#EEF0EE' },
-  sheetLabel: { fontSize: 16, lineHeight: 22, color: '#232A27', flex: 1 },
+              paddingVertical: 12, borderBottomWidth: 0.5, borderBottomColor: '#EEF0EE' },
+  sheetLabel: { fontSize: 15, lineHeight: 21, color: '#232A27', flex: 1 },
+  moreSection: { fontSize: 12, lineHeight: 17, fontWeight: '700', color: '#8A938E',
+                 marginTop: 16, marginBottom: 2 },
+  moreIcon: { marginRight: 12 },
   sheetValue: { fontSize: 14, lineHeight: 20, color: '#8A938E', marginLeft: 12 },
   sheetHint: { fontSize: 12, lineHeight: 17, color: '#8A938E', textAlign: 'center', marginTop: 14 },
   panelTitle: { fontSize: 17, lineHeight: 24, fontWeight: '700', color: '#232A27',
@@ -1006,8 +1027,6 @@ const styles = StyleSheet.create({
   carBtn: { backgroundColor: 'rgba(255,255,255,0.16)', alignItems: 'center', justifyContent: 'center' },
   carBtnLabel: { fontSize: 13, lineHeight: 18, color: '#fff', marginTop: 4, fontWeight: '600' },
   carPlayBtn: { backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center' },
-  carExit: { borderWidth: 1.5, borderColor: 'rgba(255,255,255,0.6)', borderRadius: 28,
-    paddingHorizontal: 36, alignItems: 'center', justifyContent: 'center' },
-  carExitText: { fontSize: 17, lineHeight: 24, fontWeight: '700', color: '#fff' },
+  carHint: { fontSize: 14, lineHeight: 20, color: 'rgba(255,255,255,0.65)' },
   tocTextOn: { color: COLORS.accent, fontWeight: '700' },
 });

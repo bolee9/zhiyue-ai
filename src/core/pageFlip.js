@@ -116,8 +116,9 @@ function snapKey(chapterIdx, page, dual) {
 /** AI/听双圆钮底距：无面板 92；面板展开时移到面板上沿上方 12，不压面板。 */
 const FAB_PAIR_SIZE = 50;
 const FAB_PAIR_GAP = 12;
-function fabPairBottom(panelH) {
-  return panelH ? panelH + 72 + 12 : 92;
+function fabPairBottom(panelH, baseBottom) {
+  const base = baseBottom > 0 ? baseBottom : 72;
+  return panelH ? panelH + base + 12 : base + 20;
 }
 
 /**

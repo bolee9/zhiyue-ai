@@ -30,6 +30,7 @@ import { summarize, formatDuration } from '../core/stats';
 import AiFab from '../components/AiFab';
 import { captureRef } from 'react-native-view-shot';
 import { shouldAcceptLayout } from '../core/layout';
+import { DEVICE_INSETS, SCREEN_GEO } from '../components/screenGeo';
 import { fabPairBottom, footerModel } from '../core/pageFlip';
 import { StatusBar } from 'expo-status-bar';
 import { readerTextStyles } from '../core/readerTextStyle';
@@ -43,7 +44,7 @@ import {
   AA_PRESETS, presetValues, matchAaPreset, snapshotAaPreset,
   FLIP_MODES, flipModeOf, settingsForFlipMode,
   AUTO_FLIP_SPEEDS, autoFlipLabel, SLEEP_OPTIONS, sleepMinutes,
-  chapterTicks, chapterPreview, chapterNoteCounts, formatChapterMeta, tocRowState,
+  chapterPreview, chapterNoteCounts, formatChapterMeta, tocRowState,
 } from '../core/readerBar';
 
 import { updateBook, addNote, deleteNote, updateNote, loadVocab, saveVocab } from '../core/store';
@@ -59,7 +60,9 @@ const { width: SCREEN_W, height: SCREEN_H } = Dimensions.get('window');
 
 // 平台几何单一来源：正文/分页/页眉/页脚/工具栏共用（v0.6.7 页眉
 // headerTop 一并进几何，修安卓顶栏压正文第一行、页脚切底）。
-const GEO = readerGeometry(Platform.OS);
+// v0.6.13：安卓注入实测 insets（状态栏+挖孔+手势区），页眉/正文/
+// 页脚/工具栏整体避开；iOS 传 null 保持原几何不回归。
+const GEO = readerGeometry(Platform.OS, DEVICE_INSETS);
 
 
 /** 页脚时钟 HH:MM（微信读书式页脚：章节名 + 时间/页码） */
@@ -939,8 +942,6 @@ export default function ReaderScreen({
   const noteCounts = useMemo(
     () => chapterNoteCounts(book.notes, content.chapters.length),
     [book.notes, content]);
-  const progressTicks = useMemo(
-    () => chapterTicks(content.chapters.length, 40), [content]);
   const previewModel = progressPreview != null
     ? chapterPreview(chapterChars, content.chapters.length > 1
         ? progressPreview / (content.chapters.length - 1) : 0)
@@ -1491,7 +1492,7 @@ export default function ReaderScreen({
       {!!settings.autoFlipSec && nativeAvailable && !panel && !selection &&
         !sleepDimmed && (
         <View pointerEvents="box-none" style={[styles.autoFlipWrap,
-          { bottom: showBars ? 104 : 34 }]}>
+          { bottom: showBars ? GEO.barBottomPad + 76 : GEO.footerBottom + 26 }]}>
           <TouchableOpacity style={styles.autoFlipPill} activeOpacity={0.85}
             onPress={() => setAutoFlipPaused(v => !v)}>
             <Ionicons name={autoFlipPaused ? 'play' : 'pause'} size={14} color="#F7F3EA" />
@@ -1508,7 +1509,7 @@ export default function ReaderScreen({
           面板展开时上移到面板上沿上方，绝不压面板边缘（上拉全屏时隐藏） */}
       {showBars && !selMenu && !selection && !panelExpanded && (
         <View style={[styles.fabPair, {
-          bottom: fabPairBottom(panel ? (panelH || panelHeight(layout.h || SCREEN_H, false)) : 0),
+          bottom: fabPairBottom(panel ? (panelH || panelHeight(layout.h || SCREEN_H, false)) : 0, 50 + GEO.barBottomPad),
         }]}>
           <TouchableOpacity style={styles.pairFab} hitSlop={6}
             onPress={() => onOpenAi && onOpenAi()}>
@@ -1527,7 +1528,7 @@ export default function ReaderScreen({
           style={[styles.readerPanel, {
           // 短面板自适应高度去空白（上限44%），长面板固定44%/上拉78%
           ...(isShortPanel(panel) && !panelExpanded
-            ? { maxHeight: panelHeight(layout.h || SCREEN_H, false), paddingBottom: 18 }
+            ? { maxHeight: panelHeight(layout.h || SCREEN_H, false), paddingBottom: SCREEN_GEO.sheetBottomPad }
             : { height: panelHeight(layout.h || SCREEN_H, panelExpanded) }),
           backgroundColor: theme.bar, borderTopColor: theme.line,
         }]}>
@@ -1751,46 +1752,32 @@ export default function ReaderScreen({
           )}
 
           {panel === 'progress' && (
-            <View style={{ paddingHorizontal: 22, paddingTop: 8 }}>
-              <View style={styles.statRow}>
-                <View style={styles.statCol}>
-                  <Text style={[styles.statNum, { color: theme.text }]}>{percent}%</Text>
-                  <Text style={[styles.statLabel, { color: theme.sub }]}>
-                    {formatRemaining(totalChars, percent / 100)}</Text>
-                </View>
-                <View style={styles.statCol}>
-                  <Text style={[styles.statNum, { color: theme.text }]}>
-                    {formatDuration(readerStats ? summarize(readerStats).today : 0)}</Text>
-                  <Text style={[styles.statLabel, { color: theme.sub }]}>今日阅读时长</Text>
-                </View>
-                <View style={styles.statCol}>
-                  <Text style={[styles.statNum, { color: theme.text }]}>{notes.length} 条</Text>
-                  <Text style={[styles.statLabel, { color: theme.sub }]}>笔记 / 划线</Text>
-                </View>
-              </View>
-              {/* 拖动预览浮标：章名 + 全书百分比，松手才跳转 */}
-              <View style={[styles.previewBubble, { backgroundColor: theme.bg,
-                borderColor: progressPreview != null ? theme.accent : theme.line }]}>
-                <Text numberOfLines={1} style={{ color: theme.text, fontSize: 14,
-                  lineHeight: 20, fontWeight: '600', textAlign: 'center' }}>
-                  {progressPreview != null
-                    ? content.chapters[progressPreview]?.title : ch.title}
-                </Text>
-                <Text style={{ color: theme.sub, fontSize: 12, lineHeight: 17,
-                  textAlign: 'center' }}>
-                  {previewModel
-                    ? '全书 ' + previewModel.percent + '% · 第 ' +
-                      (previewModel.index + 1) + '/' + content.chapters.length +
-                      ' 章' + (progressPreview !== chapter ? ' · 松手跳转' : '')
-                    : '全书 ' + percent + '% · 第 ' + (chapter + 1) + '/' +
-                      content.chapters.length + ' 章'}
-                </Text>
-              </View>
+            <View style={{ paddingHorizontal: 22, paddingTop: 4 }}>
+              {/* v0.6.13 简化：章节+进度只留一块（删统计行/重复章节卡/
+                  刻度点阵/说明），自动翻页与定时各紧凑单行。 */}
+              <Text numberOfLines={1} style={{ color: theme.text, fontSize: 15,
+                lineHeight: 21, fontWeight: '700', textAlign: 'center' }}>
+                {progressPreview != null
+                  ? content.chapters[progressPreview]?.title : ch.title}
+              </Text>
+              <Text numberOfLines={1} style={{ color: theme.sub, fontSize: 12,
+                lineHeight: 17, textAlign: 'center', marginTop: 2 }}>
+                {(previewModel
+                  ? '全书 ' + previewModel.percent + '% · 第 ' +
+                    (previewModel.index + 1) + '/' + content.chapters.length + ' 章' +
+                    (progressPreview !== chapter ? ' · 松手跳转' : '')
+                  : '全书 ' + percent + '% · 第 ' + (chapter + 1) + '/' +
+                    content.chapters.length + ' 章') +
+                  ' · ' + (readMode === 'page'
+                    ? '第 ' + (page + 1) + '/' + pages.length + ' 页'
+                    : '第 ' + (paragraph + 1) + '/' + ch.paragraphs.length + ' 段') +
+                  ' · ' + formatRemaining(totalChars, percent / 100)}
+              </Text>
               <View style={styles.progressSliderRow}>
                 <TouchableOpacity onPress={prevChapter} disabled={chapter === 0} hitSlop={6}
                   style={[styles.chapterSideBtn, { borderColor: theme.line,
                     opacity: chapter === 0 ? 0.4 : 1 }]}>
-                  <Text style={{ color: theme.accent, fontSize: 15, fontWeight: '700' }}>
+                  <Text style={{ color: theme.accent, fontSize: 14, fontWeight: '700' }}>
                     ‹ 上一章</Text>
                 </TouchableOpacity>
                 <View style={{ flex: 1 }}>
@@ -1806,39 +1793,27 @@ export default function ReaderScreen({
                       setProgressPreview(null);
                       if (target !== chapter) jump(target, 0);
                     }} />
-                  {/* 章节刻度 */}
-                  <View pointerEvents="none" style={styles.tickRow}>
-                    {progressTicks.map((t, i) => (
-                      <View key={i} style={[styles.tickDot, {
-                        left: (t * 100) + '%', backgroundColor: theme.sub }]} />
-                    ))}
-                  </View>
                 </View>
                 <TouchableOpacity onPress={nextChapter} hitSlop={6}
                   disabled={chapter >= content.chapters.length - 1}
                   style={[styles.chapterSideBtn, { borderColor: theme.line,
                     opacity: chapter >= content.chapters.length - 1 ? 0.4 : 1 }]}>
-                  <Text style={{ fontSize: 15, fontWeight: '700', color: theme.accent }}>
+                  <Text style={{ fontSize: 14, fontWeight: '700', color: theme.accent }}>
                     下一章 ›</Text>
                 </TouchableOpacity>
               </View>
-              <Text style={{ color: theme.sub, fontSize: 12, textAlign: 'center', marginTop: 4 }}>
-                {readMode === 'page' ? `第 ${page + 1}/${pages.length} 页`
-                  : `第 ${paragraph + 1}/${ch.paragraphs.length} 段`}
-              </Text>
-              {/* 自动翻页速度档位 */}
-              <View style={styles.panelChipRow}>
-                <Text style={[styles.panelChipLabel, { color: theme.text }]}>自动翻页</Text>
-                <View style={styles.panelChips}>
+              <View style={styles.compactChipRow}>
+                <Text style={[styles.compactChipLabel, { color: theme.text }]}>自动翻页</Text>
+                <View style={styles.compactChips}>
                   {AUTO_FLIP_SPEEDS.map(sec => {
                     const on = (settings.autoFlipSec || 0) === sec;
                     return (
                       <TouchableOpacity key={sec}
                         onPress={() => { setAutoFlipPaused(false);
                           applySettings({ ...settings, autoFlipSec: sec }); }}
-                        style={[styles.panelChip, { borderColor: theme.line },
+                        style={[styles.compactChip, { borderColor: theme.line },
                           on && { backgroundColor: theme.accent, borderColor: theme.accent }]}>
-                        <Text style={{ fontSize: 13, lineHeight: 18,
+                        <Text numberOfLines={1} style={{ fontSize: 12, lineHeight: 17,
                           color: on ? (theme.onAccent || '#fff') : theme.text }}>
                           {autoFlipLabel(sec)}</Text>
                       </TouchableOpacity>
@@ -1847,22 +1822,21 @@ export default function ReaderScreen({
                 </View>
               </View>
               {!nativeAvailable && !!settings.autoFlipSec && (
-                <Text style={{ color: theme.sub, fontSize: 12, lineHeight: 17, marginTop: 6 }}>
-                  自动翻页在原生阅读下生效，当前为上下滚动或原生组件缺失。</Text>
+                <Text style={{ color: theme.sub, fontSize: 12, lineHeight: 17, marginTop: 4 }}>
+                  自动翻页在原生阅读下生效，当前为上下滚动。</Text>
               )}
-              {/* 阅读定时关闭：与听书共用同一设置 */}
-              <View style={styles.panelChipRow}>
-                <Text style={[styles.panelChipLabel, { color: theme.text }]}>定时关闭</Text>
-                <View style={styles.panelChips}>
+              <View style={styles.compactChipRow}>
+                <Text style={[styles.compactChipLabel, { color: theme.text }]}>定时关闭</Text>
+                <View style={styles.compactChips}>
                   {SLEEP_OPTIONS.map(o => {
                     const on = (settings.sleepTimer || 'off') === o.value;
                     return (
                       <TouchableOpacity key={o.value}
                         onPress={() => { setSleepDimmed(false);
                           applySettings({ ...settings, sleepTimer: o.value }); }}
-                        style={[styles.panelChip, { borderColor: theme.line },
+                        style={[styles.compactChip, { borderColor: theme.line },
                           on && { backgroundColor: theme.accent, borderColor: theme.accent }]}>
-                        <Text style={{ fontSize: 13, lineHeight: 18,
+                        <Text numberOfLines={1} style={{ fontSize: 12, lineHeight: 17,
                           color: on ? (theme.onAccent || '#fff') : theme.text }}>
                           {o.label}</Text>
                       </TouchableOpacity>
@@ -1870,9 +1844,6 @@ export default function ReaderScreen({
                   })}
                 </View>
               </View>
-              <Text style={{ color: theme.sub, fontSize: 12, lineHeight: 17, marginTop: 6 }}>
-                定时与听书共用同一设置：到时停止自动翻页并渐暗提示，
-                听书播放中同时暂停朗读。</Text>
             </View>
           )}
 
@@ -2291,7 +2262,7 @@ export default function ReaderScreen({
         </View>
       )}
 
-      {/* 底部极简 5 图标栏（无文字，选中高亮，点按切换半屏面板） */}
+      {/* 底部 5 图标栏（图标+短文字，选中高亮，点按切换半屏面板） */}
       <Animated.View pointerEvents={showBars ? 'auto' : 'none'}
         style={[styles.bottomBar, { paddingBottom: GEO.barBottomPad, backgroundColor: theme.bar, borderTopColor: theme.line,
           opacity: barAnim,
@@ -2302,10 +2273,11 @@ export default function ReaderScreen({
             return (
               <TouchableOpacity key={t.key} hitSlop={8} style={styles.iconBarItem}
                 onPress={() => togglePanel(t.key)}>
-                <Ionicons name={t.icon} size={25}
+                <Ionicons name={t.icon} size={24}
                   color={on ? theme.accent : theme.sub} />
-                <View style={[styles.iconBarDot,
-                  { backgroundColor: on ? theme.accent : 'transparent' }]} />
+                <Text style={[styles.iconBarLabel,
+                  { color: on ? theme.accent : theme.sub,
+                    fontWeight: on ? '700' : '400' }]}>{t.shortLabel || t.label}</Text>
               </TouchableOpacity>
             );
           })}
@@ -2507,7 +2479,7 @@ const styles = StyleSheet.create({
   listenText: { color: '#fff', fontSize: 15, lineHeight: 21, fontWeight: '700' },
   dragHandle: { width: 40, height: 4, borderRadius: 2, alignSelf: 'center', marginTop: 8 },
   sheetMask: { flex: 1, backgroundColor: 'rgba(30,26,20,0.35)' },
-  sheet: { height: '78%', borderTopLeftRadius: 20, borderTopRightRadius: 20, paddingBottom: 26 },
+  sheet: { height: '78%', borderTopLeftRadius: 20, borderTopRightRadius: 20, paddingBottom: GEO.barBottomPad },
   sheetCompact: { height: '44%', maxHeight: '44%', paddingBottom: 18 },
   sheetHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',
                  paddingHorizontal: 22, paddingVertical: 18 },
@@ -2598,7 +2570,7 @@ const styles = StyleSheet.create({
   brightnessLayer: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0,
     backgroundColor: '#000', zIndex: 3 },
   textureLayer: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 1 },
-  readerPanel: { position: 'absolute', left: 0, right: 0, bottom: 72, zIndex: 7,
+  readerPanel: { position: 'absolute', left: 0, right: 0, bottom: 50 + GEO.barBottomPad, zIndex: 7,
     borderTopWidth: 0.5, borderTopLeftRadius: 20, borderTopRightRadius: 20,
     shadowColor: '#000', shadowOpacity: 0.12, shadowRadius: 12,
     shadowOffset: { width: 0, height: -3 }, elevation: 8 },
@@ -2616,18 +2588,14 @@ const styles = StyleSheet.create({
   quickItem: { alignItems: 'center', minWidth: 64 },
   quickIcon: { width: 46, height: 46, borderRadius: 23, alignItems: 'center',
     justifyContent: 'center' },
-  statRow: { flexDirection: 'row' },
-  statCol: { flex: 1, alignItems: 'center' },
-  statNum: { fontSize: 21, lineHeight: 28, fontWeight: '700' },
-  statLabel: { fontSize: 12, lineHeight: 17, marginTop: 3, textAlign: 'center' },
   progressSliderRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 6 },
-  chapterSideBtn: { borderWidth: 1, borderRadius: 20, paddingHorizontal: 14,
-    paddingVertical: 13, minWidth: 88, alignItems: 'center', justifyContent: 'center' },
-  previewBubble: { borderWidth: 1, borderRadius: 14, paddingHorizontal: 16,
-    paddingVertical: 8, marginTop: 14, alignSelf: 'stretch' },
-  tickRow: { height: 10, marginHorizontal: 11, position: 'relative' },
-  tickDot: { position: 'absolute', top: 3, width: 3, height: 3, borderRadius: 1.5,
-    marginLeft: -1.5, opacity: 0.55 },
+  chapterSideBtn: { borderWidth: 1, borderRadius: 18, paddingHorizontal: 10,
+    paddingVertical: 9, minWidth: 76, alignItems: 'center', justifyContent: 'center' },
+  compactChipRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 12 },
+  compactChipLabel: { fontSize: 13, lineHeight: 19, fontWeight: '600', width: 56 },
+  compactChips: { flexDirection: 'row', flexWrap: 'nowrap', gap: 6, flex: 1 },
+  compactChip: { borderWidth: 1, borderRadius: 14, paddingHorizontal: 8,
+    paddingVertical: 5, justifyContent: 'center', flexShrink: 1 },
   panelChipRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 14 },
   panelChipLabel: { fontSize: 14, lineHeight: 20, fontWeight: '600', width: 62 },
   panelChips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, flex: 1 },
@@ -2678,8 +2646,8 @@ const styles = StyleSheet.create({
     alignItems: 'center' },
   iconBarRow: { flexDirection: 'row', justifyContent: 'space-around', alignItems: 'center' },
   iconBarItem: { alignItems: 'center', minWidth: 52, paddingVertical: 2 },
-  iconBarDot: { width: 5, height: 5, borderRadius: 2.5, marginTop: 3 },
-  selMenu: { position: 'absolute', left: 22, right: 22, bottom: 86, borderWidth: 0.5,
+  iconBarLabel: { fontSize: 11, lineHeight: 15, marginTop: 2 },
+  selMenu: { position: 'absolute', left: 22, right: 22, bottom: 64 + GEO.barBottomPad, borderWidth: 0.5,
              borderRadius: 16, paddingHorizontal: 18, paddingVertical: 14,
              shadowColor: '#000', shadowOpacity: 0.14, shadowRadius: 12,
              shadowOffset: { width: 0, height: 4 }, elevation: 6, zIndex: 10 },

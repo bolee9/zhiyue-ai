@@ -15,13 +15,13 @@ function panelHeight(screenH, expanded) {
   return Math.round(h * (expanded ? PANEL_EXPANDED_RATIO : PANEL_RATIO));
 }
 
-/** 底部 5 图标栏（无文字）：目录 / 书籍详情笔记 / 进度 / 亮度主题 / A 排版 */
+/** 底部 5 图标栏（图标+短文字）：目录 / 书籍 / 进度 / 亮度 / 字体 */
 const READER_TABS = [
-  { key: 'toc', icon: 'list-outline', label: '目录' },
-  { key: 'book', icon: 'compass-outline', label: '书籍详情与笔记' },
-  { key: 'progress', icon: 'locate-outline', label: '进度' },
-  { key: 'brightness', icon: 'sunny-outline', label: '亮度与主题' },
-  { key: 'aa', icon: 'text-outline', label: '排版设置' },
+  { key: 'toc', icon: 'list-outline', label: '目录', shortLabel: '目录' },
+  { key: 'book', icon: 'compass-outline', label: '书籍详情与笔记', shortLabel: '书籍' },
+  { key: 'progress', icon: 'locate-outline', label: '进度', shortLabel: '进度' },
+  { key: 'brightness', icon: 'sunny-outline', label: '亮度与主题', shortLabel: '亮度' },
+  { key: 'aa', icon: 'text-outline', label: '排版设置', shortLabel: '字体' },
 ];
 
 /** 滑杆：触点比例 -> 值（clamp + step 取整，浮点步长防 1.7500001） */

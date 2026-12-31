@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { SCREEN_GEO } from '../components/screenGeo';
 import {
   View, Text, TouchableOpacity, StyleSheet, Modal, ScrollView, Share, Alert, Image,
   useWindowDimensions, ActivityIndicator,
@@ -255,7 +256,7 @@ const styles = StyleSheet.create({
   sheetMask: { flex: 1, backgroundColor: 'rgba(0,0,0,0.45)', justifyContent: 'flex-end' },
   sheet: {
     maxHeight: '78%', backgroundColor: '#FFFFFF', borderTopLeftRadius: 24,
-    borderTopRightRadius: 24, paddingHorizontal: 22, paddingBottom: 30,
+    borderTopRightRadius: 24, paddingHorizontal: 22, paddingBottom: SCREEN_GEO.sheetBottomPad,
   },
   sheetHandle: {
     alignSelf: 'center', width: 44, height: 5, borderRadius: 3,

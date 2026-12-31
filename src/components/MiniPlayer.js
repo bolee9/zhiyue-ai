@@ -6,6 +6,7 @@ import {
 import BookCover from './BookCover';
 import PlayerIcon from './PlayerIcon';
 import { COLORS } from '../theme';
+import { SCREEN_GEO } from './screenGeo';
 
 /**
  * B 站式 mini 播放器（v0.6.7）：右下角小悬浮窗（封面 + ×），
@@ -206,7 +207,7 @@ export default function MiniPlayer({
 
 const styles = StyleSheet.create({
   floatWrap: {
-    position: 'absolute', right: 14, bottom: 86, zIndex: 50,
+    position: 'absolute', right: 14, bottom: 60 + SCREEN_GEO.tabBarBottomPad, zIndex: 50,
     width: 64, height: 64,
   },
   floatWin: {
@@ -263,7 +264,7 @@ const styles = StyleSheet.create({
     position: 'absolute', top: 0, left: 0, right: 0, bottom: 0,
   },
   card: {
-    marginHorizontal: 12, marginBottom: 82,
+    marginHorizontal: 12, marginBottom: 56 + SCREEN_GEO.tabBarBottomPad,
     backgroundColor: '#FFFDF7', borderRadius: 18, padding: 14, paddingTop: 6,
     borderWidth: 0.5, borderColor: COLORS.line,
     shadowColor: '#3A3226', shadowOpacity: 0.2, shadowRadius: 14,

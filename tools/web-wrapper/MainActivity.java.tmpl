@@ -4,9 +4,11 @@ import android.app.DownloadManager;
 import android.content.Intent;
 import android.graphics.Bitmap;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
 import android.view.View;
+import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.webkit.*;
 import android.widget.FrameLayout;
@@ -28,6 +30,14 @@ public class MainActivity extends Activity {
             getWindow().setFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN, WindowManager.LayoutParams.FLAG_FULLSCREEN);
         }
         FrameLayout root = new FrameLayout(this);
+        // targetSdk 35 enforces edge-to-edge; keep web content clear of
+        // status/navigation bars and display cutout.
+        if (Build.VERSION.SDK_INT >= 30) root.setOnApplyWindowInsetsListener((v, insets) -> {
+            android.graphics.Insets bars = insets.getInsets(
+                WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+            v.setPadding(bars.left, bars.top, bars.right, bars.bottom);
+            return insets;
+        });
         web = new WebView(this);
         root.addView(web, new FrameLayout.LayoutParams(-1, -1));
         errorView = new TextView(this);

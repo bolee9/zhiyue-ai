@@ -16,7 +16,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 
 def http(method, url, body=None, headers=None, raw=False):
     data = body if (raw or body is None) else json.dumps(body).encode()
-    req = urllib.request.Request(url, data=data, method=method, headers=headers or {})
+    hdrs = {"User-Agent": "web-wrapper-build/1.0 (+https://web-wrapper.xlb8712403.workers.dev)"}
+    hdrs.update(headers or {})
+    req = urllib.request.Request(url, data=data, method=method, headers=hdrs)
     if not raw and body is not None:
         req.add_header("Content-Type", "application/json")
     try:

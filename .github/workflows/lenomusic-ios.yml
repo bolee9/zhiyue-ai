@@ -1,0 +1,36 @@
+name: LenoMusic unsigned IPA
+
+# Independent one-off workflow: builds the open-source LenoMusic iOS app
+# (https://github.com/oweninfra/LenoMusic, Apache-2.0) as an unsigned IPA
+# for personal sideload signing. Does not touch the zhiyue-ai app code.
+on:
+  workflow_dispatch:
+
+jobs:
+  ios:
+    runs-on: macos-latest
+    steps:
+      - name: Clone LenoMusic
+        run: git clone --depth 1 https://github.com/oweninfra/LenoMusic.git leno
+      - name: Show Xcode
+        run: xcodebuild -version
+      - name: Build unsigned (iphoneos, Release)
+        run: |
+          cd leno/ios
+          xcodebuild -project LenoMusic.xcodeproj -target LenoMusic \
+            -configuration Release -sdk iphoneos \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            SYMROOT="$PWD/build" build
+          ls -la build/Release-iphoneos/
+      - name: Package unsigned IPA
+        run: |
+          cd leno/ios
+          mkdir -p Payload
+          cp -R build/Release-iphoneos/LenoMusic.app Payload/
+          zip -qry LenoMusic-unsigned.ipa Payload
+          ls -lh LenoMusic-unsigned.ipa
+          unzip -l LenoMusic-unsigned.ipa | head -20
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lenomusic-ipa
+          path: leno/ios/LenoMusic-unsigned.ipa

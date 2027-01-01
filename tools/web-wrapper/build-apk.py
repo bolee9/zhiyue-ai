@@ -50,11 +50,21 @@ def find_toolchain():
     sdk = os.environ.get("ANDROID_HOME") or os.environ.get("ANDROID_SDK_ROOT") \
         or "/usr/local/lib/android/sdk"
     bt_root = os.path.join(sdk, "build-tools")
-    bts = sorted(os.listdir(bt_root))
+    def ver_key(name):
+        return tuple(int(x) for x in re.findall(r"\d+", name)) or (0,)
+    bts = sorted(os.listdir(bt_root), key=ver_key)
     bt = os.path.join(bt_root, bts[-1])
-    plats = sorted(os.listdir(os.path.join(sdk, "platforms")), reverse=True)
-    jar = next(os.path.join(sdk, "platforms", p, "android.jar") for p in plats
-               if os.path.exists(os.path.join(sdk, "platforms", p, "android.jar")))
+    # compileSdk: prefer 35 (matches targetSdkVersion), else newest >= 34.
+    plats = []
+    for name in os.listdir(os.path.join(sdk, "platforms")):
+        m = re.fullmatch(r"android-(\d+)", name)
+        jar_path = os.path.join(sdk, "platforms", name, "android.jar")
+        if m and os.path.exists(jar_path):
+            plats.append((int(m.group(1)), jar_path))
+    if not plats or max(v for v, _ in plats) < 34:
+        raise RuntimeError(f"need Android platform >= 34, found {[v for v, _ in plats]}")
+    jar = dict(plats).get(35) or max(plats)[1]
+    print("compileSdk android.jar:", jar)
     java_home = os.environ.get("JAVA_HOME") or shutil.which("javac").rsplit("/bin/", 1)[0]
     return bt, jar, java_home
 
@@ -112,7 +122,8 @@ def build(params, work):
          "-o", os.path.join(work, "compiled.zip")])
     run([aapt2, "link", "-o", os.path.join(work, "unsigned.apk"), "-I", android_jar,
          "--manifest", os.path.join(work, "AndroidManifest.xml"),
-         os.path.join(work, "compiled.zip"), "--java", os.path.join(work, "gen")])
+         os.path.join(work, "compiled.zip"), "--java", os.path.join(work, "gen"),
+         "--min-sdk-version", "24", "--target-sdk-version", "35"])
     java_files = []
     for root, _, files in os.walk(os.path.join(work, "src")):
         java_files += [os.path.join(root, f) for f in files if f.endswith(".java")]
@@ -126,7 +137,7 @@ def build(params, work):
     class_files = []
     for root, _, files in os.walk(classes):
         class_files += [os.path.join(root, f) for f in files if f.endswith(".class")]
-    run([os.path.join(bt, "d8"), "--lib", android_jar, "--output", work] + class_files)
+    run([os.path.join(bt, "d8"), "--min-api", "24", "--lib", android_jar, "--output", work] + class_files)
     run([os.path.join(java_home, "bin", "jar"), "uf",
          os.path.join(work, "unsigned.apk"), "-C", work, "classes.dex"])
     run([os.path.join(bt, "zipalign"), "-f", "4",

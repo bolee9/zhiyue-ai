@@ -12,6 +12,25 @@ jobs:
     steps:
       - name: Clone LenoMusic
         run: git clone --depth 1 https://github.com/oweninfra/LenoMusic.git leno
+      - name: Patch upstream Swift syntax (multi-var @State is invalid)
+        run: |
+          python3 - <<'PY'
+          import re, glob
+          for f in glob.glob('leno/ios/LenoMusic/*.swift'):
+              lines = open(f).read().splitlines(True)
+              out = []
+              for line in lines:
+                  m = re.match(r'^(\s*@State private var )(.+?)\n?$', line)
+                  if m and ', ' in m.group(2):
+                      parts = [p.strip() for p in m.group(2).split(', ')]
+                      if all(re.match(r'^\w+ = (false|"")$', p) for p in parts):
+                          out += [m.group(1) + p + '\n' for p in parts]
+                          continue
+                  out.append(line)
+              open(f, 'w').write(''.join(out))
+          print('patched')
+          PY
+          grep -rn "@State" leno/ios/LenoMusic/App.swift | head -5
       - name: Show Xcode
         run: xcodebuild -version
       - name: Build unsigned (iphoneos, Release)

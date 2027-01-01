@@ -1,0 +1,33 @@
+name: Web Wrapper APK
+
+# 网页封装平台在线版的 Android 云构建：Worker 触发，只传 build_id；
+# 构建参数与签名密钥由 Actions 用 OIDC 身份回 Worker 领取，不进 inputs。
+on:
+  workflow_dispatch:
+    inputs:
+      build_id:
+        description: Build ID issued by web-wrapper Worker
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: tools/web-wrapper
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Build and upload APK
+        env:
+          BUILD_ID: ${{ inputs.build_id }}
+          WORKER_URL: https://web-wrapper.xlb8712403.workers.dev
+        run: python3 tools/web-wrapper/build-apk.py
